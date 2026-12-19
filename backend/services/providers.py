@@ -1,0 +1,363 @@
+"""Pluggable aviation data providers (free live ADS-B + extensible commercial slots)."""
+
+from __future__ import annotations
+
+import asyncio
+from abc import ABC, abstractmethod
+from datetime import date
+from typing import Any
+
+import httpx
+
+from backend.aviation_ref import (
+    extract_airline_iata,
+    flight_no_to_callsign,
+    get_aircraft_info,
+    get_airline_info,
+    normalize_aircraft_code,
+    normalize_flight_no,
+    normalize_registration,
+)
+from backend.config import load_settings
+
+USER_AGENT = "AeroPattern/0.1 (Personal Aviation Enthusiast Tool)"
+
+
+class AdsbDbProvider:
+    """Free static aircraft & callsign route lookup via api.adsbdb.com (no API key)."""
+
+    BASE_URL = "https://api.adsbdb.com/v0"
+
+    async def lookup_aircraft(self, reg_or_hex: str, timeout: float = 8.0) -> dict[str, Any] | None:
+        key = (reg_or_hex or "").strip().upper()
+        if not key:
+            return None
+        url = f"{self.BASE_URL}/aircraft/{key}"
+        try:
+            async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
+                resp = await client.get(url)
+                if resp.status_code != 200:
+                    return None
+                data = resp.json().get("response", {}).get("aircraft")
+                if not isinstance(data, dict):
+                    return None
+                icao_type = normalize_aircraft_code(data.get("icao_type") or data.get("type"))
+                ac_info = get_aircraft_info(icao_type)
+                op_icao = (data.get("registered_owner_operator_flag_code") or "").upper()
+                airline_info = get_airline_info(op_icao) if op_icao else {"iata": "", "name_zh": data.get("registered_owner") or ""}
+                return {
+                    "registration": normalize_registration(data.get("registration") or key),
+                    "icao_hex": (data.get("mode_s") or "").upper(),
+                    "aircraft_icao": icao_type or "UNKNOWN",
+                    "aircraft_name": ac_info["name"] if icao_type else (data.get("type") or "未知机型"),
+                    "manufacturer": data.get("manufacturer") or ac_info["manufacturer"],
+                    "is_widebody": bool(ac_info["is_widebody"]),
+                    "airline_iata": airline_info.get("iata", ""),
+                    "airline_name": airline_info.get("name_zh") or data.get("registered_owner") or "",
+                    "owner_raw": data.get("registered_owner") or "",
+                    "photo_url": data.get("url_photo") or data.get("url_photo_thumbnail") or "",
+                    "source": "adsbdb",
+                }
+        except Exception:
+            return None
+
+    async def lookup_callsign_route(self, callsign: str, timeout: float = 8.0) -> dict[str, Any] | None:
+        cs = (callsign or "").strip().upper()
+        if not cs:
+            return None
+        url = f"{self.BASE_URL}/callsign/{cs}"
+        try:
+            async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
+                resp = await client.get(url)
+                if resp.status_code != 200:
+                    return None
+                fr = resp.json().get("response", {}).get("flightroute")
+                if not isinstance(fr, dict):
+                    return None
+                origin = fr.get("origin") or {}
+                dest = fr.get("destination") or {}
+                airline = fr.get("airline") or {}
+                return {
+                    "callsign": fr.get("callsign_icao") or cs,
+                    "flight_no": normalize_flight_no(fr.get("callsign_iata") or cs),
+                    "airline_iata": (airline.get("iata") or "").upper(),
+                    "airline_name": get_airline_info(airline.get("iata") or airline.get("icao") or "")["name_zh"],
+                    "origin": (origin.get("iata_code") or "").upper(),
+                    "origin_name": origin.get("name") or "",
+                    "destination": (dest.get("iata_code") or "").upper(),
+                    "destination_name": dest.get("name") or "",
+                    "source": "adsbdb",
+                }
+        except Exception:
+            return None
+
+
+class AdsbLolProvider:
+    """Free community live ADS-B radar via api.adsb.lol (no API key)."""
+
+    BASE_URL = "https://api.adsb.lol/v2"
+
+    def _normalize_ac(self, ac: dict[str, Any]) -> dict[str, Any]:
+        callsign = (ac.get("flight") or "").strip().upper()
+        reg = normalize_registration(ac.get("r"))
+        ac_icao = normalize_aircraft_code(ac.get("t"))
+        ac_info = get_aircraft_info(ac_icao)
+        return {
+            "hex": (ac.get("hex") or "").upper(),
+            "registration": reg,
+            "callsign": callsign,
+            "flight_no": normalize_flight_no(callsign) if callsign else "",
+            "aircraft_icao": ac_icao or "UNKNOWN",
+            "aircraft_name": ac_info["name"],
+            "is_widebody": bool(ac_info["is_widebody"]),
+            "alt_baro": ac.get("alt_baro"),
+            "ground_speed": ac.get("gs"),
+            "lat": ac.get("lat"),
+            "lon": ac.get("lon"),
+            "track": ac.get("track"),
+            "squawk": ac.get("squawk") or "",
+            "desc": ac.get("desc") or "",
+            "seen_sec": ac.get("seen"),
+            "source": "adsb_lol",
+        }
+
+    async def _get_list(self, endpoint: str, timeout: float = 8.0) -> list[dict[str, Any]]:
+        url = f"{self.BASE_URL}/{endpoint}"
+        try:
+            async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
+                resp = await client.get(url)
+                if resp.status_code != 200:
+                    return []
+                payload = resp.json()
+                items = payload.get("ac") or []
+                return [self._normalize_ac(x) for x in items if isinstance(x, dict)]
+        except Exception:
+            return []
+
+    async def lookup_by_registration(self, reg: str, timeout: float = 8.0) -> list[dict[str, Any]]:
+        norm = normalize_registration(reg)
+        if not norm:
+            return []
+        return await self._get_list(f"reg/{norm}", timeout=timeout)
+
+    async def lookup_by_hex(self, hex_code: str, timeout: float = 8.0) -> list[dict[str, Any]]:
+        h = (hex_code or "").strip().lower()
+        if not h:
+            return []
+        return await self._get_list(f"hex/{h}", timeout=timeout)
+
+    async def lookup_by_callsign(self, callsign: str, timeout: float = 8.0) -> list[dict[str, Any]]:
+        cs = (callsign or "").strip().upper()
+        if not cs:
+            return []
+        return await self._get_list(f"callsign/{cs}", timeout=timeout)
+
+
+class CompositeLiveRadarService:
+    """Combines free adsb.lol live positions + adsbdb metadata into rich AvGeek lookups."""
+
+    def __init__(self) -> None:
+        self.adsb_lol = AdsbLolProvider()
+        self.adsbdb = AdsbDbProvider()
+
+    async def probe_flight(
+        self, flight_no: str, callsign_override: str = "", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        norm_flight = normalize_flight_no(flight_no)
+        callsign = (callsign_override or flight_no_to_callsign(norm_flight)).upper()
+
+        live_hits, route_info = await asyncio.gather(
+            self.adsb_lol.lookup_by_callsign(callsign, timeout=timeout),
+            self.adsbdb.lookup_callsign_route(callsign, timeout=timeout),
+        )
+        # Fallback: also try raw normalized flight number as callsign if different
+        if not live_hits and norm_flight != callsign:
+            live_hits = await self.adsb_lol.lookup_by_callsign(norm_flight, timeout=timeout)
+
+        live_ac = live_hits[0] if live_hits else None
+        aircraft_meta = None
+        if live_ac and (live_ac.get("registration") or live_ac.get("hex")):
+            aircraft_meta = await self.adsbdb.lookup_aircraft(
+                live_ac.get("registration") or live_ac.get("hex"), timeout=timeout
+            )
+
+        record_candidate = None
+        if live_ac:
+            ac_code = live_ac["aircraft_icao"]
+            if ac_code == "UNKNOWN" and aircraft_meta:
+                ac_code = aircraft_meta.get("aircraft_icao", "UNKNOWN")
+            reg = live_ac.get("registration") or (aircraft_meta.get("registration", "") if aircraft_meta else "")
+            airline_iata = (
+                (route_info or {}).get("airline_iata")
+                or extract_airline_iata(norm_flight)
+            )
+            record_candidate = {
+                "flight_no": norm_flight,
+                "callsign": live_ac.get("callsign") or callsign,
+                "airline_iata": airline_iata,
+                "flight_date": date.today().isoformat(),
+                "origin": (route_info or {}).get("origin", ""),
+                "destination": (route_info or {}).get("destination", ""),
+                "actual_aircraft": ac_code,
+                "registration": reg,
+                "status": "active",
+                "source": "adsb_lol",
+                "confidence": 0.95,
+                "notes": f"ADS-B 实时雷达捕获 (高度: {live_ac.get('alt_baro', '-')} ft, 地速: {live_ac.get('ground_speed', '-')} kt)",
+            }
+
+        return {
+            "flight_no": norm_flight,
+            "callsign": callsign,
+            "is_airborne": live_ac is not None,
+            "live": live_ac,
+            "route": route_info,
+            "aircraft_meta": aircraft_meta,
+            "record_candidate": record_candidate,
+        }
+
+    async def probe_registration(
+        self, registration: str, known_hex: str = "", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        reg = normalize_registration(registration)
+        meta_task = self.adsbdb.lookup_aircraft(reg, timeout=timeout)
+        live_task = self.adsb_lol.lookup_by_registration(reg, timeout=timeout)
+        aircraft_meta, live_hits = await asyncio.gather(meta_task, live_task)
+
+        hex_code = (known_hex or (aircraft_meta or {}).get("icao_hex") or "").upper()
+        if not live_hits and hex_code:
+            live_hits = await self.adsb_lol.lookup_by_hex(hex_code, timeout=timeout)
+
+        live_ac = live_hits[0] if live_hits else None
+        route_info = None
+        if live_ac and live_ac.get("callsign"):
+            route_info = await self.adsbdb.lookup_callsign_route(live_ac["callsign"], timeout=timeout)
+
+        record_candidate = None
+        if live_ac and live_ac.get("callsign"):
+            flight_no = (route_info or {}).get("flight_no") or normalize_flight_no(live_ac["callsign"])
+            ac_code = live_ac.get("aircraft_icao")
+            if (not ac_code or ac_code == "UNKNOWN") and aircraft_meta:
+                ac_code = aircraft_meta.get("aircraft_icao", "UNKNOWN")
+            record_candidate = {
+                "flight_no": flight_no,
+                "callsign": live_ac["callsign"],
+                "airline_iata": (route_info or {}).get("airline_iata")
+                or (aircraft_meta or {}).get("airline_iata")
+                or extract_airline_iata(flight_no),
+                "flight_date": date.today().isoformat(),
+                "origin": (route_info or {}).get("origin", ""),
+                "destination": (route_info or {}).get("destination", ""),
+                "actual_aircraft": ac_code or "UNKNOWN",
+                "registration": reg,
+                "status": "active",
+                "source": "adsb_lol",
+                "confidence": 0.95,
+                "notes": f"按机号实时雷达捕获 ({live_ac['callsign']})",
+            }
+
+        return {
+            "registration": reg,
+            "is_airborne": live_ac is not None,
+            "live": live_ac,
+            "route": route_info,
+            "aircraft_meta": aircraft_meta,
+            "record_candidate": record_candidate,
+        }
+
+
+# --- Extensible Commercial Aviation API Adapter Interfaces (Future Upgrade Slots) ---
+
+
+class BaseCommercialHistoryProvider(ABC):
+    """Contract for future paid historical providers (VariFlight, AeroDataBox, FR24 API)."""
+
+    provider_id: str = ""
+    display_name: str = ""
+
+    @abstractmethod
+    def is_configured(self) -> bool:
+        ...
+
+    @abstractmethod
+    async def fetch_flight_history(self, flight_no: str, days: int = 30) -> list[dict[str, Any]]:
+        ...
+
+
+class VariFlightStubProvider(BaseCommercialHistoryProvider):
+    provider_id = "variflight"
+    display_name = "飞常准开放平台 (国内航班权威 · 预留插槽)"
+
+    def is_configured(self) -> bool:
+        return bool(load_settings()["aviation_apis"].get("variflight_api_key"))
+
+    async def fetch_flight_history(self, flight_no: str, days: int = 30) -> list[dict[str, Any]]:
+        raise NotImplementedError("预留插槽：填入飞常准商业 API Key 后可在此对接对应版本接口。")
+
+
+class AeroDataBoxStubProvider(BaseCommercialHistoryProvider):
+    provider_id = "aerodatabox"
+    display_name = "AeroDataBox (国际航班高性价比 · 预留插槽)"
+
+    def is_configured(self) -> bool:
+        return bool(load_settings()["aviation_apis"].get("aerodatabox_api_key"))
+
+    async def fetch_flight_history(self, flight_no: str, days: int = 30) -> list[dict[str, Any]]:
+        raise NotImplementedError("预留插槽：填入 AeroDataBox RapidAPI Key 后可在此对接。")
+
+
+class Fr24StubProvider(BaseCommercialHistoryProvider):
+    provider_id = "fr24"
+    display_name = "Flightradar24 官方 API (全球覆盖 · 预留插槽)"
+
+    def is_configured(self) -> bool:
+        return bool(load_settings()["aviation_apis"].get("fr24_api_token"))
+
+    async def fetch_flight_history(self, flight_no: str, days: int = 30) -> list[dict[str, Any]]:
+        raise NotImplementedError("预留插槽：填入 FR24 API Token 后可在此对接。")
+
+
+def get_provider_status_list() -> list[dict[str, Any]]:
+    cfg = load_settings()["aviation_apis"]
+    return [
+        {
+            "id": "adsb_lol",
+            "name": "adsb.lol 社区实时雷达",
+            "type": "免费实时",
+            "active": True,
+            "needs_key": False,
+            "note": "无需 Key，免费查询当前在飞航班/机号与机型",
+        },
+        {
+            "id": "adsbdb",
+            "name": "adsbdb 机队与航线字典",
+            "type": "免费元数据",
+            "active": True,
+            "needs_key": False,
+            "note": "无需 Key，免费反查注册号档案与呼号起降机场",
+        },
+        {
+            "id": "variflight",
+            "name": "飞常准开放平台 (预留)",
+            "type": "商业历史",
+            "active": bool(cfg.get("variflight_api_key")),
+            "needs_key": True,
+            "note": "适合未来升级国内航班全量历史与计划机型",
+        },
+        {
+            "id": "aerodatabox",
+            "name": "AeroDataBox (预留)",
+            "type": "商业历史",
+            "active": bool(cfg.get("aerodatabox_api_key")),
+            "needs_key": True,
+            "note": "适合未来升级国际航班近期历史拉取",
+        },
+        {
+            "id": "fr24",
+            "name": "Flightradar24 API (预留)",
+            "type": "商业历史",
+            "active": bool(cfg.get("fr24_api_token")),
+            "needs_key": True,
+            "note": "适合未来升级全球全量历史执飞数据",
+        },
+    ]

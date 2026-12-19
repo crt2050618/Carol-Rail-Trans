@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AeroPattern · 航班执飞规律雷达</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <script src="/static/vendor/echarts.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand" id="brandHome" title="返回航班规律查询">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+            <circle cx="18" cy="18" r="15" stroke="currentColor" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.65"/>
+            <circle cx="18" cy="18" r="9" stroke="currentColor" stroke-width="1.3" opacity="0.45"/>
+            <path d="M18 6L21 16L30 19L21 21L18 30L15 21L6 19L15 16L18 6Z" fill="currentColor"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">AeroPattern <span class="brand-sub">执飞规律雷达</span></div>
+          <div class="brand-tagline">近期执飞机型统计 · 航线宽体比选 · 彩绘机追踪 · 多模型 AI 研判</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="db-pill" id="dbStatusPill" title="本地 SQLite 数据概览">
+          <span class="dot live"></span>
+          <span id="dbStatusText">加载中...</span>
+        </div>
+
+        <label class="toggle-chip" title="关闭后只展示您自己采集或导入的真实航班数据">
+          <input type="checkbox" id="globalIncludeDemo" checked />
+          <span>含示例数据</span>
+        </label>
+
+        <button class="btn btn-ghost btn-sm" id="themeToggleBtn" type="button" title="切换深色/浅色主题">
+          <span id="themeToggleIcon">☀️</span>
+          <span id="themeToggleLabel">浅色模式</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Navigation -->
+    <nav class="nav-tabs" role="tablist">
+      <button class="nav-tab active" data-tab="flight" role="tab">✈️ 航班规律查询</button>
+      <button class="nav-tab" data-tab="route" role="tab">🗺️ 航线宽体比选</button>
+      <button class="nav-tab" data-tab="aircraft" role="tab">🎨 机号与彩绘追踪</button>
+      <button class="nav-tab" data-tab="collect" role="tab">📡 自动攒数据与导入</button>
+      <button class="nav-tab" data-tab="ai" role="tab">🤖 AI 顾问与设置</button>
+    </nav>
+
+    <!-- Main Views -->
+    <main class="main-content">
+      <!-- ==================== TAB 1: FLIGHT PATTERN ==================== -->
+      <section class="tab-panel active" id="panel-flight">
+        <div class="card search-bar-card">
+          <div class="search-row">
+            <div class="input-group flex-1">
+              <label for="flightInput">航班号（支持 IATA / 呼号）</label>
+              <input id="flightInput" type="text" placeholder="如 MU5101、CA1501、MU9191、CZ3101、3U8881、EK303" value="CA1501" autocomplete="off" />
+            </div>
+            <div class="input-group w-140">
+              <label for="flightDays">统计窗口</label>
+              <select id="flightDays">
+                <option value="14">近 14 天</option>
+                <option value="30">近 30 天</option>
+                <option value="60" selected>近 60 天</option>
+                <option value="90">近 90 天</option>
+                <option value="180">近 180 天</option>
+              </select>
+            </div>
+            <div class="btn-group align-end">
+              <button class="btn btn-primary" id="btnSearchFlight" type="button">查询执飞规律</button>
+              <button class="btn btn-secondary" id="btnProbeFlightLive" type="button" title="使用免费 adsb.lol + adsbdb 探测该航班此刻是否在飞">📡 实时雷达探测</button>
+              <button class="btn btn-outline" id="btnWatchFlight" type="button" title="加入每日自动蹲守关注清单">⭐ 每日蹲守</button>
+            </div>
+          </div>
+          <div class="quick-pills-row">
+            <span class="pills-label">热门航班快查：</span>
+            <div class="pills-wrap" id="popularFlightPills"></div>
+          </div>
+        </div>
+
+        <!-- Live radar probe feedback banner -->
+        <div id="flightLiveProbeBox" class="live-banner hidden"></div>
+
+        <!-- Dynamic alerts (Change-point / Special Livery / Season) -->
+        <div id="flightAlertsArea" class="alerts-stack"></div>
+
+        <!-- Flight analysis main container -->
+        <div id="flightResultContainer">
+          <div class="card empty-state">请输入航班号开始查询...</div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: ROUTE COMPARISON ==================== -->
+      <section class="tab-panel" id="panel-route">
+        <div class="card search-bar-card">
+          <div class="search-row">
+            <div class="input-group w-180">
+              <label for="routeOrigin">起飞机场 (三字码)</label>
+              <input id="routeOrigin" list="airportDatalist" type="text" value="SHA" placeholder="如 SHA" maxlength="3" />
+            </div>
+            <button class="btn btn-ghost icon-swap-btn" id="btnSwapRoute" type="button" title="互换起降机场">⇄</button>
+            <div class="input-group w-180">
+              <label for="routeDest">到达机场 (三字码)</label>
+              <input id="routeDest" list="airportDatalist" type="text" value="PEK" placeholder="如 PEK" maxlength="3" />
+            </div>
+            <div class="input-group w-140">
+              <label for="routeDays">统计窗口</label>
+              <select id="routeDays">
+                <option value="30">近 30 天</option>
+                <option value="60" selected>近 60 天</option>
+                <option value="90">近 90 天</option>
+              </select>
+            </div>
+            <label class="toggle-chip align-end mb-2">
+              <input type="checkbox" id="routeBidir" />
+              <span>含返程双向</span>
+            </label>
+            <div class="btn-group align-end">
+              <button class="btn btn-primary" id="btnCompareRoute" type="button">对比航线宽体率</button>
+              <button class="btn btn-accent" id="btnAiRoute" type="button">✨ AI 选班推荐</button>
+            </div>
+          </div>
+          <div class="quick-pills-row">
+            <span class="pills-label">热门航线：</span>
+            <div class="pills-wrap" id="popularRoutePills"></div>
+          </div>
+        </div>
+
+        <div id="routeAiBox" class="card ai-report-card hidden"></div>
+        <div id="routeResultContainer">
+          <div class="card empty-state">选择起降机场即可横向对比各航班宽体率与换机稳定性。</div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: AIRCRAFT & LIVERIES ==================== -->
+      <section class="tab-panel" id="panel-aircraft">
+        <div class="card search-bar-card">
+          <div class="search-row">
+            <div class="input-group flex-1">
+              <label for="regInput">飞机注册号 / 机号（如 B-919A、B-301D、B-2001、B-2485、A6-EVS）</label>
+              <input id="regInput" type="text" value="B-919A" placeholder="输入机号..." autocomplete="off" />
+            </div>
+            <div class="btn-group align-end">
+              <button class="btn btn-primary" id="btnSearchReg" type="button">查询机号档案</button>
+              <button class="btn btn-secondary" id="btnProbeRegLive" type="button">📡 实时雷达定位</button>
+              <button class="btn btn-outline" id="btnWatchReg" type="button">⭐ 蹲守此飞机</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="regLiveProbeBox" class="live-banner hidden"></div>
+        <div id="regResultContainer"></div>
+
+        <div class="card mt-16">
+          <div class="card-header">
+            <h3>🎨 热门彩绘机与明星机图鉴（点击即查轨迹与实时定位）</h3>
+            <span class="muted text-sm">内置国内/国际高频打卡彩绘与 C919 档案</span>
+          </div>
+          <div id="liveryGallery" class="livery-grid"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: COLLECTOR & IMPORTER ==================== -->
+      <section class="tab-panel" id="panel-collect">
+        <div class="two-col-grid">
+          <!-- Watchlist & Collector -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>📡 免费雷达「每日蹲守」关注清单</h3>
+                <p class="muted text-sm">使用免费 adsb.lol + adsbdb 接口，实时抓拍在飞目标并自动沉淀为本地历史库。</p>
+              </div>
+              <button class="btn btn-primary" id="btnCollectNow" type="button">⚡ 立即全量抓拍一次</button>
+            </div>
+
+            <div class="info-callout">
+              <strong>💡 0 内存闲置自动攒数据提示：</strong>
+              无需一直开着浏览器！双击项目文件夹里的 <code>install_auto_collect.bat</code> 即可注册 Windows 定时任务：
+              每小时自动醒来 5 秒抓拍一次并写入本地 SQLite，其余时间占 <strong>0 MB 内存</strong>；不需要时双击 <code>uninstall_auto_collect.bat</code> 即可卸载。
+            </div>
+
+            <div class="form-inline-grid mt-12">
+              <select id="watchType">
+                <option value="flight">关注航班号</option>
+                <option value="registration">关注机号/彩绘机</option>
+              </select>
+              <input id="watchTarget" type="text" placeholder="如 MU5101 或 B-919A" />
+              <input id="watchCallsign" type="text" placeholder="可选: 雷达呼号(如 CES5101)" />
+              <input id="watchLabel" type="text" placeholder="备注(如 京沪宽体)" />
+              <button class="btn btn-secondary" id="btnAddWatch" type="button">+ 添加关注</button>
+            </div>
+
+            <div id="collectSweepResult" class="live-banner hidden mt-12"></div>
+
+            <div class="table-wrap mt-12">
+              <table class="data-table" id="watchlistTable">
+                <thead>
+                  <tr>
+                    <th>启用</th>
+                    <th>类型</th>
+                    <th>目标</th>
+                    <th>备注 / 呼号</th>
+                    <th>最近抓拍结果</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="watchlistBody"></tbody>
+              </table>
+            </div>
+
+            <h4 class="section-subtitle mt-16">最近抓拍日志</h4>
+            <div id="collectLogsList" class="logs-list"></div>
+          </div>
+
+          <!-- Zero-cost Importer & DB Tools -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>📥 零成本历史数据导入与本地库管理</h3>
+                <p class="muted text-sm">把 FR24、Flightera、航旅纵横或飞常准看到的近 30 天记录一键喂给本地库。</p>
+              </div>
+            </div>
+
+            <div class="subtabs">
+              <button class="subtab active" data-subtab="text" type="button">📝 文本 / CSV 粘贴导入</button>
+              <button class="subtab" data-subtab="image" type="button">🖼️ 截图 AI 识图导入 (Gemini)</button>
+              <button class="subtab" data-subtab="db" type="button">💾 数据库管理与备份</button>
+            </div>
+
+            <!-- Text/CSV Import -->
+            <div class="subtab-pane active" id="subtab-text">
+              <div class="form-inline-grid cols-3 mt-12">
+                <input id="impDefaultFlight" type="text" placeholder="默认航班号(如 MU5101)" />
+                <input id="impDefaultOrigin" type="text" placeholder="默认起飞(如 SHA)" maxlength="3" />
+                <input id="impDefaultDest" type="text" placeholder="默认到达(如 PEK)" maxlength="3" />
+              </div>
+              <textarea id="impRawText" rows="7" class="code-textarea mt-10" placeholder="直接粘贴 CSV 表格，或者从 FR24 / Flightera / 航旅纵横复制的文字行，例如：
+2026-12-18 MU5101 SHA-PEK A359 B-304D
+17 Dec 2026 | SHA -> PEK | A350-900 (B-305X)
+12月16日 MU5101 777-300ER B-2001"></textarea>
+              <div class="btn-group mt-10">
+                <button class="btn btn-primary" id="btnParseText" type="button">🔍 解析并预览</button>
+                <button class="btn btn-ghost" id="btnFillImportSample" type="button">填入测试样例</button>
+              </div>
+            </div>
+
+            <!-- Screenshot AI Import -->
+            <div class="subtab-pane" id="subtab-image">
+              <div class="info-callout mt-12">
+                使用 <strong>Google Gemini（免费额度高）</strong> 识别航旅纵横 / 飞常准 / FR24 历史截图，自动提取日期、机型与机号。
+                支持直接上传图片，或在本页按 <code>Ctrl + V</code> 粘贴剪贴板截图！
+              </div>
+              <div class="form-inline-grid cols-2 mt-12">
+                <input id="impImgFlight" type="text" placeholder="可选：默认航班号(如 CA1831)" />
+                <input id="impImgFile" type="file" accept="image/*" />
+              </div>
+              <div id="imgPreviewDrop" class="dropzone mt-10">
+                点击选择截图，拖拽图片到此处，或直接按 <strong>Ctrl + V</strong> 粘贴截图
+              </div>
+              <div class="btn-group mt-10">
+                <button class="btn btn-accent" id="btnParseImage" type="button">✨ Gemini 识图解析</button>
+              </div>
+            </div>
+
+            <!-- DB Management -->
+            <div class="subtab-pane" id="subtab-db">
+              <div id="dbStatsGrid" class="mini-stats-grid mt-12"></div>
+              <div class="btn-group mt-16 wrap">
+                <a class="btn btn-secondary" href="/api/flights/export/csv?include_demo=true" download>⬇️ 导出全部数据 (CSV)</a>
+                <a class="btn btn-outline" href="/api/flights/export/csv?include_demo=false" download>⬇️ 仅导出真实数据 (CSV)</a>
+                <button class="btn btn-danger-outline" id="btnClearDemo" type="button">🧹 一键清空示例演示数据</button>
+                <button class="btn btn-ghost" id="btnRestoreDemo" type="button">♻️ 恢复示例演示数据</button>
+              </div>
+              <p class="muted text-sm mt-12">
+                数据库文件保存在 <code>data/aeropattern.db</code>。1 万条真实航班记录仅占约 2~3 MB 硬盘空间。
+              </p>
+            </div>
+
+            <!-- Shared Import Preview Area -->
+            <div id="importPreviewArea" class="hidden mt-16">
+              <div class="card-header">
+                <h4 id="importPreviewTitle">解析预览</h4>
+                <button class="btn btn-primary btn-sm" id="btnCommitImport" type="button">✅ 确认写入本地数据库</button>
+              </div>
+              <div id="importWarnings" class="alerts-stack"></div>
+              <div class="table-wrap mt-8">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>日期</th>
+                      <th>航班号</th>
+                      <th>航线</th>
+                      <th>机型</th>
+                      <th>注册号</th>
+                    </tr>
+                  </thead>
+                  <tbody id="importPreviewBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: AI ADVISOR & SETTINGS ==================== -->
+      <section class="tab-panel" id="panel-ai">
+        <div class="two-col-grid ai-settings-layout">
+          <!-- Interactive AI Aviation Advisor -->
+          <div class="card chat-card">
+            <div class="card-header">
+              <div>
+                <h3>🤖 AI 飞友规律顾问</h3>
+                <p class="muted text-sm">自动检索本地航班统计事实，支持 DeepSeek / 通义千问 / Gemini 无幻觉研判。</p>
+              </div>
+              <div class="btn-group">
+                <select id="chatProviderSelect" class="select-sm">
+                  <option value="">自动主力模型</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="qwen">通义千问 Qwen</option>
+                  <option value="gemini">Google Gemini</option>
+                </select>
+                <button class="btn btn-ghost btn-sm" id="btnClearChat" type="button">清空对话</button>
+              </div>
+            </div>
+
+            <div class="quick-pills-row mb-8">
+              <span class="pills-label">试试这样问：</span>
+              <div class="pills-wrap">
+                <button class="pill-btn chat-prompt-chip" type="button">上海飞北京哪班宽体最稳、不容易被换机？</button>
+                <button class="pill-btn chat-prompt-chip" type="button">帮我看看 CZ3101 最近是不是改小飞机了？</button>
+                <button class="pill-btn chat-prompt-chip" type="button">想打卡 CA1501 的 747-8，应该买周几的票？</button>
+                <button class="pill-btn chat-prompt-chip" type="button">B-919A 最近常飞哪条线？客舱配置怎么样？</button>
+              </div>
+            </div>
+
+            <div id="chatMessages" class="chat-messages">
+              <div class="chat-bubble assistant">
+                <div class="chat-meta">AeroPattern AI 顾问</div>
+                <div>你好，同好！✈️ 我已接入你本地数据库里的航班统计引擎。直接问我某个航班号、某条航线宽体率，或者某架彩绘机，我会结合真实统计为你分析（需先在右侧填入任意一家免费/低价模型 API Key）。</div>
+              </div>
+            </div>
+
+            <div class="chat-input-bar">
+              <input id="chatInput" type="text" placeholder="输入问题，例如：MU5101 和 HO1251 选哪班坐宽体更好？" />
+              <button class="btn btn-primary" id="btnSendChat" type="button">发送</button>
+            </div>
+          </div>
+
+          <!-- Settings Panel -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>⚙️ 大模型 API 与数据源设置</h3>
+                <p class="muted text-sm">所有 Key 仅保存在本机 <code>data/settings.json</code>，绝不上传第三方。</p>
+              </div>
+              <button class="btn btn-primary" id="btnSaveSettings" type="button">💾 保存设置</button>
+            </div>
+
+            <div class="settings-section">
+              <div class="form-inline-grid cols-2">
+                <div class="input-group">
+                  <label for="setActiveProvider">默认主力模型</label>
+                  <select id="setActiveProvider">
+                    <option value="deepseek">DeepSeek (主力 · 成本最低)</option>
+                    <option value="qwen">通义千问 Qwen (国内直连稳定)</option>
+                    <option value="gemini">Google Gemini (免费额度 + 识图)</option>
+                  </select>
+                </div>
+                <label class="toggle-chip align-end mb-2">
+                  <input type="checkbox" id="setEnableFallback" checked />
+                  <span>主模型超时/失败时自动切换备用模型</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Provider Cards -->
+            <div class="provider-cards">
+              <!-- DeepSeek -->
+              <div class="provider-card">
+                <div class="provider-card-head">
+                  <strong>DeepSeek</strong>
+                  <span class="badge" id="status-deepseek">未配置</span>
+                  <button class="btn btn-ghost btn-xs" data-test-provider="deepseek" type="button">测速/连通测试</button>
+                </div>
+                <div class="form-inline-grid cols-2 mt-8">
+                  <input id="key-deepseek" type="password" placeholder="填入 DeepSeek API Key (platform.deepseek.com)" />
+                  <input id="model-deepseek" type="text" placeholder="deepseek-chat" />
+                </div>
+                <input id="url-deepseek" type="text" class="mt-6 full-input" placeholder="Base URL: https://api.deepseek.com/v1" />
+              </div>
+
+              <!-- Qwen -->
+              <div class="provider-card">
+                <div class="provider-card-head">
+                  <strong>通义千问 Qwen (阿里云百炼)</strong>
+                  <span class="badge" id="status-qwen">未配置</span>
+                  <button class="btn btn-ghost btn-xs" data-test-provider="qwen" type="button">测速/连通测试</button>
+                </div>
+                <div class="form-inline-grid cols-2 mt-8">
+                  <input id="key-qwen" type="password" placeholder="填入阿里云百炼 API Key (bailian.console.aliyun.com)" />
+                  <input id="model-qwen" type="text" placeholder="qwen-plus" />
+                </div>
+                <input id="url-qwen" type="text" class="mt-6 full-input" placeholder="Base URL: https://dashscope.aliyuncs.com/compatible-mode/v1" />
+              </div>
+
+              <!-- Gemini -->
+              <div class="provider-card">
+                <div class="provider-card-head">
+                  <strong>Google Gemini (支持截图识图导入)</strong>
+                  <span class="badge" id="status-gemini">未配置</span>
+                  <button class="btn btn-ghost btn-xs" data-test-provider="gemini" type="button">测速/连通测试</button>
+                </div>
+                <div class="form-inline-grid cols-2 mt-8">
+                  <input id="key-gemini" type="password" placeholder="填入 Gemini API Key (aistudio.google.com)" />
+                  <input id="model-gemini" type="text" placeholder="gemini-2.5-flash" />
+                </div>
+                <input id="url-gemini" type="text" class="mt-6 full-input" placeholder="Base URL: https://generativelanguage.googleapis.com/v1beta" />
+              </div>
+            </div>
+
+            <!-- In-app collector option -->
+            <div class="settings-section mt-16">
+              <h4 class="section-subtitle">网页打开期间自动抓拍（可选）</h4>
+              <div class="form-inline-grid cols-2 mt-8">
+                <label class="toggle-chip">
+                  <input type="checkbox" id="setInAppAutoCollect" />
+                  <span>打开网页时自动定时抓拍关注清单</span>
+                </label>
+                <div class="input-group">
+                  <label for="setIntervalMin">抓拍间隔（分钟）</label>
+                  <input id="setIntervalMin" type="number" min="5" max="240" value="30" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Data Source Status Overview -->
+            <div class="settings-section mt-16">
+              <h4 class="section-subtitle">航班数据源适配状态（含未来商业 API 预留插槽）</h4>
+              <div id="aviationProvidersList" class="providers-status-list mt-8"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Shared Airport Datalist -->
+  <datalist id="airportDatalist"></datalist>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/ui.js"></script>
+  <script src="/static/js/charts.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+"""Flight history & live radar probe endpoints."""
+
+from __future__ import annotations
+
+import csv
+import io
+from typing import Any
+
+from fastapi import APIRouter, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from backend.database import DB_PATH, get_conn, upsert_aircraft_fleet, upsert_flight_record
+from backend.services.analytics import analyze_flight_pattern, list_popular_flights
+from backend.services.providers import CompositeLiveRadarService
+
+router = APIRouter(prefix="/api/flights", tags=["flights"])
+
+
+class ManualFlightRecordIn(BaseModel):
+    flight_no: str
+    flight_date: str
+    origin: str = ""
+    destination: str = ""
+    scheduled_aircraft: str = ""
+    actual_aircraft: str
+    registration: str = ""
+    notes: str = ""
+
+
+@router.get("/popular")
+def api_popular_flights(include_demo: bool = Query(True)) -> dict[str, Any]:
+    return {"flights": list_popular_flights(include_demo=include_demo)}
+
+
+@router.get("/export/csv")
+def api_export_csv(include_demo: bool = Query(True)) -> StreamingResponse:
+    with get_conn(DB_PATH) as conn:
+        sql = "SELECT flight_date, flight_no, airline_name, origin, destination, scheduled_aircraft, actual_aircraft, registration, is_widebody, source, notes FROM flight_records"
+        if not include_demo:
+            sql += " WHERE source != 'demo'"
+        sql += " ORDER BY flight_date DESC, flight_no ASC"
+        rows = conn.execute(sql).fetchall()
+
+    buf = io.StringIO()
+    buf.write("\ufeff")  # UTF-8 BOM for Chinese Excel compatibility
+    writer = csv.writer(buf)
+    writer.writerow(["日期", "航班号", "航司", "起飞", "到达", "计划机型", "实际机型", "注册号", "是否宽体", "数据来源", "备注"])
+    for r in rows:
+        writer.writerow([
+            r["flight_date"], r["flight_no"], r["airline_name"], r["origin"], r["destination"],
+            r["scheduled_aircraft"], r["actual_aircraft"], r["registration"],
+            "宽体" if r["is_widebody"] else "窄体", r["source"], r["notes"],
+        ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=aeropattern_flights.csv"},
+    )
+
+
+@router.post("/manual-record")
+def api_add_manual_record(body: ManualFlightRecordIn) -> dict[str, Any]:
+    rec = body.model_dump()
+    rec["source"] = "manual_import"
+    with get_conn(DB_PATH) as conn:
+        status = upsert_flight_record(conn, rec)
+    return {"ok": status != "skipped", "status": status}
+
+
+@router.get("/{flight_no}")
+def api_flight_pattern(
+    flight_no: str,
+    days: int = Query(60, ge=7, le=365),
+    include_demo: bool = Query(True),
+) -> dict[str, Any]:
+    return analyze_flight_pattern(flight_no, days=days, include_demo=include_demo)
+
+
+@router.post("/{flight_no}/probe-live")
+async def api_probe_flight_live(
+    flight_no: str,
+    callsign_override: str = Query(""),
+    save_if_hit: bool = Query(True),
+) -> dict[str, Any]:
+    radar = CompositeLiveRadarService()
+    res = await radar.probe_flight(flight_no, callsign_override=callsign_override)
+    saved_status = "none"
+    if save_if_hit and res.get("is_airborne") and res.get("record_candidate"):
+        with get_conn(DB_PATH) as conn:
+            if res.get("aircraft_meta"):
+                upsert_aircraft_fleet(conn, res["aircraft_meta"])
+            saved_status = upsert_flight_record(conn, res["record_candidate"])
+    res["saved_status"] = saved_status
+    return res

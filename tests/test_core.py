@@ -1,0 +1,153 @@
+"""Automated test suite for AeroPattern core engine, importer, and FastAPI endpoints."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.aviation_ref import (
+    flight_no_to_callsign,
+    normalize_aircraft_code,
+    normalize_flight_no,
+    normalize_registration,
+)
+from backend.database import clear_demo_records, get_conn, get_db_stats, init_db, upsert_flight_record
+from backend.main import app
+from backend.seed_data import seed_initial_data
+from backend.services.analytics import analyze_flight_pattern, analyze_registration, compare_route
+from backend.services.importer import commit_imported_records, parse_pasted_text
+
+
+def test_aviation_normalization():
+    assert normalize_flight_no("mu 5101") == "MU5101"
+    assert normalize_flight_no("CCA1501") == "CA1501"
+    assert flight_no_to_callsign("MU5101") == "CES5101"
+    assert flight_no_to_callsign("CA1831") == "CCA1831"
+    assert normalize_aircraft_code("A350-900") == "A359"
+    assert normalize_aircraft_code("787-9") == "B789"
+    assert normalize_aircraft_code("COMAC C919") == "C919"
+    assert normalize_registration("b919a") == "B-919A"
+
+
+def test_db_seed_priority_and_analytics(tmp_path: Path):
+    db_file = tmp_path / "test.db"
+    init_db(db_file)
+    res = seed_initial_data(db_path=db_file, force_demo_flights=True)
+    assert res["demo_flights_seeded"] > 200
+    assert res["fleet_upserted"] >= 20
+
+    # CA1501 should show weekday pattern (B748/A359/A333)
+    ca1501 = analyze_flight_pattern("CA1501", days=60, include_demo=True, db_path=db_file)
+    assert ca1501["found"] is True
+    assert ca1501["widebody_rate"] == 100.0
+    assert len(ca1501["weekday_matrix"]) == 7
+
+    # CZ3101 should trigger high-severity widebody->narrowbody change-point alert
+    cz3101 = analyze_flight_pattern("CZ3101", days=60, include_demo=True, db_path=db_file)
+    assert cz3101["found"] is True
+    assert cz3101["change_point"]["detected"] is True
+    assert cz3101["change_point"]["is_downgrade_to_narrowbody"] is True
+
+    # MU9191 should be 100% C919 with S stability grade
+    mu9191 = analyze_flight_pattern("MU9191", days=60, include_demo=True, db_path=db_file)
+    assert mu9191["dominant_aircraft"] == "C919"
+    assert mu9191["stability_grade"] == "S"
+
+    # Route comparison SHA -> PEK
+    rt = compare_route("SHA", "PEK", days=60, include_demo=True, db_path=db_file)
+    assert rt["flight_count"] >= 3
+    assert rt["best_widebody"] is not None
+
+    # Registration tracking B-919A
+    reg = analyze_registration("B-919A", days=90, include_demo=True, db_path=db_file)
+    assert reg["found_in_fleet"] is True
+    assert reg["fleet"]["is_special_livery"] == 1
+    assert reg["total_records"] > 0
+
+    # Source priority: real manual_import overrides demo, demo never downgrades real
+    with get_conn(db_file) as conn:
+        first_date = mu9191["records"][0]["flight_date"]
+        s1 = upsert_flight_record(
+            conn,
+            {
+                "flight_no": "MU9191",
+                "flight_date": first_date,
+                "origin": "SHA",
+                "destination": "TFU",
+                "actual_aircraft": "C919",
+                "registration": "B-919A",
+                "source": "manual_import",
+            },
+        )
+        assert s1 == "updated"
+        s2 = upsert_flight_record(
+            conn,
+            {
+                "flight_no": "MU9191",
+                "flight_date": first_date,
+                "origin": "SHA",
+                "destination": "TFU",
+                "actual_aircraft": "A320",
+                "source": "demo",
+            },
+        )
+        assert s2 == "skipped"
+
+    deleted = clear_demo_records(db_file)
+    assert deleted > 0
+    stats = get_db_stats(db_file)
+    assert stats["demo_records"] == 0
+    assert stats["real_records"] == 1
+
+
+def test_smart_text_and_csv_importer(tmp_path: Path):
+    db_file = tmp_path / "imp.db"
+    init_db(db_file)
+
+    raw_text = """
+    2026-12-18 MU5101 SHA-PEK A359 B-304D
+    17 Dec 2026 | SHA -> PEK | A350-900 (B-305X)
+    12月16日 MU5101 777-300ER B-2001
+    """
+    parsed = parse_pasted_text(raw_text, default_flight_no="MU5101", default_origin="SHA", default_dest="PEK")
+    assert parsed["parsed_count"] == 3
+    codes = [r["actual_aircraft"] for r in parsed["records"]]
+    assert codes == ["A359", "A359", "B77W"]
+
+    res = commit_imported_records(parsed["records"], source="manual_import", db_path=db_file)
+    assert res["inserted"] == 3
+
+    csv_text = "date,flight,origin,dest,aircraft,reg\n2026-12-15,CA1501,PEK,SHA,747-8,B-2485\n"
+    parsed_csv = parse_pasted_text(csv_text)
+    assert parsed_csv["parsed_count"] == 1
+    assert parsed_csv["records"][0]["actual_aircraft"] == "B748"
+    assert parsed_csv["records"][0]["registration"] == "B-2485"
+
+
+def test_fastapi_endpoints():
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/").status_code == 200
+        assert client.get("/static/vendor/echarts.min.js").status_code == 200
+
+        r_flight = client.get("/api/flights/CA1501?days=60&include_demo=true")
+        assert r_flight.status_code == 200
+        assert r_flight.json()["found"] is True
+
+        r_route = client.get("/api/routes/compare?origin=SHA&destination=PEK&days=60")
+        assert r_route.status_code == 200
+        assert r_route.json()["flight_count"] >= 3
+
+        r_liv = client.get("/api/aircraft/liveries")
+        assert r_liv.status_code == 200
+        assert len(r_liv.json()["liveries"]) >= 8
+
+        r_watch = client.get("/api/watchlist")
+        assert r_watch.status_code == 200
+        assert len(r_watch.json()["items"]) >= 4
+
+        r_set = client.get("/api/settings")
+        assert r_set.status_code == 200
+        assert "deepseek" in r_set.json()["settings"]["ai"]["providers"]
