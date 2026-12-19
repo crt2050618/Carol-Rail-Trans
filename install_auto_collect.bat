@@ -2,23 +2,27 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 
-set "PYW=%~dp0.venv\Scripts\pythonw.exe"
-set "SCRIPT=%~dp0collect_once.py"
-
-if not exist "%PYW%" (
+if not exist ".venv\Scripts\pythonw.exe" (
     echo [ERROR] .venv not found. Please run start_app.bat at least once first.
     pause
     exit /b 1
 )
 
 echo Registering Windows Scheduled Task: AeroPattern_AutoCollect
-echo Schedule: Runs silently every 60 minutes, takes ~5 seconds, uses 0 MB idle RAM.
+echo Schedule: Runs silently every 60 minutes (works on battery too), 0 MB idle RAM, 30-day rolling cleanup.
 echo.
 
-schtasks /Create /F /SC HOURLY /MO 1 /TN "AeroPattern_AutoCollect" /TR "\"%PYW%\" \"%SCRIPT%\" scheduled_task"
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$workDir = (Get-Location).Path; " ^
+  "$pyw = Join-Path $workDir '.venv\Scripts\pythonw.exe'; " ^
+  "$script = Join-Path $workDir 'collect_once.py'; " ^
+  "$action = New-ScheduledTaskAction -Execute $pyw -Argument ('\"' + $script + '\" scheduled_task') -WorkingDirectory $workDir; " ^
+  "$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1); " ^
+  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew; " ^
+  "Register-ScheduledTask -TaskName 'AeroPattern_AutoCollect' -Action $action -Trigger $trigger -Settings $settings -Description 'AeroPattern hourly real ADS-B collector (0 MB idle RAM)' -Force | Out-Null"
 
 if errorlevel 1 (
-    echo [ERROR] Failed to register scheduled task. Try right-clicking -> Run as administrator.
+    echo [ERROR] Failed to register scheduled task.
 ) else (
     echo [OK] Scheduled task "AeroPattern_AutoCollect" installed successfully!
     echo      You can remove it anytime by running uninstall_auto_collect.bat.
