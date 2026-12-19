@@ -83,6 +83,7 @@ def default_settings() -> dict[str, Any]:
             "in_app_auto_collect": False,
             "interval_minutes": 30,
             "request_timeout_seconds": 10,
+            "retention_days": 30,
         },
         "ui": {
             "include_demo_by_default": True,

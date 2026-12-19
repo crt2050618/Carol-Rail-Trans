@@ -180,9 +180,8 @@
             </div>
 
             <div class="info-callout">
-              <strong>💡 0 内存闲置自动攒数据提示：</strong>
-              无需一直开着浏览器！双击项目文件夹里的 <code>install_auto_collect.bat</code> 即可注册 Windows 定时任务：
-              每小时自动醒来 5 秒抓拍一次并写入本地 SQLite，其余时间占 <strong>0 MB 内存</strong>；不需要时双击 <code>uninstall_auto_collect.bat</code> 即可卸载。
+              <strong>💡 0 内存闲置 + 30 天滚动自动清理：</strong>
+              双击文件夹里的 <code>install_auto_collect.bat</code> 即可注册 Windows 定时任务：每小时静默醒来 5 秒抓拍并写入本地 SQLite，其余时间占 <strong>0 MB 内存</strong>；系统默认自动清理 <strong>30 天以外</strong>的旧记录，总硬盘体积不到 1 MB（可在设置页修改保留天数）。
             </div>
 
             <div class="form-inline-grid mt-12">
@@ -274,6 +273,7 @@
               <div class="btn-group mt-16 wrap">
                 <a class="btn btn-secondary" href="/api/flights/export/csv?include_demo=true" download>⬇️ 导出全部数据 (CSV)</a>
                 <a class="btn btn-outline" href="/api/flights/export/csv?include_demo=false" download>⬇️ 仅导出真实数据 (CSV)</a>
+                <button class="btn btn-outline" id="btnPruneOld" type="button">🗓️ 立即清理超期旧数据</button>
                 <button class="btn btn-danger-outline" id="btnClearDemo" type="button">🧹 一键清空示例演示数据</button>
                 <button class="btn btn-ghost" id="btnRestoreDemo" type="button">♻️ 恢复示例演示数据</button>
               </div>
@@ -424,17 +424,21 @@
               </div>
             </div>
 
-            <!-- In-app collector option -->
+            <!-- In-app collector & retention option -->
             <div class="settings-section mt-16">
-              <h4 class="section-subtitle">网页打开期间自动抓拍（可选）</h4>
-              <div class="form-inline-grid cols-2 mt-8">
-                <label class="toggle-chip">
+              <h4 class="section-subtitle">自动抓拍与数据保留策略</h4>
+              <div class="form-inline-grid cols-3 mt-8">
+                <label class="toggle-chip align-end mb-2">
                   <input type="checkbox" id="setInAppAutoCollect" />
-                  <span>打开网页时自动定时抓拍关注清单</span>
+                  <span>打开网页时自动抓拍</span>
                 </label>
                 <div class="input-group">
                   <label for="setIntervalMin">抓拍间隔（分钟）</label>
                   <input id="setIntervalMin" type="number" min="5" max="240" value="30" />
+                </div>
+                <div class="input-group">
+                  <label for="setRetentionDays">保留天数（0=永久）</label>
+                  <input id="setRetentionDays" type="number" min="0" max="3650" value="30" />
                 </div>
               </div>
             </div>

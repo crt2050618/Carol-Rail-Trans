@@ -577,7 +577,7 @@ def seed_initial_data(db_path: Path = DB_PATH, force_demo_flights: bool = False)
 
         existing_flights = conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0]
         if existing_flights == 0 or force_demo_flights:
-            for rec in _generate_demo_flights(days=45):
+            for rec in _generate_demo_flights(days=30):
                 res = upsert_flight_record(conn, rec)
                 if res in ("inserted", "updated"):
                     inserted_flights += 1

@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from backend.aviation_ref import AIRPORTS
 from backend.config import get_public_settings, load_settings, save_settings
-from backend.database import clear_demo_records, get_db_stats
+from backend.database import clear_demo_records, get_db_stats, prune_old_records
 from backend.seed_data import seed_initial_data
 from backend.services.providers import get_provider_status_list
 
@@ -103,4 +103,11 @@ def api_clear_demo() -> dict[str, Any]:
 @router.post("/data/restore-demo")
 def api_restore_demo() -> dict[str, Any]:
     res = seed_initial_data(force_demo_flights=True)
+    return {"ok": True, **res, "stats": get_db_stats()}
+
+
+@router.post("/data/prune-old")
+def api_prune_old(days: int | None = None) -> dict[str, Any]:
+    retention = days if days is not None else int(load_settings()["collector"].get("retention_days", 30))
+    res = prune_old_records(retention_days=retention)
     return {"ok": True, **res, "stats": get_db_stats()}

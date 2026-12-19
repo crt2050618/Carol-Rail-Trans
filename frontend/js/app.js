@@ -173,6 +173,15 @@
     document.getElementById("btnParseImage").addEventListener("click", handleParseImage);
 
     // DB management
+    document.getElementById("btnPruneOld").addEventListener("click", async () => {
+      const days = Number(document.getElementById("setRetentionDays")?.value ?? 30);
+      if (days <= 0) return showToast("当前设置为永久保留（0天），请先在设置中填写大于 0 的保留天数", "info");
+      const res = await window.AeroAPI.pruneOld(days);
+      showToast(`清理完成：已删除 ${days} 天前航班记录 ${res.deleted_flights} 条、旧日志 ${res.deleted_logs} 条`, "success");
+      updateStatsUI(res.stats);
+      await Promise.all([loadPopularFlights(), loadPopularRoutes()]);
+      await searchFlight(state.currentFlight);
+    });
     document.getElementById("btnClearDemo").addEventListener("click", async () => {
       if (!confirm("确定清空所有「示例演示」航班记录吗？您自己采集和导入的真实记录会完整保留。")) return;
       const res = await window.AeroAPI.clearDemo();
@@ -304,6 +313,7 @@
       const coll = data.settings.collector || {};
       document.getElementById("setInAppAutoCollect").checked = Boolean(coll.in_app_auto_collect);
       document.getElementById("setIntervalMin").value = coll.interval_minutes || 30;
+      document.getElementById("setRetentionDays").value = coll.retention_days ?? 30;
 
       // Aviation data sources list
       const provList = document.getElementById("aviationProvidersList");
@@ -1278,6 +1288,7 @@
       collector: {
         in_app_auto_collect: document.getElementById("setInAppAutoCollect").checked,
         interval_minutes: Math.max(5, Number(document.getElementById("setIntervalMin").value || 30)),
+        retention_days: Math.max(0, Number(document.getElementById("setRetentionDays").value ?? 30)),
       },
     };
     ["deepseek", "qwen", "gemini"].forEach((pid) => {

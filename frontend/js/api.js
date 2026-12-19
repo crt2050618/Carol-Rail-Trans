@@ -28,6 +28,10 @@ window.AeroAPI = (() => {
     getStats: () => request("/api/data/stats"),
     clearDemo: () => request("/api/data/clear-demo", { method: "POST" }),
     restoreDemo: () => request("/api/data/restore-demo", { method: "POST" }),
+    pruneOld: (days) =>
+      request(`/api/data/prune-old${days !== undefined ? `?days=${days}` : ""}`, {
+        method: "POST",
+      }),
 
     // Flights
     getPopularFlights: (includeDemo) =>

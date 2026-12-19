@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from backend.config import load_settings
-from backend.database import DB_PATH, get_conn, now_iso, upsert_aircraft_fleet, upsert_flight_record
+from backend.database import (
+    DB_PATH,
+    get_conn,
+    now_iso,
+    prune_old_records,
+    upsert_aircraft_fleet,
+    upsert_flight_record,
+)
 from backend.services.providers import CompositeLiveRadarService
 
 
@@ -114,6 +121,7 @@ async def run_watchlist_collection(
                 "candidate": candidate,
             })
 
+        retention_days = int(load_settings().get("collector", {}).get("retention_days", 30))
         summary = (
             f"本次扫描 {len(targets)} 个关注目标，捕获在飞 {hits_found} 架次，新增/更新真实记录 {records_saved} 条。"
         )
@@ -125,12 +133,17 @@ async def run_watchlist_collection(
             (now, trigger_type, len(targets), hits_found, records_saved, summary),
         )
 
+    pruned = prune_old_records(retention_days=retention_days, db_path=db_path)
+    if pruned["deleted_flights"] > 0:
+        summary += f" 已自动清理 {retention_days} 天前旧记录 {pruned['deleted_flights']} 条。"
+
     return {
         "run_at": now,
         "trigger_type": trigger_type,
         "targets_checked": len(targets),
         "hits_found": hits_found,
         "records_saved": records_saved,
+        "pruned": pruned,
         "details": details,
         "summary": summary,
     }

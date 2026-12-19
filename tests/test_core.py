@@ -13,7 +13,14 @@ from backend.aviation_ref import (
     normalize_flight_no,
     normalize_registration,
 )
-from backend.database import clear_demo_records, get_conn, get_db_stats, init_db, upsert_flight_record
+from backend.database import (
+    clear_demo_records,
+    get_conn,
+    get_db_stats,
+    init_db,
+    prune_old_records,
+    upsert_flight_record,
+)
 from backend.main import app
 from backend.seed_data import seed_initial_data
 from backend.services.analytics import analyze_flight_pattern, analyze_registration, compare_route
@@ -151,3 +158,41 @@ def test_fastapi_endpoints():
         r_set = client.get("/api/settings")
         assert r_set.status_code == 200
         assert "deepseek" in r_set.json()["settings"]["ai"]["providers"]
+        assert r_set.json()["settings"]["collector"]["retention_days"] == 30
+
+
+def test_rolling_30_day_retention_prune(tmp_path: Path):
+    from datetime import date, timedelta
+
+    db_file = tmp_path / "prune.db"
+    init_db(db_file)
+    old_date = (date.today() - timedelta(days=45)).isoformat()
+    recent_date = (date.today() - timedelta(days=5)).isoformat()
+    with get_conn(db_file) as conn:
+        upsert_flight_record(
+            conn,
+            {
+                "flight_no": "MU5101",
+                "flight_date": old_date,
+                "origin": "SHA",
+                "destination": "PEK",
+                "actual_aircraft": "A359",
+                "source": "adsb_lol",
+            },
+        )
+        upsert_flight_record(
+            conn,
+            {
+                "flight_no": "MU5101",
+                "flight_date": recent_date,
+                "origin": "SHA",
+                "destination": "PEK",
+                "actual_aircraft": "A359",
+                "source": "adsb_lol",
+            },
+        )
+
+    res = prune_old_records(retention_days=30, db_path=db_file)
+    assert res["deleted_flights"] == 1
+    stats = get_db_stats(db_file)
+    assert stats["total_records"] == 1

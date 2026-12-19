@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -379,3 +379,35 @@ def clear_demo_records(db_path: Path = DB_PATH) -> int:
     with get_conn(db_path) as conn:
         cur = conn.execute("DELETE FROM flight_records WHERE source = 'demo'")
         return cur.rowcount
+
+
+def prune_old_records(retention_days: int = 30, db_path: Path = DB_PATH) -> dict[str, Any]:
+    """Delete flight_records and collection_logs older than retention_days (<=0 disables pruning)."""
+    if retention_days <= 0:
+        return {"enabled": False, "retention_days": retention_days, "deleted_flights": 0, "deleted_logs": 0, "cutoff_date": ""}
+
+    cutoff_date = (date.today() - timedelta(days=retention_days)).isoformat()
+    with get_conn(db_path) as conn:
+        cur_f = conn.execute(
+            "DELETE FROM flight_records WHERE flight_date < ?",
+            (cutoff_date,),
+        )
+        cur_l = conn.execute(
+            "DELETE FROM collection_logs WHERE substr(run_at, 1, 10) < ?",
+            (cutoff_date,),
+        )
+        deleted_flights = cur_f.rowcount
+        deleted_logs = cur_l.rowcount
+
+    if deleted_flights > 0 or deleted_logs > 0:
+        with get_conn(db_path) as conn:
+            conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+
+    return {
+        "enabled": True,
+        "retention_days": retention_days,
+        "cutoff_date": cutoff_date,
+        "deleted_flights": deleted_flights,
+        "deleted_logs": deleted_logs,
+    }
