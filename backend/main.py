@@ -14,7 +14,7 @@ from backend.config import FRONTEND_DIR, load_settings
 from backend.database import init_db
 from backend.routers import ai, aircraft, flights, importer, routes, settings, watchlist
 from backend.seed_data import seed_initial_data
-from backend.services.collector import run_watchlist_collection
+from backend.services.collector import run_regional_radar_sweep, run_watchlist_collection
 
 
 async def _in_app_collector_loop(stop_event: asyncio.Event) -> None:
@@ -25,6 +25,8 @@ async def _in_app_collector_loop(stop_event: asyncio.Event) -> None:
         if cfg.get("in_app_auto_collect", False):
             try:
                 await run_watchlist_collection(trigger_type="in_app_timer")
+                if cfg.get("enable_regional_sweep", True):
+                    await run_regional_radar_sweep(trigger_type="in_app_regional")
             except Exception:
                 pass
         try:

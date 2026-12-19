@@ -15,12 +15,12 @@ This repository implements **AeroPattern (航班执飞规律雷达)**, a local-f
 
 - `backend/main.py` — FastAPI app entrypoint & static frontend mounting
 - `backend/config.py` — Local settings loader/saver with secret masking
-- `backend/database.py` — SQLite schema (`flight_records`, `aircraft_fleet`, `watchlist`, `collection_logs`, `ai_reports`) and upsert helpers
+- `backend/database.py` — SQLite schema (`flight_records`, `aircraft_fleet`, `watchlist`, `collection_logs`, `ai_reports`, `callsign_route_cache`), upsert helpers, and rolling `prune_old_records(retention_days=30)` cleanup
 - `backend/aviation_ref.py` — Airline IATA/ICAO codes, aircraft normalization & widebody classification, major airport metadata
-- `backend/seed_data.py` — Realistic Chinese & international demo flights (`source="demo"`) + special livery reference fleet
-- `backend/services/providers.py` — Free `AdsbLolProvider`, `AdsbDbProvider`, `CompositeLiveRadarService`, plus `BaseCommercialHistoryProvider` stubs for VariFlight / AeroDataBox / FR24
+- `backend/seed_data.py` — Special livery reference fleet (`aircraft_fleet`), default watchlist, plus optional demo generator (disabled by default so the app runs on 100% real data)
+- `backend/services/providers.py` — Free paced `AdsbLolProvider` (with automatic `opendata.adsb.fi` fallback on HTTP 429), `AdsbDbProvider`, `CompositeLiveRadarService`, plus `BaseCommercialHistoryProvider` stubs for VariFlight / AeroDataBox / FR24
 - `backend/services/analytics.py` — Flight pattern engine, route widebody comparison, registration analytics
-- `backend/services/collector.py` — Async watchlist live-radar sweep & SQLite persistence
+- `backend/services/collector.py` — Async watchlist probe + free regional hub radar sweep (`run_regional_radar_sweep`) with SQLite route caching and 30-day rolling cleanup
 - `backend/services/importer.py` — Heuristic CSV / free-text parser for FR24 / Flightera / VariFlight / Umetrip pasted history
 - `backend/services/ai_agent.py` — DeepSeek, Qwen (OpenAI-compatible), and Google Gemini (native REST + multimodal screenshot parsing) with automatic fallback & local DB grounding
 - `backend/routers/*.py` — REST API endpoints grouped by domain (`flights`, `routes`, `aircraft`, `watchlist`, `importer`, `ai`, `settings`)

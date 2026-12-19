@@ -69,6 +69,11 @@ window.AeroAPI = (() => {
     deleteWatchlist: (id) =>
       request(`/api/watchlist/${id}`, { method: "DELETE" }),
     collectNow: () => request("/api/watchlist/collect-now", { method: "POST" }),
+    sweepRegional: (zones = null) =>
+      request("/api/watchlist/sweep-regional", {
+        method: "POST",
+        body: JSON.stringify({ zones, max_route_lookups: 60 }),
+      }),
 
     // Importer
     parseText: (payload) =>

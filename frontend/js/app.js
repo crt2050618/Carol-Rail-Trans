@@ -4,9 +4,9 @@
 
   const state = {
     activeTab: "flight",
-    includeDemo: true,
-    currentFlight: "CA1501",
-    currentReg: "B-919A",
+    includeDemo: false,
+    currentFlight: "",
+    currentReg: "B-2001",
     pendingImportRecords: [],
     pendingImportSource: "manual_import",
     selectedImageFile: null,
@@ -16,18 +16,31 @@
   // ==================== Boot ====================
   async function init() {
     window.AeroUI.initTheme();
+    document.getElementById("globalIncludeDemo").checked = state.includeDemo;
     bindEvents();
     await loadSettingsAndMeta();
-    await Promise.all([
+    const [flightsData] = await Promise.all([
       loadPopularFlights(),
       loadPopularRoutes(),
       loadSpecialLiveries(),
       loadWatchlist(),
     ]);
-    await searchFlight(state.currentFlight);
+    const firstFlight = flightsData?.flights?.[0]?.flight_no || "";
+    if (firstFlight) {
+      await searchFlight(firstFlight);
+    } else {
+      document.getElementById("flightResultContainer").innerHTML = `
+        <div class="card empty-state">
+          <h3>本地库目前暂无真实航班记录</h3>
+          <p>点击右上角「🌐 实时扫频抓真数据」即可立刻从免费 ADS-B 雷达抓取当前真实在飞航班！</p>
+        </div>`;
+    }
   }
 
   function bindEvents() {
+    // Top bar one-click regional sweep
+    document.getElementById("topSweepBtn").addEventListener("click", () => handleRegionalSweep("topSweepBtn"));
+
     // Theme toggle
     document.getElementById("themeToggleBtn").addEventListener("click", () => {
       const next = window.AeroUI.getTheme() === "dark" ? "light" : "dark";
@@ -122,6 +135,7 @@
     // Tab 4: Watchlist & Collector
     document.getElementById("btnAddWatch").addEventListener("click", handleAddWatch);
     document.getElementById("btnCollectNow").addEventListener("click", handleCollectNow);
+    document.getElementById("btnSweepRegional").addEventListener("click", () => handleRegionalSweep("btnSweepRegional"));
 
     // Tab 4: Importer
     document.getElementById("btnFillImportSample").addEventListener("click", () => {
@@ -342,15 +356,15 @@
       const data = await window.AeroAPI.getPopularFlights(state.includeDemo);
       const wrap = document.getElementById("popularFlightPills");
       if (!data.flights.length) {
-        wrap.innerHTML = `<span class="muted text-sm">暂无本地记录，可先导入或采集</span>`;
-        return;
+        wrap.innerHTML = `<span class="muted text-sm">暂无本地真实记录，点击右上角「🌐 实时扫频抓真数据」立即抓取</span>`;
+        return data;
       }
       wrap.innerHTML = data.flights
-        .slice(0, 12)
+        .slice(0, 14)
         .map(
           (f) => `
         <button class="pill-btn mono" data-quick-flight="${esc(f.flight_no)}" type="button">
-          ${esc(f.flight_no)} <span class="muted">${esc(f.origin)}-${esc(f.destination)}</span>
+          ${esc(f.flight_no)} ${f.origin && f.destination ? `<span class="muted">${esc(f.origin)}-${esc(f.destination)}</span>` : ""}
           ${f.widebody_rate >= 70 ? `<span style="color:var(--emerald)">宽${Math.round(f.widebody_rate)}%</span>` : ""}
         </button>`
         )
@@ -358,8 +372,9 @@
       wrap.querySelectorAll("[data-quick-flight]").forEach((btn) => {
         btn.addEventListener("click", () => searchFlight(btn.dataset.quickFlight));
       });
+      return data;
     } catch {
-      // ignore
+      return { flights: [] };
     }
   }
 
@@ -478,7 +493,7 @@
         <div class="charts-grid-2">
           <div class="card">
             <div class="card-header">
-              <h3>📅 周几执飞规律热力图（周一至周日 × 机型）</h3>
+              <h3>📅 星期执飞周期热力图（近 ${d.days} 天内各「星期几」累计次数 · 每天仅 1 班）</h3>
             </div>
             <div id="chartWeekdayHeatmap" class="chart-box"></div>
             <div class="info-callout mt-8">${esc(d.weekday_summary)}</div>
@@ -493,7 +508,7 @@
 
         <div class="card" style="margin-bottom:16px;">
           <div class="card-header">
-            <h3>📈 近期每日实际执飞时间线（红框标记计划/实际换机日）</h3>
+            <h3>📈 每日执飞时间线（每天仅 1 班 · 柱高仅区分宽体/窄体 · 红框=换机日）</h3>
             <span class="muted text-sm">高柱 = 宽体客机 · 低柱 = 窄体/支线客机</span>
           </div>
           <div id="chartFlightTimeline" class="chart-box-tall"></div>
@@ -1114,6 +1129,47 @@
       await refreshStatsPill();
     } catch (err) {
       showToast(err.message, "error");
+    }
+  }
+
+  async function handleRegionalSweep(triggerBtnId) {
+    const btn = document.getElementById(triggerBtnId);
+    const origText = btn ? btn.textContent : "";
+    const box = document.getElementById("collectSweepResult");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "📡 正在全网扫频...";
+    }
+    if (box) {
+      box.classList.remove("hidden");
+      box.textContent = "正在扫描中国主要枢纽 + 亚太热门枢纽的免费实时 ADS-B 雷达并匹配航线...";
+    }
+    try {
+      const res = await window.AeroAPI.sweepRegional();
+      if (box) {
+        const samples = (res.sample || [])
+          .slice(0, 8)
+          .map((s) => `${esc(s.flight_no)}(${esc(s.actual_aircraft)}${s.origin ? " " + esc(s.origin) + "→" + esc(s.destination) : ""})`)
+          .join(" · ");
+        box.innerHTML = `<div><strong>${esc(res.summary)}</strong></div>${samples ? `<div class="muted text-sm mt-6">本次捕获样本：${samples}</div>` : ""}`;
+      }
+      showToast(res.summary, "success", 5000);
+      await loadWatchlist();
+      await refreshStatsPill();
+      const [fData] = await Promise.all([loadPopularFlights(), loadPopularRoutes()]);
+      if (!state.currentFlight && fData?.flights?.[0]?.flight_no) {
+        await searchFlight(fData.flights[0].flight_no);
+      } else if (state.currentFlight && state.activeTab === "flight") {
+        await searchFlight(state.currentFlight);
+      }
+    } catch (err) {
+      if (box) box.textContent = `区域扫频失败：${err.message}`;
+      showToast(`区域扫频失败：${err.message}`, "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     }
   }
 

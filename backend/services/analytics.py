@@ -473,7 +473,11 @@ def list_popular_flights(include_demo: bool = True, db_path: Path = DB_PATH) -> 
             FROM flight_records
             {where}
             GROUP BY flight_no
-            ORDER BY (cnt - demo_cnt) DESC, cnt DESC, flight_no ASC
+            ORDER BY (cnt - demo_cnt) DESC,
+                     CASE WHEN origin != '' AND destination != '' THEN 1 ELSE 0 END DESC,
+                     wb_cnt DESC,
+                     cnt DESC,
+                     flight_no ASC
             LIMIT 30
             """
         ).fetchall()

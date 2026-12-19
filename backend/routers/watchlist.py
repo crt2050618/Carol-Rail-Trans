@@ -9,7 +9,11 @@ from pydantic import BaseModel
 
 from backend.aviation_ref import flight_no_to_callsign, normalize_flight_no, normalize_registration
 from backend.database import DB_PATH, get_conn, now_iso
-from backend.services.collector import run_watchlist_collection
+from backend.services.collector import (
+    get_radar_zones_meta,
+    run_regional_radar_sweep,
+    run_watchlist_collection,
+)
 
 router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
 
@@ -27,6 +31,11 @@ class WatchlistUpdate(BaseModel):
     label: str | None = None
 
 
+class RegionalSweepRequest(BaseModel):
+    zones: list[str] | None = None
+    max_route_lookups: int = 50
+
+
 @router.get("")
 def api_get_watchlist() -> dict[str, Any]:
     with get_conn(DB_PATH) as conn:
@@ -40,7 +49,7 @@ def api_get_watchlist() -> dict[str, Any]:
                 "SELECT * FROM collection_logs ORDER BY id DESC LIMIT 15"
             ).fetchall()
         ]
-    return {"items": items, "logs": logs}
+    return {"items": items, "logs": logs, "zones": get_radar_zones_meta()}
 
 
 @router.post("")
@@ -107,3 +116,14 @@ def api_delete_watchlist(item_id: int) -> dict[str, Any]:
 @router.post("/collect-now")
 async def api_collect_now() -> dict[str, Any]:
     return await run_watchlist_collection(trigger_type="manual")
+
+
+@router.post("/sweep-regional")
+async def api_sweep_regional(body: RegionalSweepRequest | None = None) -> dict[str, Any]:
+    zones = body.zones if body else None
+    max_lookups = body.max_route_lookups if body else 50
+    return await run_regional_radar_sweep(
+        zones=zones,
+        trigger_type="regional_manual",
+        max_route_lookups=max_lookups,
+    )

@@ -31,8 +31,12 @@
           <span id="dbStatusText">加载中...</span>
         </div>
 
-        <label class="toggle-chip" title="关闭后只展示您自己采集或导入的真实航班数据">
-          <input type="checkbox" id="globalIncludeDemo" checked />
+        <button class="btn btn-secondary btn-sm" id="topSweepBtn" type="button" title="扫描免费 ADS-B 雷达，一键抓取当前中国及亚太真实在飞航班入库">
+          🌐 实时扫频抓真数据
+        </button>
+
+        <label class="toggle-chip" title="默认仅显示真实采集与导入的数据；勾选后才显示内置演示样本">
+          <input type="checkbox" id="globalIncludeDemo" />
           <span>含示例数据</span>
         </label>
 
@@ -60,16 +64,15 @@
           <div class="search-row">
             <div class="input-group flex-1">
               <label for="flightInput">航班号（支持 IATA / 呼号）</label>
-              <input id="flightInput" type="text" placeholder="如 MU5101、CA1501、MU9191、CZ3101、3U8881、EK303" value="CA1501" autocomplete="off" />
+              <input id="flightInput" type="text" placeholder="如 MU544、CA8288、MU5101、SQ857" value="" autocomplete="off" />
             </div>
             <div class="input-group w-140">
               <label for="flightDays">统计窗口</label>
               <select id="flightDays">
                 <option value="14">近 14 天</option>
-                <option value="30">近 30 天</option>
-                <option value="60" selected>近 60 天</option>
+                <option value="30" selected>近 30 天</option>
+                <option value="60">近 60 天</option>
                 <option value="90">近 90 天</option>
-                <option value="180">近 180 天</option>
               </select>
             </div>
             <div class="btn-group align-end">
@@ -173,10 +176,13 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h3>📡 免费雷达「每日蹲守」关注清单</h3>
-                <p class="muted text-sm">使用免费 adsb.lol + adsbdb 接口，实时抓拍在飞目标并自动沉淀为本地历史库。</p>
+                <h3>📡 免费雷达真实数据采集（定点蹲守 + 区域全网扫频）</h3>
+                <p class="muted text-sm">直连免费 adsb.lol + adsbdb，实时抓取真实在飞航班、机型、机号与航线入库。</p>
               </div>
-              <button class="btn btn-primary" id="btnCollectNow" type="button">⚡ 立即全量抓拍一次</button>
+              <div class="btn-group wrap">
+                <button class="btn btn-primary" id="btnSweepRegional" type="button">🌐 区域雷达扫频抓真数据</button>
+                <button class="btn btn-secondary" id="btnCollectNow" type="button">⚡ 定点抓拍关注清单</button>
+              </div>
             </div>
 
             <div class="info-callout">

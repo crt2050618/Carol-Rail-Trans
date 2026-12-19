@@ -139,13 +139,13 @@ def test_fastapi_endpoints():
         assert client.get("/").status_code == 200
         assert client.get("/static/vendor/echarts.min.js").status_code == 200
 
-        r_flight = client.get("/api/flights/CA1501?days=60&include_demo=true")
+        r_flight = client.get("/api/flights/CA1501?days=30&include_demo=false")
         assert r_flight.status_code == 200
-        assert r_flight.json()["found"] is True
+        assert "found" in r_flight.json()
 
-        r_route = client.get("/api/routes/compare?origin=SHA&destination=PEK&days=60")
+        r_route = client.get("/api/routes/compare?origin=SHA&destination=PEK&days=30&include_demo=false")
         assert r_route.status_code == 200
-        assert r_route.json()["flight_count"] >= 3
+        assert "flights" in r_route.json()
 
         r_liv = client.get("/api/aircraft/liveries")
         assert r_liv.status_code == 200
@@ -154,6 +154,7 @@ def test_fastapi_endpoints():
         r_watch = client.get("/api/watchlist")
         assert r_watch.status_code == 200
         assert len(r_watch.json()["items"]) >= 4
+        assert len(r_watch.json()["zones"]) >= 5
 
         r_set = client.get("/api/settings")
         assert r_set.status_code == 200

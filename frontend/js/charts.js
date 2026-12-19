@@ -104,7 +104,7 @@ window.AeroCharts = (() => {
           const cnt = p.value[2];
           const wdRow = data.weekday_matrix[p.value[0]];
           const pct = wdRow.total ? ((cnt * 100) / wdRow.total).toFixed(0) : 0;
-          return `<strong>${wd} · ${ac}</strong><br/>执飞 ${cnt} 次（占${wd}的 ${pct}%）`;
+          return `<strong>${wd} · ${ac}</strong><br/>统计区间内所有${wd}合计 ${wdRow.total} 班（每天仅1班）<br/>其中 ${ac} 累计执飞 <strong>${cnt} 次</strong>（占 ${pct}%）`;
         },
       },
       grid: { top: 20, right: 20, bottom: 42, left: 68 },
@@ -141,7 +141,7 @@ window.AeroCharts = (() => {
           itemStyle: { borderRadius: 6, borderColor: t.isDark ? "#0f192b" : "#ffffff", borderWidth: 3 },
           label: {
             show: true,
-            formatter: (p) => (p.value[2] > 0 ? String(p.value[2]) : ""),
+            formatter: (p) => (p.value[2] > 0 ? `${p.value[2]}次` : ""),
             color: t.isDark ? "#f8fafc" : "#0f172a",
             fontWeight: 700,
           },
@@ -230,8 +230,8 @@ window.AeroCharts = (() => {
           if (!item) return "";
           const swapped = item.scheduled_aircraft && item.scheduled_aircraft !== item.actual_aircraft;
           return [
-            `<strong>${item.flight_date} (${window.AeroUI.weekdayFromIso(item.flight_date)})</strong>`,
-            `实际执飞：<strong>${item.actual_aircraft}</strong> ${item.is_widebody ? "(宽体)" : "(窄体)"}`,
+            `<strong>${item.flight_date} (${window.AeroUI.weekdayFromIso(item.flight_date)}) · 当日执飞 1 班</strong>`,
+            `实际机型：<strong>${item.actual_aircraft}</strong> ${item.is_widebody ? "(宽体客机)" : "(窄体/支线)"}`,
             item.scheduled_aircraft ? `计划机型：${item.scheduled_aircraft}${swapped ? " ⚠️ 发生换机" : ""}` : "",
             item.registration ? `注册号：${item.registration}${item.livery_name ? " · 🎨 " + item.livery_name : ""}` : "",
           ]

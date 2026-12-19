@@ -84,10 +84,12 @@ def default_settings() -> dict[str, Any]:
             "interval_minutes": 30,
             "request_timeout_seconds": 10,
             "retention_days": 30,
+            "enable_regional_sweep": True,
+            "sweep_zones": ["cn_north", "cn_east", "cn_south", "cn_west", "cn_taiwan", "asia_hubs"],
         },
         "ui": {
-            "include_demo_by_default": True,
-            "default_days": 60,
+            "include_demo_by_default": False,
+            "default_days": 30,
         },
     }
 

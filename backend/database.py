@@ -148,6 +148,17 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 content TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS callsign_route_cache (
+                callsign TEXT PRIMARY KEY,
+                flight_no TEXT DEFAULT '',
+                airline_iata TEXT DEFAULT '',
+                airline_name TEXT DEFAULT '',
+                origin TEXT DEFAULT '',
+                destination TEXT DEFAULT '',
+                found INTEGER DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
             """
         )
 

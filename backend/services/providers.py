@@ -93,11 +93,20 @@ class AdsbDbProvider:
 
 
 class AdsbLolProvider:
-    """Free community live ADS-B radar via api.adsb.lol (no API key)."""
+    """Free community live ADS-B radar via api.adsb.lol with automatic opendata.adsb.fi fallback."""
 
     BASE_URL = "https://api.adsb.lol/v2"
+    FALLBACK_BASE_URL = "https://opendata.adsb.fi/api/v2"
+    _lock: asyncio.Lock | None = None
+    _last_req_ts: float = 0.0
 
-    def _normalize_ac(self, ac: dict[str, Any]) -> dict[str, Any]:
+    @classmethod
+    def _get_lock(cls) -> asyncio.Lock:
+        if cls._lock is None:
+            cls._lock = asyncio.Lock()
+        return cls._lock
+
+    def _normalize_ac(self, ac: dict[str, Any], source_name: str = "adsb_lol") -> dict[str, Any]:
         callsign = (ac.get("flight") or "").strip().upper()
         reg = normalize_registration(ac.get("r"))
         ac_icao = normalize_aircraft_code(ac.get("t"))
@@ -118,39 +127,88 @@ class AdsbLolProvider:
             "squawk": ac.get("squawk") or "",
             "desc": ac.get("desc") or "",
             "seen_sec": ac.get("seen"),
-            "source": "adsb_lol",
+            "source": source_name,
         }
 
-    async def _get_list(self, endpoint: str, timeout: float = 8.0) -> list[dict[str, Any]]:
-        url = f"{self.BASE_URL}/{endpoint}"
+    async def _fetch_json_list(self, url: str, timeout: float, source_name: str) -> tuple[int, list[dict[str, Any]]]:
         try:
             async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
                 resp = await client.get(url)
                 if resp.status_code != 200:
-                    return []
+                    return resp.status_code, []
                 payload = resp.json()
-                items = payload.get("ac") or []
-                return [self._normalize_ac(x) for x in items if isinstance(x, dict)]
+                items = payload.get("ac") or payload.get("aircraft") or []
+                return 200, [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)]
         except Exception:
+            return 0, []
+
+    async def _get_list(
+        self,
+        lol_endpoint: str,
+        fi_endpoint: str | None = None,
+        timeout: float = 10.0,
+    ) -> list[dict[str, Any]]:
+        import time
+
+        # Polite global pacing (~1.2s between requests) avoids HTTP 429 on free community radars
+        async with self._get_lock():
+            elapsed = time.monotonic() - self.__class__._last_req_ts
+            if elapsed < 1.25:
+                await asyncio.sleep(1.25 - elapsed)
+            self.__class__._last_req_ts = time.monotonic()
+
+            status, items = await self._fetch_json_list(
+                f"{self.BASE_URL}/{lol_endpoint}", timeout=timeout, source_name="adsb_lol"
+            )
+            if status == 200:
+                return items
+
+            # Fallback to opendata.adsb.fi on 429 or transient error
+            if fi_endpoint:
+                await asyncio.sleep(0.5)
+                fb_status, fb_items = await self._fetch_json_list(
+                    f"{self.FALLBACK_BASE_URL}/{fi_endpoint}", timeout=timeout, source_name="adsb_lol"
+                )
+                if fb_status == 200:
+                    return fb_items
+
+            # One final polite retry after brief backoff on 429
+            if status == 429:
+                await asyncio.sleep(2.5)
+                _, retry_items = await self._fetch_json_list(
+                    f"{self.BASE_URL}/{lol_endpoint}", timeout=timeout, source_name="adsb_lol"
+                )
+                return retry_items
             return []
 
-    async def lookup_by_registration(self, reg: str, timeout: float = 8.0) -> list[dict[str, Any]]:
+    async def lookup_by_registration(self, reg: str, timeout: float = 10.0) -> list[dict[str, Any]]:
         norm = normalize_registration(reg)
         if not norm:
             return []
-        return await self._get_list(f"reg/{norm}", timeout=timeout)
+        return await self._get_list(f"reg/{norm}", fi_endpoint=f"registration/{norm}", timeout=timeout)
 
-    async def lookup_by_hex(self, hex_code: str, timeout: float = 8.0) -> list[dict[str, Any]]:
+    async def lookup_by_hex(self, hex_code: str, timeout: float = 10.0) -> list[dict[str, Any]]:
         h = (hex_code or "").strip().lower()
         if not h:
             return []
-        return await self._get_list(f"hex/{h}", timeout=timeout)
+        return await self._get_list(f"hex/{h}", fi_endpoint=f"icao/{h}", timeout=timeout)
 
-    async def lookup_by_callsign(self, callsign: str, timeout: float = 8.0) -> list[dict[str, Any]]:
+    async def lookup_by_callsign(self, callsign: str, timeout: float = 10.0) -> list[dict[str, Any]]:
         cs = (callsign or "").strip().upper()
         if not cs:
             return []
-        return await self._get_list(f"callsign/{cs}", timeout=timeout)
+        return await self._get_list(f"callsign/{cs}", fi_endpoint=f"callsign/{cs}", timeout=timeout)
+
+    async def lookup_by_point(
+        self, lat: float, lon: float, dist_nm: int = 250, timeout: float = 10.0
+    ) -> list[dict[str, Any]]:
+        """Free regional ADS-B sweep around (lat, lon) within dist_nm nautical miles (max 250)."""
+        dist = max(10, min(250, int(dist_nm)))
+        return await self._get_list(
+            f"point/{lat}/{lon}/{dist}",
+            fi_endpoint=f"lat/{lat}/lon/{lon}/dist/{dist}",
+            timeout=timeout,
+        )
 
 
 class CompositeLiveRadarService:

@@ -551,8 +551,16 @@ def _generate_demo_flights(days: int = 45) -> list[dict[str, Any]]:
     return records
 
 
-def seed_initial_data(db_path: Path = DB_PATH, force_demo_flights: bool = False) -> dict[str, int]:
-    """Populate fleet reference, default watchlist (if empty), and demo flights (if DB empty or forced)."""
+def seed_initial_data(
+    db_path: Path = DB_PATH,
+    force_demo_flights: bool = False,
+    seed_demo_if_empty: bool = False,
+) -> dict[str, int]:
+    """Populate real aircraft fleet reference & default watchlist.
+
+    Demo flights are NO LONGER auto-seeded unless explicitly requested via force_demo_flights=True
+    or seed_demo_if_empty=True, keeping the database 100% real data by default.
+    """
     inserted_flights = 0
     fleet_count = 0
     watch_count = 0
@@ -576,7 +584,7 @@ def seed_initial_data(db_path: Path = DB_PATH, force_demo_flights: bool = False)
                 watch_count += 1
 
         existing_flights = conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0]
-        if existing_flights == 0 or force_demo_flights:
+        if force_demo_flights or (seed_demo_if_empty and existing_flights == 0):
             for rec in _generate_demo_flights(days=30):
                 res = upsert_flight_record(conn, rec)
                 if res in ("inserted", "updated"):
