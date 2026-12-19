@@ -38,7 +38,8 @@
   }
 
   function bindEvents() {
-    // Top bar one-click regional sweep
+    // Top bar one-click cloud sync & regional sweep
+    document.getElementById("topSyncCloudBtn").addEventListener("click", () => handleSyncCloud("topSyncCloudBtn"));
     document.getElementById("topSweepBtn").addEventListener("click", () => handleRegionalSweep("topSweepBtn"));
 
     // Theme toggle
@@ -136,6 +137,15 @@
     document.getElementById("btnAddWatch").addEventListener("click", handleAddWatch);
     document.getElementById("btnCollectNow").addEventListener("click", handleCollectNow);
     document.getElementById("btnSweepRegional").addEventListener("click", () => handleRegionalSweep("btnSweepRegional"));
+    document.getElementById("btnSyncCloud").addEventListener("click", () => handleSyncCloud("btnSyncCloud"));
+    document.getElementById("btnExportCloudWatch").addEventListener("click", async () => {
+      try {
+        const res = await window.AeroAPI.exportCloudWatchlist();
+        showToast(`已将 ${res.watchlist_count} 个关注目标写入 cloud_data/watchlist.json`, "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
 
     // Tab 4: Importer
     document.getElementById("btnFillImportSample").addEventListener("click", () => {
@@ -1095,6 +1105,19 @@
         });
       });
 
+      const csBanner = document.getElementById("cloudStatusBanner");
+      if (csBanner && data.cloud_status) {
+        const cs = data.cloud_status;
+        const ls = cs.latest_status || {};
+        const remoteTag = cs.has_git_remote
+          ? `<span class="badge badge-real">已绑定 GitHub 远端</span>`
+          : `<span class="badge badge-gold">待绑定 GitHub 仓库</span>`;
+        const runInfo = ls.last_run_bjt
+          ? `最近云端快照：${esc(ls.last_run_bjt.replace("T", " ").slice(0, 19))} · 当日累计 ${ls.today_total_flights || 0} 班 · 已存 ${cs.daily_files_count} 天`
+          : `本地已有 ${cs.daily_files_count} 天云端快照文件`;
+        csBanner.innerHTML = `${remoteTag} <span class="muted">${runInfo}</span>`;
+      }
+
       const logsEl = document.getElementById("collectLogsList");
       logsEl.innerHTML = data.logs.length
         ? data.logs
@@ -1129,6 +1152,39 @@
       await refreshStatsPill();
     } catch (err) {
       showToast(err.message, "error");
+    }
+  }
+
+  async function handleSyncCloud(triggerBtnId) {
+    const btn = document.getElementById(triggerBtnId);
+    const origText = btn ? btn.textContent : "";
+    const box = document.getElementById("collectSweepResult");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "☁️ 正在同步云端...";
+    }
+    try {
+      const res = await window.AeroAPI.syncCloud(true);
+      if (box) {
+        box.classList.remove("hidden");
+        box.innerHTML = `<strong>${esc(res.summary)}</strong>`;
+      }
+      showToast(res.summary, "success", 5000);
+      updateStatsUI(res.stats);
+      await loadWatchlist();
+      const [fData] = await Promise.all([loadPopularFlights(), loadPopularRoutes()]);
+      if (!state.currentFlight && fData?.flights?.[0]?.flight_no) {
+        await searchFlight(fData.flights[0].flight_no);
+      } else if (state.currentFlight && state.activeTab === "flight") {
+        await searchFlight(state.currentFlight);
+      }
+    } catch (err) {
+      showToast(`云端同步失败：${err.message}`, "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     }
   }
 

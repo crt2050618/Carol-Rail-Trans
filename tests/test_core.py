@@ -197,3 +197,56 @@ def test_rolling_30_day_retention_prune(tmp_path: Path):
     assert res["deleted_flights"] == 1
     stats = get_db_stats(db_file)
     assert stats["total_records"] == 1
+
+
+def test_cloud_sync_imports_daily_json_and_prunes_old(tmp_path: Path):
+    import json
+    from datetime import date, timedelta
+
+    from backend.services.cloud_sync import sync_cloud_data
+
+    db_file = tmp_path / "sync.db"
+    init_db(db_file)
+    flights_dir = tmp_path / "flights"
+    flights_dir.mkdir()
+
+    today_s = date.today().isoformat()
+    old_s = (date.today() - timedelta(days=45)).isoformat()
+
+    (flights_dir / f"{today_s}.json").write_text(
+        json.dumps([
+            {
+                "flight_no": "MU544",
+                "callsign": "CES544",
+                "airline_iata": "MU",
+                "flight_date": today_s,
+                "origin": "SIN",
+                "destination": "PVG",
+                "actual_aircraft": "B77W",
+                "registration": "B-2001",
+                "icao_hex": "780CAE",
+                "source": "adsb_lol",
+            }
+        ]),
+        encoding="utf-8",
+    )
+    (flights_dir / f"{old_s}.json").write_text(
+        json.dumps([
+            {
+                "flight_no": "CA1501",
+                "flight_date": old_s,
+                "origin": "PEK",
+                "destination": "SHA",
+                "actual_aircraft": "B748",
+                "registration": "B-2485",
+                "source": "adsb_lol",
+            }
+        ]),
+        encoding="utf-8",
+    )
+
+    res = sync_cloud_data(pull_git=False, db_path=db_file, flights_dir=flights_dir)
+    assert res["ok"] is True
+    assert res["files_read"] == 1  # old file beyond 30 days skipped automatically
+    assert res["inserted"] == 1
+    assert res["stats"]["real_records"] == 1

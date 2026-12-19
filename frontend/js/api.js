@@ -74,6 +74,10 @@ window.AeroAPI = (() => {
         method: "POST",
         body: JSON.stringify({ zones, max_route_lookups: 60 }),
       }),
+    syncCloud: (pullGit = true) =>
+      request(`/api/watchlist/sync-cloud?pull_git=${pullGit}`, { method: "POST" }),
+    exportCloudWatchlist: () =>
+      request("/api/watchlist/export-cloud-watchlist", { method: "POST" }),
 
     // Importer
     parseText: (payload) =>

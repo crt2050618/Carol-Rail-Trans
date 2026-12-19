@@ -9,6 +9,11 @@ from pydantic import BaseModel
 
 from backend.aviation_ref import flight_no_to_callsign, normalize_flight_no, normalize_registration
 from backend.database import DB_PATH, get_conn, now_iso
+from backend.services.cloud_sync import (
+    export_local_watchlist_to_cloud,
+    get_cloud_status,
+    sync_cloud_data,
+)
 from backend.services.collector import (
     get_radar_zones_meta,
     run_regional_radar_sweep,
@@ -49,7 +54,12 @@ def api_get_watchlist() -> dict[str, Any]:
                 "SELECT * FROM collection_logs ORDER BY id DESC LIMIT 15"
             ).fetchall()
         ]
-    return {"items": items, "logs": logs, "zones": get_radar_zones_meta()}
+    return {
+        "items": items,
+        "logs": logs,
+        "zones": get_radar_zones_meta(),
+        "cloud_status": get_cloud_status(),
+    }
 
 
 @router.post("")
@@ -127,3 +137,18 @@ async def api_sweep_regional(body: RegionalSweepRequest | None = None) -> dict[s
         trigger_type="regional_manual",
         max_route_lookups=max_lookups,
     )
+
+
+@router.get("/cloud-status")
+def api_cloud_status() -> dict[str, Any]:
+    return get_cloud_status()
+
+
+@router.post("/sync-cloud")
+def api_sync_cloud(pull_git: bool = True) -> dict[str, Any]:
+    return sync_cloud_data(pull_git=pull_git)
+
+
+@router.post("/export-cloud-watchlist")
+def api_export_cloud_watchlist() -> dict[str, Any]:
+    return export_local_watchlist_to_cloud()

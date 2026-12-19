@@ -26,6 +26,8 @@ This repository implements **AeroPattern (航班执飞规律雷达)**, a local-f
 - `backend/routers/*.py` — REST API endpoints grouped by domain (`flights`, `routes`, `aircraft`, `watchlist`, `importer`, `ai`, `settings`)
 - `frontend/` — `index.html`, `css/styles.css`, `vendor/echarts.min.js`, `js/{api,ui,charts,app}.js`
 - `collect_once.py` — Standalone CLI collector for Windows Task Scheduler
+- `cloud_collect.py` & `.github/workflows/cloud_collect.yml` — 0-cost 24/7 GitHub Actions collector storing Beijing-time daily JSON snapshots in `cloud_data/flights/YYYY-MM-DD.json` (30-day rolling prune, depends only on `httpx`)
+- `backend/services/cloud_sync.py` & `sync_cloud.bat` — Pulls `cloud_data/` from GitHub and merges 30-day cloud snapshots into local SQLite
 - `tests/test_core.py` — Automated pytest verification suite
 
 ## Commands (Windows)

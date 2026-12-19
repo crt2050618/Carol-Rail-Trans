@@ -1,0 +1,49 @@
+name: AeroPattern 24/7 Cloud Radar Collector
+
+on:
+  schedule:
+    # Runs every 2 hours (12 runs/day -> ~240 min/month, well within GitHub's 2,000 free min/month)
+    - cron: "15 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aeropattern-cloud-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight HTTP client
+        run: pip install --quiet httpx
+
+      - name: Run free ADS-B regional & watchlist sweep
+        run: python cloud_collect.py
+
+      - name: Commit and push updated 30-day cloud snapshots
+        run: |
+          git config user.name "AeroPattern Cloud Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add cloud_data/
+          if git diff --cached --quiet; then
+            echo "No new flight data changes to commit."
+            exit 0
+          fi
+          TODAY=$(TZ=Asia/Shanghai date +"%Y-%m-%d %H:%M BJT")
+          git commit -m "chore(cloud): real ADS-B snapshot ${TODAY}"
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}"
