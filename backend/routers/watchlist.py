@@ -145,8 +145,8 @@ def api_cloud_status() -> dict[str, Any]:
 
 
 @router.post("/sync-cloud")
-def api_sync_cloud(pull_git: bool = True) -> dict[str, Any]:
-    return sync_cloud_data(pull_git=pull_git)
+def api_sync_cloud(pull_git: bool = True, push_git: bool = True) -> dict[str, Any]:
+    return sync_cloud_data(pull_git=pull_git, push_git=push_git)
 
 
 @router.post("/export-cloud-watchlist")
