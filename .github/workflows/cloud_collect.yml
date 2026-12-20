@@ -1,20 +1,30 @@
-name: AeroPattern 24/7 Cloud Radar Collector
+name: AeroPattern 24/7 Cloud Radar Collector & Pages Deploy
 
 on:
   schedule:
-    # Runs every 2 hours (12 runs/day -> ~240 min/month, well within GitHub's 2,000 free min/month)
+    # Runs every 2 hours (12 runs/day -> well within GitHub free tier)
     - cron: "15 */2 * * *"
   workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "pages_src/**"
+      - "build_pages.py"
+      - "cloud_data/**"
+      - ".github/workflows/cloud_collect.yml"
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
-  group: aeropattern-cloud-collect
+  group: aeropattern-cloud-pages
   cancel-in-progress: false
 
 jobs:
   collect:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -47,3 +57,40 @@ jobs:
           git commit -m "chore(cloud): real ADS-B snapshot ${TODAY}"
           git pull --rebase origin "${GITHUB_REF_NAME}" || true
           git push origin "HEAD:${GITHUB_REF_NAME}"
+
+  deploy_pages:
+    needs: collect
+    if: ${{ !cancelled() && (needs.collect.result == 'success' || needs.collect.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout latest main (including fresh cloud_data)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build static mobile web app into site/
+        run: python build_pages.py
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

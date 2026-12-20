@@ -250,3 +250,36 @@ def test_cloud_sync_imports_daily_json_and_prunes_old(tmp_path: Path):
     assert res["files_read"] == 1  # old file beyond 30 days skipped automatically
     assert res["inserted"] == 1
     assert res["stats"]["real_records"] == 1
+
+
+def test_build_pages_static_site(tmp_path: Path):
+    import json
+    from datetime import date
+
+    from build_pages import build_pages
+
+    flights_dir = tmp_path / "flights"
+    flights_dir.mkdir()
+    today_s = date.today().isoformat()
+    (flights_dir / f"{today_s}.json").write_text(
+        json.dumps([
+            {
+                "flight_no": "SQ801",
+                "flight_date": today_s,
+                "origin": "PEK",
+                "destination": "SIN",
+                "actual_aircraft": "B78X",
+                "registration": "9V-SCU",
+                "airline_iata": "SQ",
+            }
+        ]),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "site_out"
+    res = build_pages(out_dir=out_dir, flights_dir=flights_dir)
+    assert res["records"] == 1
+    assert (out_dir / "index.html").exists()
+    assert (out_dir / "vendor" / "echarts.min.js").exists()
+    bundle = json.loads((out_dir / "data" / "bundle.json").read_text("utf-8"))
+    assert bundle["stats"]["total_records"] == 1
+    assert bundle["records"][0][0] == "SQ801"

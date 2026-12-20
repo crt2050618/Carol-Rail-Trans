@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="执飞雷达" />
+  <title>AeroPattern · 航班执飞规律雷达（云端在线版）</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./css/mobile.css" />
+  <script src="./vendor/echarts.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand" id="brandHome">
+        <img src="./icon.svg" alt="AeroPattern" class="brand-logo" />
+        <div>
+          <div class="brand-title">AeroPattern <span class="brand-badge">云端在线</span></div>
+          <div class="brand-sub" id="cloudFreshnessText">正在加载近 30 天真实云端数据...</div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button class="icon-btn" id="btnReloadBundle" type="button" title="刷新最新云端数据">🔄</button>
+        <button class="icon-btn" id="btnThemeToggle" type="button" title="切换深色/浅色">☀️</button>
+      </div>
+    </header>
+
+    <!-- Desktop / Mobile Responsive Navigation -->
+    <nav class="nav-bar" role="tablist">
+      <button class="nav-item active" data-tab="flight" type="button">
+        <span class="nav-ico">✈️</span><span>查航班</span>
+      </button>
+      <button class="nav-item" data-tab="route" type="button">
+        <span class="nav-ico">🗺️</span><span>比航线</span>
+      </button>
+      <button class="nav-item" data-tab="aircraft" type="button">
+        <span class="nav-ico">🎨</span><span>机号彩绘</span>
+      </button>
+      <button class="nav-item" data-tab="cloud" type="button">
+        <span class="nav-ico">☁️</span><span>云端概览</span>
+      </button>
+    </nav>
+
+    <main class="main-wrap">
+      <!-- ==================== TAB 1: FLIGHT ==================== -->
+      <section class="panel active" id="panel-flight">
+        <div class="card">
+          <div class="search-row">
+            <input id="flightInput" list="flightDatalist" type="search" placeholder="输入航班号，如 MU544 / CA1448 / SQ801" autocomplete="off" />
+            <select id="flightDays" class="w-auto">
+              <option value="7">近 7 天</option>
+              <option value="14">近 14 天</option>
+              <option value="30" selected>近 30 天</option>
+            </select>
+            <button class="btn btn-primary" id="btnSearchFlight" type="button">查询</button>
+          </div>
+
+          <div class="filter-row">
+            <button class="chip-filter active" data-flight-filter="all" type="button">全部热门</button>
+            <button class="chip-filter" data-flight-filter="cn" type="button">🇨🇳 国内/港澳航司</button>
+            <button class="chip-filter" data-flight-filter="widebody" type="button">🛫 仅看宽体机</button>
+            <button class="chip-filter" data-flight-filter="with_route" type="button">🧭 已知航线</button>
+          </div>
+          <div class="pills-scroll" id="hotFlightsWrap"></div>
+        </div>
+
+        <div id="flightResultArea" class="mt-12">
+          <div class="card empty-box">正在加载云端航班数据...</div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: ROUTE ==================== -->
+      <section class="panel" id="panel-route">
+        <div class="card">
+          <div class="search-row">
+            <input id="routeOrigin" list="airportDatalist" type="text" placeholder="起飞(如 PEK)" maxlength="3" />
+            <button class="icon-btn" id="btnSwapRoute" type="button" title="互换起降">⇄</button>
+            <input id="routeDest" list="airportDatalist" type="text" placeholder="到达(如 SIN)" maxlength="3" />
+            <button class="btn btn-primary" id="btnCompareRoute" type="button">比选</button>
+          </div>
+          <div class="filter-row">
+            <label class="inline-check">
+              <input type="checkbox" id="routeBidir" checked />
+              <span>含返程双向对比</span>
+            </label>
+          </div>
+          <div class="pills-scroll" id="hotRoutesWrap"></div>
+        </div>
+
+        <div id="routeResultArea" class="mt-12">
+          <div class="card empty-box">点击上方热门航线，或输入起降三字码横向对比宽体率。</div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: AIRCRAFT & LIVERIES ==================== -->
+      <section class="panel" id="panel-aircraft">
+        <div class="card">
+          <div class="search-row">
+            <input id="regInput" list="regDatalist" type="search" placeholder="输入注册号，如 B-2001 / B-919A / 9V-SCU" autocomplete="off" />
+            <button class="btn btn-primary" id="btnSearchReg" type="button">查机号</button>
+          </div>
+          <div class="pills-scroll mt-8" id="recentRegsWrap"></div>
+        </div>
+
+        <div id="regResultArea" class="mt-12"></div>
+
+        <div class="card mt-12">
+          <div class="card-head">
+            <h3>🎨 热门彩绘机与明星机图鉴</h3>
+            <span class="muted text-xs">点击查看档案与近期云端捕获</span>
+          </div>
+          <div id="liveryGallery" class="livery-grid"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: CLOUD OVERVIEW & MOBILE AI ==================== -->
+      <section class="panel" id="panel-cloud">
+        <div class="card">
+          <div class="card-head">
+            <h3>☁️ GitHub 24 小时云端抓拍实况</h3>
+            <span class="badge badge-real">100% 真实数据 · 0 元运行</span>
+          </div>
+          <div id="cloudKpiGrid" class="kpi-grid mt-8"></div>
+          <div id="chartZoneBars" class="chart-box-sm mt-12"></div>
+          <div id="chartTopAircraft" class="chart-box-sm mt-12"></div>
+        </div>
+
+        <div class="card mt-12">
+          <div class="card-head">
+            <h3>📱 添加到手机主屏幕（像原生 App 一样使用）</h3>
+          </div>
+          <div class="text-sm muted guide-lines">
+            <p><strong>iPhone (Safari)</strong>：点击底部「分享 ⬆️」图标 → 选择「添加到主屏幕」→ 右上角「添加」。</p>
+            <p><strong>安卓 (Chrome / Edge)</strong>：点击右上角「⋮」菜单 → 选择「添加到主屏幕」或「安装应用」。</p>
+            <p class="mt-6">数据由 GitHub Actions 每 2 小时自动采集并滚动保留近 30 天，出门用 4G/5G 流量或电脑关机均可随时秒开。</p>
+          </div>
+        </div>
+
+        <div class="card mt-12">
+          <div class="card-head">
+            <h3>🤖 手机端可选 AI 深度研判设置（纯本机存储）</h3>
+            <span class="badge">选填 · 不填也能看全部图表</span>
+          </div>
+          <p class="text-xs muted mt-4">
+            API Key 仅保存在你当前手机浏览器的 <code>localStorage</code> 中，绝不会上传到 GitHub。保存后在任意航班详情页即可一键召唤 AI 研判。
+          </p>
+          <div class="form-stack mt-10">
+            <select id="mobileAiProvider">
+              <option value="deepseek">DeepSeek (deepseek-chat · 超低成本)</option>
+              <option value="qwen">通义千问 Qwen (qwen-plus · 国内直连)</option>
+              <option value="gemini">Google Gemini (gemini-2.5-flash · 免费额度)</option>
+            </select>
+            <input id="mobileAiKey" type="password" placeholder="选填：粘贴对应大模型 API Key（仅存本机浏览器）" />
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btnSaveMobileAi" type="button">保存到本机浏览器</button>
+              <button class="btn btn-ghost" id="btnClearMobileAi" type="button">清除本机 Key</button>
+            </div>
+            <div id="mobileAiStatus" class="text-xs muted"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <datalist id="flightDatalist"></datalist>
+  <datalist id="airportDatalist"></datalist>
+  <datalist id="regDatalist"></datalist>
+  <div id="toastBox" class="toast-box"></div>
+
+  <script src="./js/pages_app.js"></script>
+</body>
+</html>

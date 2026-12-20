@@ -1,0 +1,189 @@
+"""Build the 0-cost mobile/desktop static website into `site/` for GitHub Pages.
+
+Pure Python stdlib (zero external packages needed). Reads `cloud_data/flights/*.json`
+and reference fleet/airport tables, producing a compact gzip-friendly `site/data/bundle.json`
+plus mobile-first dual-theme PWA assets and vendored ECharts.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from backend.aviation_ref import AIRCRAFT_TYPES, AIRLINES, AIRPORTS, get_aircraft_info
+from backend.seed_data import FLEET_REFERENCE
+
+BASE_DIR = Path(__file__).resolve().parent
+CLOUD_DIR = BASE_DIR / "cloud_data"
+FLIGHTS_DIR = CLOUD_DIR / "flights"
+STATUS_PATH = CLOUD_DIR / "latest_status.json"
+WATCHLIST_PATH = CLOUD_DIR / "watchlist.json"
+PAGES_SRC = BASE_DIR / "pages_src"
+FRONTEND_ECHARTS = BASE_DIR / "frontend" / "vendor" / "echarts.min.js"
+OUT_DIR = BASE_DIR / "site"
+
+BJT = timezone(timedelta(hours=8))
+
+
+def _load_json(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dict[str, Any]:
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Copy static PWA frontend assets
+    if PAGES_SRC.exists():
+        for item in PAGES_SRC.rglob("*"):
+            if item.is_file():
+                rel = item.relative_to(PAGES_SRC)
+                dest = out_dir / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, dest)
+
+    # Copy local ECharts so China mobile networks never fail on external CDN
+    if FRONTEND_ECHARTS.exists():
+        vendor_dir = out_dir / "vendor"
+        vendor_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(FRONTEND_ECHARTS, vendor_dir / "echarts.min.js")
+
+    # Prevent GitHub Pages Jekyll from ignoring files
+    (out_dir / ".nojekyll").write_text("", encoding="utf-8")
+
+    # 2. Gather real flights within retention_days (default 30)
+    now_bjt = datetime.now(BJT)
+    watch_cfg = _load_json(WATCHLIST_PATH, {})
+    retention_days = int(watch_cfg.get("retention_days", 30))
+    cutoff_str = (now_bjt.date() - timedelta(days=retention_days)).isoformat() if retention_days > 0 else ""
+
+    daily_files = sorted(flights_dir.glob("*.json")) if flights_dir.exists() else []
+    records_compact: list[list[Any]] = []
+    dates_included: list[str] = []
+    unique_flights: set[str] = set()
+    unique_routes: set[str] = set()
+    unique_regs: set[str] = set()
+    widebody_count = 0
+    ac_counter: Counter[str] = Counter()
+
+    for p in daily_files:
+        if cutoff_str and re.match(r"^\d{4}-\d{2}-\d{2}$", p.stem) and p.stem < cutoff_str:
+            continue
+        rows = _load_json(p, [])
+        if not isinstance(rows, list):
+            continue
+        dates_included.append(p.stem)
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            fn = (r.get("flight_no") or "").strip().upper()
+            fdate = (r.get("flight_date") or p.stem).strip()[:10]
+            ac = (r.get("actual_aircraft") or "").strip().upper()
+            if not fn or not ac:
+                continue
+            ori = (r.get("origin") or "").strip().upper()
+            dst = (r.get("destination") or "").strip().upper()
+            reg = (r.get("registration") or "").strip().upper()
+            airline = (r.get("airline_iata") or fn[:2]).strip().upper()
+            wb = 1 if get_aircraft_info(ac)["is_widebody"] else 0
+
+            # Compact tuple: [flight_no, flight_date, origin, dest, aircraft, reg, airline_iata, is_widebody]
+            records_compact.append([fn, fdate, ori, dst, ac, reg, airline, wb])
+            unique_flights.add(fn)
+            if ori and dst:
+                unique_routes.add(f"{ori}-{dst}")
+            if reg:
+                unique_regs.add(reg)
+            if wb:
+                widebody_count += 1
+            ac_counter[ac] += 1
+
+    # 3. Build reference dictionaries
+    airports_map = {code: {"name": val[1], "city": val[2]} for code, val in AIRPORTS.items()}
+    airlines_map = {code: val[1] for code, val in AIRLINES.items()}
+    aircraft_ref = {
+        code: {
+            "name": meta["name"],
+            "short": meta["short"],
+            "is_widebody": bool(meta["is_widebody"]),
+            "tier": meta["tier"],
+        }
+        for code, meta in AIRCRAFT_TYPES.items()
+    }
+    fleet_map = {
+        item["registration"]: {
+            "registration": item["registration"],
+            "aircraft_icao": item["aircraft_icao"],
+            "aircraft_name": item["aircraft_name"],
+            "airline_iata": item.get("airline_iata", ""),
+            "airline_name": airlines_map.get(item.get("airline_iata", ""), item.get("airline_iata", "")),
+            "cabin_layout": item.get("cabin_layout", ""),
+            "has_wifi": bool(item.get("has_wifi")),
+            "age_years": item.get("age_years"),
+            "livery_name": item.get("livery_name", ""),
+            "is_special_livery": bool(item.get("is_special_livery")),
+            "notes": item.get("notes", ""),
+        }
+        for item in FLEET_REFERENCE
+    }
+
+    cloud_status = _load_json(STATUS_PATH, {})
+    bundle = {
+        "schema_version": 1,
+        "generated_at_bjt": now_bjt.isoformat(timespec="seconds"),
+        "retention_days": retention_days,
+        "cloud_status": cloud_status,
+        "stats": {
+            "total_records": len(records_compact),
+            "unique_flights": len(unique_flights),
+            "unique_routes": len(unique_routes),
+            "unique_registrations": len(unique_regs),
+            "widebody_records": widebody_count,
+            "days_stored": len(dates_included),
+            "date_from": dates_included[0] if dates_included else "",
+            "date_to": dates_included[-1] if dates_included else "",
+            "top_aircraft": [{"code": k, "count": v} for k, v in ac_counter.most_common(12)],
+        },
+        "airports": airports_map,
+        "airlines": airlines_map,
+        "aircraft_ref": aircraft_ref,
+        "fleet": fleet_map,
+        "records": records_compact,
+    }
+
+    data_dir = out_dir / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    bundle_path = data_dir / "bundle.json"
+    bundle_path.write_text(
+        json.dumps(bundle, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+
+    size_kb = round(bundle_path.stat().st_size / 1024, 1)
+    print(
+        f"[AeroPattern Pages] Built static site in {out_dir} | "
+        f"records={len(records_compact)}, flights={len(unique_flights)}, "
+        f"days={len(dates_included)}, bundle={size_kb} KB"
+    )
+    return {
+        "out_dir": str(out_dir),
+        "records": len(records_compact),
+        "unique_flights": len(unique_flights),
+        "days": len(dates_included),
+        "bundle_kb": size_kb,
+    }
+
+
+if __name__ == "__main__":
+    build_pages()
