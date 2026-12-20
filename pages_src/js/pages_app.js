@@ -585,20 +585,40 @@
     }
   }
 
+  const SAME_CITY_GROUPS = [
+    ["PEK", "PKX"],
+    ["SHA", "PVG"],
+    ["CTU", "TFU"],
+    ["HND", "NRT"],
+    ["LHR", "LGW"],
+  ];
+
+  function expandCityAirports(code, enabled) {
+    if (!enabled) return [code];
+    for (const grp of SAME_CITY_GROUPS) {
+      if (grp.includes(code)) return grp;
+    }
+    return [code];
+  }
+
   function renderRouteCompare() {
     const ori = document.getElementById("routeOrigin").value.trim().toUpperCase();
     const dst = document.getElementById("routeDest").value.trim().toUpperCase();
     const bidir = document.getElementById("routeBidir").checked;
-    if (ori.length !== 3 || dst.length !== 3) return toast("请输入 3 位机场三字码（如 PEK、SIN）");
+    const sameCity = document.getElementById("routeSameCity")?.checked ?? true;
+    if (ori.length !== 3 || dst.length !== 3) return toast("请输入 3 位机场三字码（如 CKG、PEK）");
+
+    const oriSet = new Set(expandCityAirports(ori, sameCity));
+    const dstSet = new Set(expandCityAirports(dst, sameCity));
 
     const matched = state.records.filter((r) =>
       bidir
-        ? (r.origin === ori && r.destination === dst) || (r.origin === dst && r.destination === ori)
-        : r.origin === ori && r.destination === dst
+        ? (oriSet.has(r.origin) && dstSet.has(r.destination)) || (dstSet.has(r.origin) && oriSet.has(r.destination))
+        : oriSet.has(r.origin) && dstSet.has(r.destination)
     );
     const area = document.getElementById("routeResultArea");
     if (!matched.length) {
-      area.innerHTML = `<div class="card empty-box">近 30 天云端暂未捕获 ${esc(ori)} ${bidir ? "⇄" : "→"} ${esc(dst)} 的匹配记录，可点击上方热门航线查看。</div>`;
+      area.innerHTML = `<div class="card empty-box">近 30 天云端暂未捕获 ${esc([...oriSet].join("/"))} ${bidir ? "⇄" : "→"} ${esc([...dstSet].join("/"))} 的匹配记录，可点击上方热门航线查看。</div>`;
       return;
     }
 
@@ -608,10 +628,13 @@
       .filter((x) => x.found)
       .sort((a, b) => b.wbRate - a.wbRate || b.score - a.score || b.total - a.total);
 
+    const oriLabel = oriSet.size > 1 ? [...oriSet].join("/") : `${apName(ori)}(${ori})`;
+    const dstLabel = dstSet.size > 1 ? [...dstSet].join("/") : `${apName(dst)}(${dst})`;
+
     area.innerHTML = `
       <div class="card">
         <div class="card-head">
-          <h3>📊 ${esc(apName(ori))}(${esc(ori)}) ${bidir ? "⇄" : "→"} ${esc(apName(dst))}(${esc(dst)})</h3>
+          <h3>📊 ${esc(oriLabel)} ${bidir ? "⇄" : "→"} ${esc(dstLabel)}</h3>
           <span class="badge badge-info">共 ${list.length} 个航班</span>
         </div>
         <div id="mChartRoute" class="chart-box"></div>
@@ -778,12 +801,18 @@
 
     const zoneNames = {
       cn_north: "华北",
+      cn_northwest: "西北走廊",
+      cn_central: "华中",
       cn_east: "华东",
       cn_south: "华南",
-      cn_west: "西南",
-      cn_taiwan: "东南沿海",
+      cn_west: "西南成渝昆",
+      cn_taiwan: "东南台北",
+      cn_northeast: "东北",
+      cn_farwest: "新疆",
       asia_hubs: "亚太枢纽",
-      intl_hubs: "国际枢纽",
+      mideast_hubs: "中东",
+      europe_hubs: "欧洲",
+      americas_oceania: "欧美澳",
     };
     const zc = cs.zone_counts || {};
     const zKeys = Object.keys(zc);
@@ -940,6 +969,7 @@
       renderRouteCompare();
     });
     document.getElementById("routeBidir").addEventListener("change", renderRouteCompare);
+    document.getElementById("routeSameCity")?.addEventListener("change", renderRouteCompare);
 
     document.getElementById("btnSearchReg").addEventListener("click", () =>
       renderReg(document.getElementById("regInput").value)

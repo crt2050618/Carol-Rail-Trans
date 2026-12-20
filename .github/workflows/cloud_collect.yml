@@ -2,8 +2,8 @@ name: AeroPattern 24/7 Cloud Radar Collector & Pages Deploy
 
 on:
   schedule:
-    # Runs every 2 hours (12 runs/day -> well within GitHub free tier)
-    - cron: "15 */2 * * *"
+    # 24/7 every 15 minutes (catches all China daytime, red-eye flights, and EU/US/ME peaks)
+    - cron: "*/15 * * * *"
   workflow_dispatch:
   push:
     branches: ["main"]
@@ -41,7 +41,7 @@ jobs:
       - name: Install lightweight HTTP client
         run: pip install --quiet httpx
 
-      - name: Run free ADS-B regional & watchlist sweep
+      - name: Run dual-source China + Global ADS-B sweep with 630k bulk routes
         run: python cloud_collect.py
 
       - name: Commit and push updated 30-day cloud snapshots
@@ -83,8 +83,6 @@ jobs:
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

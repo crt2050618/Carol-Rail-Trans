@@ -46,9 +46,9 @@ window.AeroAPI = (() => {
     // Routes
     getPopularRoutes: (includeDemo) =>
       request(`/api/routes/popular?include_demo=${includeDemo}`),
-    compareRoute: (origin, dest, days, bidirectional, includeDemo) =>
+    compareRoute: (origin, dest, days, bidirectional, includeDemo, sameCity = true) =>
       request(
-        `/api/routes/compare?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}&days=${days}&bidirectional=${bidirectional}&include_demo=${includeDemo}`
+        `/api/routes/compare?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}&days=${days}&bidirectional=${bidirectional}&same_city=${sameCity}&include_demo=${includeDemo}`
       ),
 
     // Aircraft & Liveries

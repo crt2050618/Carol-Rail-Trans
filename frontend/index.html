@@ -125,8 +125,12 @@
               </select>
             </div>
             <label class="toggle-chip align-end mb-2">
-              <input type="checkbox" id="routeBidir" />
+              <input type="checkbox" id="routeBidir" checked />
               <span>含返程双向</span>
+            </label>
+            <label class="toggle-chip align-end mb-2" title="如查 PEK 自动合并 PKX（北京首都+大兴），SHA 合并 PVG，CTU 合并 TFU">
+              <input type="checkbox" id="routeSameCity" checked />
+              <span>同城多机场合并</span>
             </label>
             <div class="btn-group align-end">
               <button class="btn btn-primary" id="btnCompareRoute" type="button">对比航线宽体率</button>

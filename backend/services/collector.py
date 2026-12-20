@@ -1,4 +1,4 @@
-"""Lightweight real-data collector: watchlist targeted probe + regional ADS-B radar sweep."""
+"""Lightweight real-data collector: watchlist targeted probe + dual-source China & Global ADS-B sweep."""
 
 from __future__ import annotations
 
@@ -22,42 +22,128 @@ from backend.database import (
     upsert_aircraft_fleet,
     upsert_flight_record,
 )
-from backend.services.providers import AdsbDbProvider, AdsbLolProvider, CompositeLiveRadarService
+from backend.services.providers import (
+    AdsbDbProvider,
+    AdsbLolProvider,
+    CompositeLiveRadarService,
+    VrsBulkRouteIndex,
+)
 
-# Commercial airline ICAO callsign pattern (e.g. CCA8288, CES544, SIA857, ANA814, DLH705)
+# Commercial airline ICAO callsign pattern (e.g. CCA8288, CES544, CQN2003, SIA857, DLH705)
 COMMERCIAL_CALLSIGN_RE = re.compile(r"^[A-Z]{3}\d{1,4}[A-Z]{0,2}$")
 
-# Free regional radar scan hubs (up to 250 nm radius each on api.adsb.lol)
+# Chinese mainland + HK/MO/TW ICAO airline prefixes & airport prefixes for priority filtering
+CN_CALLSIGN_PREFIXES = {
+    "CCA", "CES", "CSN", "CHH", "CSC", "CSZ", "CXA", "DKH", "CSH", "CDG",
+    "UEA", "CQH", "GCR", "CBJ", "CHB", "CUA", "CDC", "KNA", "TBA", "CQN",
+    "LKE", "HBH", "OKA", "EPA", "RLH", "FZA", "YZR", "HXA", "CUH", "QDA",
+    "JYH", "CGH", "CJX", "OTC", "CBG", "CGN", "CSS", "CYZ", "CPA", "CRK",
+    "HKE", "AMU", "AHK", "HGB", "EVA", "CAL", "SJX",
+}
+
+CN_AIRPORTS_PRIORITY = {
+    "PEK", "PKX", "SHA", "PVG", "CAN", "SZX", "CTU", "TFU", "CKG", "KMG",
+    "XIY", "HGH", "NKG", "XMN", "WUH", "CSX", "TAO", "CGO", "DLC", "SHE",
+    "HRB", "URC", "SYX", "HAK", "TSN", "FOC", "NNG", "KWE", "TYN", "TNA",
+    "HFE", "KHN", "WNZ", "NGB", "CZX", "WUX", "CGQ", "LHW", "INC", "XNN",
+    "LXA", "HKG", "MFM", "TPE", "KHH", "EHU", "BHY", "XFN", "YNT",
+}
+
+# Comprehensive China Full-Grid (dual_merge=True) + Asia + Global Widebody Hubs
 RADAR_ZONES: dict[str, dict[str, Any]] = {
     "cn_north": {
         "label": "华北 / 京津冀",
-        "points": [(39.9, 116.4, 250)],
+        "dual_merge": True,
+        "keep_all": True,
+        "points": [(40.0, 116.5, 250)],
+    },
+    "cn_northwest": {
+        "label": "西北核心走廊 (西安/成渝进京航路)",
+        "dual_merge": True,
+        "keep_all": True,
+        "points": [(34.4, 108.9, 250)],
+    },
+    "cn_central": {
+        "label": "华中枢纽 (武汉/长沙/郑州)",
+        "dual_merge": True,
+        "keep_all": True,
+        "points": [(30.7, 114.2, 250)],
     },
     "cn_east": {
         "label": "华东 / 长三角 (上海/杭州/南京)",
+        "dual_merge": True,
+        "keep_all": True,
         "points": [(31.2, 121.5, 250)],
     },
     "cn_south": {
         "label": "华南 / 粤港澳 (广深港)",
+        "dual_merge": True,
+        "keep_all": True,
         "points": [(22.8, 113.8, 250)],
     },
     "cn_west": {
-        "label": "西南 / 成渝 (成都/重庆)",
-        "points": [(30.6, 104.1, 250)],
+        "label": "西南 / 重庆·成都·昆明",
+        "dual_merge": True,
+        "keep_all": True,
+        "points": [(29.7, 106.6, 250), (30.6, 104.0, 250), (25.1, 102.9, 250)],
     },
     "cn_taiwan": {
-        "label": "东南沿海 / 厦门台北",
+        "label": "东南沿海 / 厦门·台北",
+        "dual_merge": True,
+        "keep_all": True,
         "points": [(25.08, 121.23, 250)],
     },
-    "asia_hubs": {
-        "label": "亚太热门枢纽 (新加坡 / 首尔 / 东京)",
-        "points": [(1.35, 103.99, 250), (37.46, 126.44, 250), (35.55, 139.78, 250)],
+    "cn_northeast": {
+        "label": "东北 / 沈阳·长春·哈尔滨",
+        "dual_merge": True,
+        "keep_all": True,
+        "points": [(43.8, 125.3, 250)],
     },
-    "intl_hubs": {
-        "label": "国际洲际枢纽 (迪拜 / 法兰克福)",
-        "points": [(25.25, 55.36, 250), (50.03, 8.57, 250)],
+    "cn_farwest": {
+        "label": "西北远端 / 乌鲁木齐中亚走廊",
+        "dual_merge": True,
+        "keep_all": True,
+        "points": [(43.9, 87.5, 250)],
+    },
+    "asia_hubs": {
+        "label": "亚太枢纽 (新加坡 / 首尔 / 东京 / 曼谷)",
+        "dual_merge": False,
+        "keep_all": True,
+        "points": [(1.35, 103.99, 250), (37.46, 126.44, 250), (35.55, 139.78, 250), (13.69, 100.75, 250)],
+    },
+    "mideast_hubs": {
+        "label": "中东欧亚枢纽 (迪拜 / 多哈 / 伊斯坦布尔)",
+        "dual_merge": False,
+        "keep_all": False,  # Keep all China-related + all widebody mainlines
+        "points": [(25.25, 55.36, 250), (25.27, 51.61, 250), (41.26, 28.74, 250)],
+    },
+    "europe_hubs": {
+        "label": "欧洲大枢纽 (法兰克福 / 伦敦 / 巴黎)",
+        "dual_merge": False,
+        "keep_all": False,
+        "points": [(50.03, 8.57, 250), (51.47, -0.45, 250), (49.01, 2.55, 250)],
+    },
+    "americas_oceania": {
+        "label": "北美与澳新枢纽 (洛杉矶 / 纽约 / 悉尼)",
+        "dual_merge": False,
+        "keep_all": False,
+        "points": [(33.94, -118.41, 250), (40.64, -73.78, 250), (-33.95, 151.18, 250)],
     },
 }
+
+DEFAULT_ZONES = list(RADAR_ZONES.keys())
+
+
+def is_china_related(callsign: str, registration: str, origin: str = "", dest: str = "") -> bool:
+    cs = (callsign or "").upper()
+    reg = (registration or "").upper()
+    if reg.startswith("B-"):
+        return True
+    if cs[:3] in CN_CALLSIGN_PREFIXES:
+        return True
+    if origin in CN_AIRPORTS_PRIORITY or dest in CN_AIRPORTS_PRIORITY:
+        return True
+    return False
 
 
 def get_radar_zones_meta() -> list[dict[str, str]]:
@@ -68,13 +154,18 @@ def _get_cached_routes(callsigns: list[str], db_path: Path = DB_PATH) -> dict[st
     if not callsigns:
         return {}
     cutoff = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
-    placeholders = ",".join("?" for _ in callsigns)
+    result: dict[str, dict[str, Any]] = {}
     with get_conn(db_path) as conn:
-        rows = conn.execute(
-            f"SELECT * FROM callsign_route_cache WHERE callsign IN ({placeholders}) AND updated_at >= ?",
-            [*callsigns, cutoff],
-        ).fetchall()
-    return {r["callsign"]: dict(r) for r in rows}
+        for i in range(0, len(callsigns), 400):
+            chunk = callsigns[i : i + 400]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"SELECT * FROM callsign_route_cache WHERE callsign IN ({placeholders}) AND updated_at >= ?",
+                [*chunk, cutoff],
+            ).fetchall()
+            for r in rows:
+                result[r["callsign"]] = dict(r)
+    return result
 
 
 def _save_route_cache(items: list[dict[str, Any]], db_path: Path = DB_PATH) -> None:
@@ -113,64 +204,89 @@ def _save_route_cache(items: list[dict[str, Any]], db_path: Path = DB_PATH) -> N
 async def run_regional_radar_sweep(
     zones: list[str] | None = None,
     trigger_type: str = "regional_manual",
-    max_route_lookups: int = 50,
+    max_route_lookups: int = 60,
     db_path: Path = DB_PATH,
 ) -> dict[str, Any]:
-    """Sweep selected radar hubs via free adsb.lol, enrich routes via adsbdb + cache, save real flights."""
+    """Sweep China (dual-source merged) + Global hubs, resolve routes via free 630k VRS bulk CSV + adsbdb."""
     cfg = load_settings().get("collector", {})
     timeout = float(cfg.get("request_timeout_seconds", 10))
     retention_days = int(cfg.get("retention_days", 30))
-    zone_ids = zones if zones is not None else cfg.get("sweep_zones", ["cn_north", "cn_east", "cn_south", "cn_west", "cn_taiwan", "asia_hubs"])
+    zone_ids = zones if zones is not None else cfg.get("sweep_zones", DEFAULT_ZONES)
     zone_ids = [z for z in zone_ids if z in RADAR_ZONES]
     if not zone_ids:
-        zone_ids = ["cn_north", "cn_east", "cn_south", "asia_hubs"]
+        zone_ids = DEFAULT_ZONES
 
     adsb_lol = AdsbLolProvider()
     adsbdb = AdsbDbProvider()
+    vrs_index = VrsBulkRouteIndex()
 
-    # 1. Fetch all hub circles concurrently
-    point_tasks = []
-    point_labels = []
-    for zid in zone_ids:
-        for lat, lon, dist in RADAR_ZONES[zid]["points"]:
-            point_tasks.append(adsb_lol.lookup_by_point(lat, lon, dist, timeout=timeout))
-            point_labels.append(zid)
+    # Load 630k free bulk route CSV in background concurrently with radar sweeps
+    vrs_task = asyncio.create_task(vrs_index.load(max_age_hours=24, timeout=25.0))
 
-    raw_batches = await asyncio.gather(*point_tasks, return_exceptions=True)
-
-    # Deduplicate airborne commercial flights by callsign
+    # 1. Sweep all configured hubs (China zones use dual_merge=True on both adsb.lol + adsb.fi!)
     unique_planes: dict[str, dict[str, Any]] = {}
+    plane_zone_keep_all: dict[str, bool] = {}
     zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
 
-    for zid, batch in zip(point_labels, raw_batches):
-        if isinstance(batch, Exception) or not isinstance(batch, list):
-            continue
-        for ac in batch:
-            cs = (ac.get("callsign") or "").strip().upper()
-            reg = (ac.get("registration") or "").strip().upper()
-            ac_type = (ac.get("aircraft_icao") or "").strip().upper()
-            if not cs or not COMMERCIAL_CALLSIGN_RE.match(cs):
-                continue
-            if not ac_type or ac_type == "UNKNOWN":
-                continue
-            if cs not in unique_planes:
-                unique_planes[cs] = ac
-                zone_counts[zid] = zone_counts.get(zid, 0) + 1
+    for zid in zone_ids:
+        zcfg = RADAR_ZONES[zid]
+        dual = bool(zcfg.get("dual_merge", False))
+        keep_all = bool(zcfg.get("keep_all", True))
+        for lat, lon, dist in zcfg["points"]:
+            batch = await adsb_lol.lookup_by_point(lat, lon, dist, timeout=timeout, dual_merge=dual)
+            for ac in batch:
+                cs = (ac.get("callsign") or "").strip().upper()
+                ac_type = (ac.get("aircraft_icao") or "").strip().upper()
+                if not cs or not COMMERCIAL_CALLSIGN_RE.match(cs):
+                    continue
+                if not ac_type or ac_type == "UNKNOWN":
+                    continue
+                if cs not in unique_planes:
+                    unique_planes[cs] = ac
+                    plane_zone_keep_all[cs] = keep_all
+                    zone_counts[zid] = zone_counts.get(zid, 0) + 1
+                elif keep_all:
+                    plane_zone_keep_all[cs] = True
 
+    try:
+        await vrs_task
+    except Exception:
+        pass
+
+    # 2. Match routes instantly via 630k VRS CSV -> SQLite cache -> adsbdb fallback (China priority)
     all_callsigns = list(unique_planes.keys())
     cached_routes = _get_cached_routes(all_callsigns, db_path=db_path)
 
-    # 2. Enrich uncached callsigns with adsbdb politely (prioritize Chinese & widebody flights first!)
-    uncached = [cs for cs in all_callsigns if cs not in cached_routes]
+    resolved_routes: dict[str, dict[str, Any]] = {}
+    uncached_for_adsbdb: list[str] = []
 
-    def _priority_key(cs: str) -> tuple[int, int]:
-        ac = unique_planes[cs]
-        is_cn = 0 if (ac.get("registration", "").startswith("B-") or cs[:3] in ("CCA", "CES", "CSN", "CHH", "CSC", "CSZ", "CXA", "DKH", "CSH", "CDG", "CPA", "HKE", "CRK")) else 1
-        is_wb = 0 if ac.get("is_widebody") else 1
-        return (is_cn, is_wb)
+    for cs, ac in unique_planes.items():
+        vrs_hit = vrs_index.lookup(cs)
+        if vrs_hit:
+            ori, dst = vrs_hit
+            resolved_routes[cs] = {
+                "flight_no": normalize_flight_no(cs),
+                "origin": ori,
+                "destination": dst,
+                "airline_iata": extract_airline_iata(cs),
+                "airline_name": "",
+                "found": True,
+            }
+            continue
+        if cs in cached_routes:
+            resolved_routes[cs] = cached_routes[cs]
+            continue
+        # Only query adsbdb for China/Asia flights or widebodies
+        if plane_zone_keep_all.get(cs) or ac.get("is_widebody") or is_china_related(cs, ac.get("registration", "")):
+            uncached_for_adsbdb.append(cs)
 
-    uncached.sort(key=_priority_key)
-    to_lookup = uncached[:max_route_lookups]
+    uncached_for_adsbdb.sort(
+        key=lambda cs: (
+            0 if is_china_related(cs, unique_planes[cs].get("registration", "")) else 1,
+            0 if unique_planes[cs].get("is_widebody") else 1,
+        )
+    )
+    to_lookup = uncached_for_adsbdb[:max_route_lookups]
 
     sem = asyncio.Semaphore(5)
 
@@ -194,9 +310,23 @@ async def run_regional_radar_sweep(
         cache_to_write = [r for r in fresh_routes if isinstance(r, dict)]
         _save_route_cache(cache_to_write, db_path=db_path)
         for r in cache_to_write:
-            cached_routes[r["callsign"]] = r
+            resolved_routes[r["callsign"]] = r
 
-    # 3. Persist real flights & aircraft into SQLite
+    # 3. Filter overseas hubs cleanly: keep 100% of China & Asia + all China-connected & widebody global flights
+    kept_planes: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+    for cs, ac in unique_planes.items():
+        rt = resolved_routes.get(cs) or {}
+        ori = rt.get("origin", "")
+        dst = rt.get("destination", "")
+        keep = (
+            plane_zone_keep_all.get(cs, False)
+            or bool(ac.get("is_widebody"))
+            or is_china_related(cs, ac.get("registration", ""), ori, dst)
+        )
+        if keep:
+            kept_planes.append((cs, ac, rt))
+
+    # 4. Persist into SQLite
     today_str = date.today().isoformat()
     inserted = 0
     updated = 0
@@ -204,8 +334,7 @@ async def run_regional_radar_sweep(
     sample_saved: list[dict[str, Any]] = []
 
     with get_conn(db_path) as conn:
-        for cs, ac in unique_planes.items():
-            rt = cached_routes.get(cs) or {}
+        for cs, ac, rt in kept_planes:
             flight_no = rt.get("flight_no") or normalize_flight_no(cs)
             origin = rt.get("origin", "")
             destination = rt.get("destination", "")
@@ -240,7 +369,7 @@ async def run_regional_radar_sweep(
                 "status": "active",
                 "source": "adsb_lol",
                 "confidence": 0.95,
-                "notes": f"区域雷达实飞捕获 (高度 {ac.get('alt_baro', '-')} ft, 地速 {ac.get('ground_speed', '-')} kt)",
+                "notes": f"双源区域雷达捕获 (高度 {ac.get('alt_baro', '-')} ft, 地速 {ac.get('ground_speed', '-')} kt)",
             }
             status = upsert_flight_record(conn, rec)
             if status == "inserted":
@@ -259,15 +388,15 @@ async def run_regional_radar_sweep(
 
         now = now_iso()
         summary = (
-            f"区域雷达扫频完成（{len(zone_ids)} 个区域）：发现真实在飞商业航班 {len(unique_planes)} 班，"
-            f"匹配航线 {with_route_count} 班，入库新增 {inserted} 条 / 更新 {updated} 条。"
+            f"全国+全球双源雷达扫频完成（{len(zone_ids)} 区）：保留真实航班 {len(kept_planes)} 班"
+            f"（匹配航线 {with_route_count} 班），入库新增 {inserted} 条 / 更新 {updated} 条。"
         )
         conn.execute(
             """
             INSERT INTO collection_logs (run_at, trigger_type, targets_checked, hits_found, records_saved, summary)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (now, trigger_type, len(zone_ids), len(unique_planes), inserted + updated, summary),
+            (now, trigger_type, len(zone_ids), len(kept_planes), inserted + updated, summary),
         )
 
     pruned = prune_old_records(retention_days=retention_days, db_path=db_path)
@@ -279,7 +408,7 @@ async def run_regional_radar_sweep(
         "trigger_type": trigger_type,
         "zones": zone_ids,
         "zone_counts": zone_counts,
-        "flights_found": len(unique_planes),
+        "flights_found": len(kept_planes),
         "routes_matched": with_route_count,
         "inserted": inserted,
         "updated": updated,
@@ -325,10 +454,14 @@ async def run_watchlist_collection(
             "summary": "关注清单为空，未执行定点抓拍。",
         }
 
-    sem = asyncio.Semaphore(4)
+    now = now_iso()
+    hits_found = 0
+    records_saved = 0
+    details: list[dict[str, Any]] = []
 
-    async def _probe_one(target: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-        async with sem:
+    probe_results: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for target in targets:
+        try:
             if target["watch_type"] == "registration":
                 res = await radar.probe_registration(
                     target["target_value"],
@@ -341,20 +474,12 @@ async def run_watchlist_collection(
                     callsign_override=target.get("callsign_override", ""),
                     timeout=timeout,
                 )
-            return target, res
-
-    results = await asyncio.gather(*[_probe_one(t) for t in targets], return_exceptions=True)
-
-    now = now_iso()
-    hits_found = 0
-    records_saved = 0
-    details: list[dict[str, Any]] = []
+            probe_results.append((target, res))
+        except Exception:
+            continue
 
     with get_conn(db_path) as conn:
-        for item in results:
-            if isinstance(item, Exception):
-                continue
-            target, res = item
+        for target, res in probe_results:
             is_airborne = bool(res.get("is_airborne"))
             candidate = res.get("record_candidate")
             meta = res.get("aircraft_meta")

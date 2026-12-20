@@ -1,18 +1,26 @@
 {
   "retention_days": 30,
-  "max_route_lookups": 150,
+  "max_route_lookups": 80,
   "zones": [
     "cn_north",
+    "cn_northwest",
+    "cn_central",
     "cn_east",
     "cn_south",
     "cn_west",
     "cn_taiwan",
-    "asia_hubs"
+    "cn_northeast",
+    "cn_farwest",
+    "asia_hubs",
+    "mideast_hubs",
+    "europe_hubs",
+    "americas_oceania"
   ],
   "watchlist": [
     { "watch_type": "flight", "target_value": "MU9191", "callsign_override": "CES9191", "label": "东航 C919 沪蓉经典线" },
     { "watch_type": "flight", "target_value": "MU5101", "callsign_override": "CES5101", "label": "东航京沪早班 A350 快线" },
     { "watch_type": "flight", "target_value": "CA1501", "callsign_override": "CCA1501", "label": "国航京沪 747-8/A350 旗舰" },
+    { "watch_type": "flight", "target_value": "CA4131", "callsign_override": "CCA4131", "label": "国航重庆-北京快线" },
     { "watch_type": "registration", "target_value": "B-919A", "callsign_override": "", "label": "全球首架 C919" },
     { "watch_type": "registration", "target_value": "B-301D", "callsign_override": "", "label": "川航大熊猫彩绘 A350" },
     { "watch_type": "registration", "target_value": "B-2001", "callsign_override": "", "label": "东航进博号彩绘 777-300ER" }

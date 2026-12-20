@@ -26,6 +26,27 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "GJ": ("CDC", "长龙航空", "Loong Air"),
     "KY": ("KNA", "昆明航空", "Kunming Airlines"),
     "TV": ("TBA", "西藏航空", "Tibet Airlines"),
+    "OQ": ("CQN", "重庆航空", "Chongqing Airlines"),
+    "8L": ("LKE", "祥鹏航空", "Lucky Air"),
+    "NS": ("HBH", "河北航空", "Hebei Airlines"),
+    "BK": ("OKA", "奥凯航空", "Okay Airways"),
+    "DZ": ("EPA", "东海航空", "Donghai Airlines"),
+    "DR": ("RLH", "瑞丽航空", "Ruili Airlines"),
+    "FU": ("FZA", "福州航空", "Fuzhou Airlines"),
+    "Y8": ("YZR", "金鹏航空", "Suparna Airlines"),
+    "G5": ("HXA", "华夏航空", "China Express"),
+    "UQ": ("CUH", "乌鲁木齐航空", "Urumqi Air"),
+    "QW": ("QDA", "青岛航空", "Qingdao Airlines"),
+    "AQ": ("JYH", "九元航空", "9 Air"),
+    "GT": ("CGH", "桂林航空", "Air Guilin"),
+    "RY": ("CJX", "江西航空", "Jiangxi Air"),
+    "A6": ("OTC", "湖南航空", "Air Travel"),
+    "GX": ("CBG", "北部湾航空", "GX Airlines"),
+    "9H": ("CGN", "长安航空", "Air Changan"),
+    "O3": ("CSS", "顺丰航空", "SF Airlines"),
+    "CF": ("CYZ", "中国邮政航空", "China Postal Airlines"),
+    "LD": ("AHK", "香港华民航空", "Air Hong Kong"),
+    "HB": ("HGB", "大湾区航空", "Greater Bay Airlines"),
     "CX": ("CPA", "国泰航空", "Cathay Pacific"),
     "HX": ("CRK", "香港航空", "Hong Kong Airlines"),
     "UO": ("HKE", "香港快运", "HK Express"),
@@ -169,7 +190,43 @@ AIRPORTS: dict[str, tuple[str, str, str]] = {
     "LAX": ("KLAX", "洛杉矶国际", "洛杉矶"),
     "SFO": ("KSFO", "旧金山国际", "旧金山"),
     "JFK": ("KJFK", "纽约肯尼迪", "纽约"),
+    "ORD": ("KORD", "芝加哥奥黑尔", "芝加哥"),
+    "YVR": ("CYVR", "温哥华国际", "温哥华"),
+    "YYZ": ("CYYZ", "多伦多皮尔逊", "多伦多"),
+    "MEL": ("YMML", "墨尔本国际", "墨尔本"),
+    "AKL": ("NZAA", "奥克兰国际", "奥克兰"),
+    "KUL": ("WMKK", "吉隆坡国际", "吉隆坡"),
+    "KIX": ("RJBB", "大阪关西", "大阪"),
+    "IST": ("LTFM", "伊斯坦布尔", "伊斯坦布尔"),
+    "ZRH": ("LSZH", "苏黎世国际", "苏黎世"),
+    "MUC": ("EDDM", "慕尼黑国际", "慕尼黑"),
+    "FCO": ("LIRF", "罗马菲乌米奇诺", "罗马"),
+    "MAD": ("LEMD", "马德里巴拉哈斯", "马德里"),
 }
+
+# Multi-airport city groups for Chinese & global megacities (e.g. "BJS" / "北京" -> PEK + PKX)
+CITY_AIRPORT_GROUPS: dict[str, tuple[str, list[str]]] = {
+    "BJS": ("北京全城 (PEK+PKX)", ["PEK", "PKX"]),
+    "SHA_ALL": ("上海全城 (SHA+PVG)", ["SHA", "PVG"]),
+    "CTU_ALL": ("成都全城 (CTU+TFU)", ["CTU", "TFU"]),
+    "TYO": ("东京全城 (HND+NRT)", ["HND", "NRT"]),
+    "LON": ("伦敦全城 (LHR+LGW)", ["LHR", "LGW"]),
+    "NYC": ("纽约全城 (JFK+EWR+LGA)", ["JFK", "EWR", "LGA"]),
+}
+
+
+def expand_airport_or_city(code: str) -> list[str]:
+    """Expand a 3-letter airport code or multi-airport city alias into a list of IATA codes."""
+    c = (code or "").strip().upper()
+    if c in CITY_AIRPORT_GROUPS:
+        return list(CITY_AIRPORT_GROUPS[c][1])
+    if c in ("北京", "BJ"):
+        return ["PEK", "PKX"]
+    if c in ("上海", "SH"):
+        return ["SHA", "PVG"]
+    if c in ("成都", "CD"):
+        return ["CTU", "TFU"]
+    return [c] if c else []
 
 
 def normalize_flight_no(raw: str) -> str:

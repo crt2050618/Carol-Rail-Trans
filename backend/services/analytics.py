@@ -317,25 +317,50 @@ def analyze_flight_pattern(
     }
 
 
+SAME_CITY_GROUPS: list[tuple[str, set[str]]] = [
+    ("北京 (PEK+PKX)", {"PEK", "PKX"}),
+    ("上海 (SHA+PVG)", {"SHA", "PVG"}),
+    ("成都 (CTU+TFU)", {"CTU", "TFU"}),
+    ("东京 (HND+NRT)", {"HND", "NRT"}),
+    ("伦敦 (LHR+LGW)", {"LHR", "LGW"}),
+]
+
+
+def _expand_same_city(iata: str, same_city: bool) -> list[str]:
+    code = (iata or "").strip().upper()
+    if not same_city:
+        return [code]
+    for _label, grp in SAME_CITY_GROUPS:
+        if code in grp:
+            return sorted(grp)
+    return [code]
+
+
 def compare_route(
     origin: str,
     destination: str,
     days: int = 60,
     bidirectional: bool = False,
+    same_city: bool = False,
     include_demo: bool = True,
     db_path: Path = DB_PATH,
 ) -> dict[str, Any]:
     ori = (origin or "").strip().upper()
     dst = (destination or "").strip().upper()
+    ori_list = _expand_same_city(ori, same_city)
+    dst_list = _expand_same_city(dst, same_city)
     cutoff = (date.today() - timedelta(days=max(1, days))).isoformat()
+
+    ori_ph = ",".join("?" for _ in ori_list)
+    dst_ph = ",".join("?" for _ in dst_list)
 
     with get_conn(db_path) as conn:
         if bidirectional:
-            cond = "((origin = ? AND destination = ?) OR (origin = ? AND destination = ?))"
-            params: list[Any] = [ori, dst, dst, ori, cutoff]
+            cond = f"((origin IN ({ori_ph}) AND destination IN ({dst_ph})) OR (origin IN ({dst_ph}) AND destination IN ({ori_ph})))"
+            params: list[Any] = [*ori_list, *dst_list, *dst_list, *ori_list, cutoff]
         else:
-            cond = "(origin = ? AND destination = ?)"
-            params = [ori, dst, cutoff]
+            cond = f"(origin IN ({ori_ph}) AND destination IN ({dst_ph}))"
+            params = [*ori_list, *dst_list, cutoff]
         sql = f"""
             SELECT DISTINCT flight_no, origin, destination, dep_time_sched
             FROM flight_records

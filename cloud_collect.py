@@ -1,7 +1,7 @@
-"""24/7 Cloud ADS-B collector for GitHub Actions (0-cost, Beijing-time daily JSON snapshots, 30-day rolling prune).
+"""24/7 Cloud ADS-B collector for GitHub Actions (0-cost, dual-source China+Global grid, 630k bulk routes.csv, 30-day rolling prune).
 
 Dependencies: only `httpx` (fast ~3s install in GitHub Actions).
-Outputs clean, diff-friendly daily files under `cloud_data/flights/YYYY-MM-DD.json`.
+Outputs compact 1-line-per-flight JSON arrays under `cloud_data/flights/YYYY-MM-DD.json`.
 """
 
 from __future__ import annotations
@@ -15,12 +15,21 @@ from typing import Any
 
 from backend.aviation_ref import (
     extract_airline_iata,
-    get_aircraft_info,
     get_airline_info,
     normalize_flight_no,
 )
-from backend.services.collector import COMMERCIAL_CALLSIGN_RE, RADAR_ZONES
-from backend.services.providers import AdsbDbProvider, AdsbLolProvider, CompositeLiveRadarService
+from backend.services.collector import (
+    COMMERCIAL_CALLSIGN_RE,
+    DEFAULT_ZONES,
+    RADAR_ZONES,
+    is_china_related,
+)
+from backend.services.providers import (
+    AdsbDbProvider,
+    AdsbLolProvider,
+    CompositeLiveRadarService,
+    VrsBulkRouteIndex,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 CLOUD_DIR = BASE_DIR / "cloud_data"
@@ -49,6 +58,16 @@ def _save_json(path: Path, data: Any) -> None:
     )
 
 
+def _save_compact_flight_array(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Save valid standard JSON array with 1 compact object per line (small size & clean Git diffs)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not rows:
+        path.write_text("[]\n", encoding="utf-8")
+        return
+    lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":"), sort_keys=True) for r in rows]
+    path.write_text("[\n" + ",\n".join(lines) + "\n]\n", encoding="utf-8")
+
+
 def _prune_old_daily_files(retention_days: int, today_bjt: datetime) -> list[str]:
     if retention_days <= 0 or not FLIGHTS_DIR.exists():
         return []
@@ -72,17 +91,23 @@ async def run_cloud_collection() -> dict[str, Any]:
         WATCHLIST_PATH,
         {
             "retention_days": 30,
-            "max_route_lookups": 70,
-            "zones": ["cn_north", "cn_east", "cn_south", "cn_west", "cn_taiwan", "asia_hubs"],
+            "max_route_lookups": 80,
+            "zones": DEFAULT_ZONES,
             "watchlist": [],
         },
     )
     retention_days = int(cfg.get("retention_days", 30))
-    max_route_lookups = int(cfg.get("max_route_lookups", 70))
-    zone_ids = [z for z in cfg.get("zones", []) if z in RADAR_ZONES]
+    max_route_lookups = int(cfg.get("max_route_lookups", 80))
+    zone_ids = [z for z in cfg.get("zones", DEFAULT_ZONES) if z in RADAR_ZONES]
+    if not zone_ids:
+        zone_ids = DEFAULT_ZONES
     watchlist = cfg.get("watchlist", [])
 
-    # Load existing today's records so multiple runs per day merge cleanly (1 canonical row per flight_no + origin)
+    # Start downloading free 630k+ VRS routes.csv + airports.csv in parallel with radar sweep
+    vrs_index = VrsBulkRouteIndex()
+    vrs_task = asyncio.create_task(vrs_index.load(max_age_hours=12, timeout=30.0))
+
+    # Load existing today's records
     daily_path = FLIGHTS_DIR / f"{today_str}.json"
     daily_rows: list[dict[str, Any]] = _load_json(daily_path, [])
     by_key: dict[str, dict[str, Any]] = {}
@@ -98,39 +123,41 @@ async def run_cloud_collection() -> dict[str, Any]:
             return "skipped"
         ori = (rec.get("origin") or "").upper()
         dst = (rec.get("destination") or "").upper()
-        # Upgrade empty-origin entry if we now resolved origin
+
         key_with_ori = f"{fn}|{ori}"
         key_empty = f"{fn}|"
         existing = by_key.get(key_with_ori)
         if not existing and ori and key_empty in by_key:
             existing = by_key.pop(key_empty)
         if not existing and not ori:
-            # Check if we already have this flight with a known origin today
             for k, v in by_key.items():
                 if k.startswith(f"{fn}|"):
                     existing = v
-                    key_with_ori = k
                     break
+
+        merged_ori = ori or (existing or {}).get("origin", "")
+        merged_dst = dst or (existing or {}).get("destination", "")
+        aiata = (rec.get("airline_iata") or (existing or {}).get("airline_iata") or extract_airline_iata(fn)).upper()
 
         merged = {
             "flight_no": fn,
             "callsign": (rec.get("callsign") or (existing or {}).get("callsign") or "").upper(),
-            "airline_iata": (rec.get("airline_iata") or (existing or {}).get("airline_iata") or extract_airline_iata(fn)).upper(),
-            "airline_name": rec.get("airline_name") or (existing or {}).get("airline_name") or get_airline_info(extract_airline_iata(fn))["name_zh"],
+            "airline_iata": aiata,
+            "airline_name": rec.get("airline_name") or (existing or {}).get("airline_name") or get_airline_info(aiata)["name_zh"],
             "flight_date": today_str,
-            "origin": ori or (existing or {}).get("origin", ""),
-            "destination": dst or (existing or {}).get("destination", ""),
+            "origin": merged_ori,
+            "destination": merged_dst,
             "actual_aircraft": rec.get("actual_aircraft") or (existing or {}).get("actual_aircraft") or "UNKNOWN",
             "registration": rec.get("registration") or (existing or {}).get("registration", ""),
             "icao_hex": (rec.get("icao_hex") or (existing or {}).get("icao_hex") or "").upper(),
             "source": "adsb_lol",
             "captured_at": now_bjt.isoformat(timespec="seconds"),
         }
-        state = "updated" if existing else "inserted"
-        by_key[f"{fn}|{merged['origin']}"] = merged
-        return state
+        st = "updated" if existing else "inserted"
+        by_key[f"{fn}|{merged_ori}"] = merged
+        return st
 
-    # 1. Watchlist targeted probes (paced automatically inside AdsbLolProvider)
+    # 1. Watchlist targeted probes
     radar = CompositeLiveRadarService()
     watch_hits = 0
     for item in watchlist:
@@ -152,15 +179,19 @@ async def run_cloud_collection() -> dict[str, Any]:
         except Exception:
             continue
 
-    # 2. Regional hub sweep (paced safely through AdsbLolProvider lock + adsb.fi fallback)
+    # 2. Full China (dual-source merged) + Asia + Global Widebody Hub sweep
     adsb_lol = AdsbLolProvider()
     adsbdb = AdsbDbProvider()
     unique_planes: dict[str, dict[str, Any]] = {}
+    plane_keep_all: dict[str, bool] = {}
     zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
 
     for zid in zone_ids:
-        for lat, lon, dist in RADAR_ZONES[zid]["points"]:
-            batch = await adsb_lol.lookup_by_point(lat, lon, dist, timeout=10.0)
+        zcfg = RADAR_ZONES[zid]
+        dual = bool(zcfg.get("dual_merge", False))
+        keep_all = bool(zcfg.get("keep_all", True))
+        for lat, lon, dist in zcfg["points"]:
+            batch = await adsb_lol.lookup_by_point(lat, lon, dist, timeout=10.0, dual_merge=dual)
             for ac in batch:
                 cs = (ac.get("callsign") or "").strip().upper()
                 ac_type = (ac.get("aircraft_icao") or "").strip().upper()
@@ -170,30 +201,74 @@ async def run_cloud_collection() -> dict[str, Any]:
                     continue
                 if cs not in unique_planes:
                     unique_planes[cs] = ac
+                    plane_keep_all[cs] = keep_all
                     zone_counts[zid] = zone_counts.get(zid, 0) + 1
+                elif keep_all:
+                    plane_keep_all[cs] = True
 
-    # 3. Route cache enrichment (persisted in cloud_data/route_cache.json)
+    vrs_loaded_count = 0
+    try:
+        vrs_loaded_count = await vrs_task
+    except Exception:
+        pass
+
+    # 3. Backfill any existing missing routes in today's file using 630k VRS routes.csv!
+    backfilled = 0
+    for k in list(by_key.keys()):
+        row = by_key[k]
+        if not row.get("origin") or not row.get("destination"):
+            hit = vrs_index.lookup(row.get("callsign", ""))
+            if hit:
+                ori, dst = hit
+                by_key.pop(k, None)
+                row["origin"] = ori
+                row["destination"] = dst
+                # Re-normalize flight_no with newly expanded Chinese airline table
+                row["flight_no"] = normalize_flight_no(row.get("callsign") or row["flight_no"])
+                aiata = extract_airline_iata(row["flight_no"])
+                row["airline_iata"] = aiata
+                row["airline_name"] = get_airline_info(aiata)["name_zh"]
+                by_key[f"{row['flight_no']}|{ori}"] = row
+                backfilled += 1
+
+    # 4. Resolve routes for newly spotted planes: VRS bulk CSV -> route_cache.json -> adsbdb fallback
     route_cache: dict[str, dict[str, Any]] = _load_json(ROUTE_CACHE_PATH, {})
     cache_cutoff = (now_bjt.date() - timedelta(days=21)).isoformat()
     route_cache = {
         k: v for k, v in route_cache.items() if isinstance(v, dict) and v.get("updated_at", "") >= cache_cutoff
     }
 
-    uncached = [cs for cs in unique_planes if cs not in route_cache]
+    resolved_routes: dict[str, dict[str, Any]] = {}
+    uncached: list[str] = []
 
-    def _prio(cs: str) -> tuple[int, int]:
-        ac = unique_planes[cs]
-        is_cn = 0 if (
-            ac.get("registration", "").startswith("B-")
-            or cs[:3] in ("CCA", "CES", "CSN", "CHH", "CSC", "CSZ", "CXA", "DKH", "CSH", "CDG", "CPA", "HKE", "CRK")
-        ) else 1
-        is_wb = 0 if ac.get("is_widebody") else 1
-        return (is_cn, is_wb)
+    for cs, ac in unique_planes.items():
+        vrs_hit = vrs_index.lookup(cs)
+        if vrs_hit:
+            ori, dst = vrs_hit
+            resolved_routes[cs] = {
+                "flight_no": normalize_flight_no(cs),
+                "origin": ori,
+                "destination": dst,
+                "airline_iata": extract_airline_iata(cs),
+                "airline_name": "",
+                "found": True,
+            }
+            continue
+        if cs in route_cache:
+            resolved_routes[cs] = route_cache[cs]
+            continue
+        if plane_keep_all.get(cs) or ac.get("is_widebody") or is_china_related(cs, ac.get("registration", "")):
+            uncached.append(cs)
 
-    uncached.sort(key=_prio)
+    uncached.sort(
+        key=lambda cs: (
+            0 if is_china_related(cs, unique_planes[cs].get("registration", "")) else 1,
+            0 if unique_planes[cs].get("is_widebody") else 1,
+        )
+    )
     to_lookup = uncached[:max_route_lookups]
 
-    sem = asyncio.Semaphore(4)
+    sem = asyncio.Semaphore(5)
 
     async def _lookup_rt(cs: str) -> tuple[str, dict[str, Any]]:
         async with sem:
@@ -208,11 +283,7 @@ async def run_cloud_collection() -> dict[str, Any]:
                     "found": True,
                     "updated_at": today_str,
                 }
-            return cs, {
-                "flight_no": normalize_flight_no(cs),
-                "found": False,
-                "updated_at": today_str,
-            }
+            return cs, {"flight_no": normalize_flight_no(cs), "found": False, "updated_at": today_str}
 
     if to_lookup:
         rt_results = await asyncio.gather(*[_lookup_rt(cs) for cs in to_lookup], return_exceptions=True)
@@ -220,18 +291,29 @@ async def run_cloud_collection() -> dict[str, Any]:
             if isinstance(item, tuple):
                 cs, val = item
                 route_cache[cs] = val
+                resolved_routes[cs] = val
 
-    # 4. Merge regional planes into today's file
+    # 5. Merge kept flights (100% of China + Asia + all China-connected & widebody global flights)
     inserted = 0
     updated = 0
+    kept_count = 0
     routes_matched = 0
+
     for cs, ac in unique_planes.items():
-        rt = route_cache.get(cs) or {}
-        flight_no = rt.get("flight_no") or normalize_flight_no(cs)
+        rt = resolved_routes.get(cs) or {}
         ori = rt.get("origin", "")
         dst = rt.get("destination", "")
+        keep = (
+            plane_keep_all.get(cs, False)
+            or bool(ac.get("is_widebody"))
+            or is_china_related(cs, ac.get("registration", ""), ori, dst)
+        )
+        if not keep:
+            continue
+        kept_count += 1
         if ori and dst:
             routes_matched += 1
+        flight_no = rt.get("flight_no") or normalize_flight_no(cs)
         st = _merge_record({
             "flight_no": flight_no,
             "callsign": cs,
@@ -248,9 +330,9 @@ async def run_cloud_collection() -> dict[str, Any]:
         elif st == "updated":
             updated += 1
 
-    # Save sorted daily JSON
     sorted_rows = sorted(by_key.values(), key=lambda r: (r["flight_no"], r.get("origin", "")))
-    _save_json(daily_path, sorted_rows)
+    today_with_route = sum(1 for r in sorted_rows if r.get("origin") and r.get("destination"))
+    _save_compact_flight_array(daily_path, sorted_rows)
     _save_json(ROUTE_CACHE_PATH, route_cache)
 
     removed_files = _prune_old_daily_files(retention_days, now_bjt)
@@ -260,7 +342,11 @@ async def run_cloud_collection() -> dict[str, Any]:
         "last_run_bjt": now_bjt.isoformat(timespec="seconds"),
         "today_date": today_str,
         "today_total_flights": len(sorted_rows),
-        "this_run_spotted": len(unique_planes),
+        "today_with_route": today_with_route,
+        "today_route_pct": round(today_with_route * 100.0 / max(1, len(sorted_rows)), 1),
+        "vrs_routes_loaded": vrs_loaded_count,
+        "backfilled_routes": backfilled,
+        "this_run_spotted": kept_count,
         "this_run_watchlist_hits": watch_hits,
         "this_run_routes_matched": routes_matched,
         "this_run_inserted": inserted,
@@ -275,8 +361,8 @@ async def run_cloud_collection() -> dict[str, Any]:
 
     print(
         f"[AeroPattern Cloud] {status['last_run_bjt']} | "
-        f"spotted={len(unique_planes)}, watch_hits={watch_hits}, routes={routes_matched}, "
-        f"today_total={len(sorted_rows)}, days_stored={len(all_daily_files)}, pruned={len(removed_files)}"
+        f"vrs={vrs_loaded_count}, backfilled={backfilled}, kept={kept_count}, routes={routes_matched}, "
+        f"today_total={len(sorted_rows)} ({status['today_route_pct']}% routed), days={len(all_daily_files)}"
     )
     return status
 

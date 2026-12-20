@@ -745,12 +745,13 @@
     }
     const days = Number(document.getElementById("routeDays").value || 60);
     const bidir = document.getElementById("routeBidir").checked;
+    const sameCity = document.getElementById("routeSameCity")?.checked ?? true;
     const container = document.getElementById("routeResultContainer");
     document.getElementById("routeAiBox").classList.add("hidden");
     container.innerHTML = `<div class="card empty-state">正在对比 ${esc(ori)} → ${esc(dst)} 航线各航班宽体率...</div>`;
 
     try {
-      const d = await window.AeroAPI.compareRoute(ori, dst, days, bidir, state.includeDemo);
+      const d = await window.AeroAPI.compareRoute(ori, dst, days, bidir, state.includeDemo, sameCity);
       if (!d.flight_count) {
         container.innerHTML = `<div class="card empty-state">近 ${days} 天本地库暂无 ${esc(ori)} → ${esc(dst)} 的航班记录。试试上方热门航线，或导入该航线历史数据。</div>`;
         return;
