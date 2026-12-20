@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 # IATA -> (ICAO, Chinese Name, English Name)
@@ -54,31 +56,84 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "BR": ("EVA", "长荣航空", "EVA Air"),
     "CI": ("CAL", "中华航空", "China Airlines"),
     "JX": ("SJX", "星宇航空", "STARLUX"),
+    "B7": ("UIA", "立荣航空", "UNI Air"),
+    "AE": ("MDA", "华信航空", "Mandarin Airlines"),
     "SQ": ("SIA", "新加坡航空", "Singapore Airlines"),
     "TR": ("TGW", "酷航", "Scoot"),
     "NH": ("ANA", "全日空", "All Nippon Airways"),
     "JL": ("JAL", "日本航空", "Japan Airlines"),
+    "MM": ("APJ", "乐桃航空", "Peach Aviation"),
+    "BC": ("SKY", "天马航空", "Skymark Airlines"),
+    "GK": ("JJP", "捷星日本", "Jetstar Japan"),
+    "HD": ("ADO", "北海道国际航空", "AIRDO"),
+    "7G": ("SFJ", "星悦航空", "StarFlyer"),
+    "6J": ("SNJ", "空之子航空", "Solaseed Air"),
+    "JH": ("FDA", "富士梦幻航空", "Fuji Dream Airlines"),
     "KE": ("KAL", "大韩航空", "Korean Air"),
     "OZ": ("AAR", "韩亚航空", "Asiana Airlines"),
+    "7C": ("JJA", "济州航空", "Jeju Air"),
+    "TW": ("TWB", "德威航空", "T'way Air"),
+    "LJ": ("JNA", "真航空", "Jin Air"),
+    "ZE": ("ESR", "易斯达航空", "Eastar Jet"),
+    "BX": ("ABL", "釜山航空", "Air Busan"),
     "TG": ("THA", "泰国航空", "Thai Airways"),
+    "FD": ("AIQ", "泰国亚洲航空", "Thai AirAsia"),
+    "XJ": ("TAX", "泰国亚航X", "Thai AirAsia X"),
+    "VZ": ("TVJ", "泰越捷航空", "Thai Vietjet Air"),
+    "SL": ("TLM", "泰国狮航", "Thai Lion Air"),
+    "AK": ("AXM", "亚洲航空", "AirAsia"),
+    "D7": ("XAX", "亚航X", "AirAsia X"),
     "MH": ("MAS", "马来西亚航空", "Malaysia Airlines"),
+    "OD": ("MXD", "峇迪航空", "Batik Air Malaysia"),
+    "VN": ("HVN", "越南航空", "Vietnam Airlines"),
+    "VJ": ("VJC", "越捷航空", "VietJet Air"),
+    "9G": ("SPQ", "太阳富国航空", "Sun PhuQuoc Airways"),
+    "PR": ("PAL", "菲律宾航空", "Philippine Airlines"),
+    "5J": ("CEB", "宿务太平洋航空", "Cebu Pacific"),
+    "GA": ("GIA", "印尼鹰航", "Garuda Indonesia"),
+    "JT": ("LNI", "印尼狮航", "Lion Air"),
+    "QG": ("CTV", "连城航空", "Citilink"),
+    "ID": ("BTK", "印尼峇迪航空", "Batik Air"),
+    "6E": ("IGO", "靛蓝航空", "IndiGo"),
+    "AI": ("AIC", "印度航空", "Air India"),
     "EK": ("UAE", "阿联酋航空", "Emirates"),
+    "FZ": ("FDB", "迪拜航空", "flydubai"),
+    "G9": ("ABY", "阿拉伯航空", "Air Arabia"),
     "QR": ("QTR", "卡塔尔航空", "Qatar Airways"),
     "EY": ("ETD", "阿提哈德航空", "Etihad Airways"),
+    "SV": ("SVA", "沙特阿拉伯航空", "Saudia"),
     "TK": ("THY", "土耳其航空", "Turkish Airlines"),
+    "PC": ("PGT", "飞马航空", "Pegasus Airlines"),
+    "SU": ("AFL", "俄罗斯航空", "Aeroflot"),
+    "S7": ("SBI", "西伯利亚航空", "S7 Airlines"),
+    "OM": ("MGL", "蒙古民用航空", "MIAT Mongolian"),
+    "KC": ("KZR", "阿斯塔纳航空", "Air Astana"),
+    "HY": ("UZB", "乌兹别克航空", "Uzbekistan Airways"),
     "LH": ("DLH", "汉莎航空", "Lufthansa"),
     "AF": ("AFR", "法国航空", "Air France"),
     "BA": ("BAW", "英国航空", "British Airways"),
     "KL": ("KLM", "荷兰皇家航空", "KLM"),
     "LX": ("SWR", "瑞士国际航空", "SWISS"),
+    "OS": ("AUA", "奥地利航空", "Austrian Airlines"),
     "AY": ("FIN", "芬兰航空", "Finnair"),
+    "SK": ("SAS", "北欧航空", "SAS"),
+    "IB": ("IBE", "伊比利亚航空", "Iberia"),
     "VS": ("VIR", "维珍航空", "Virgin Atlantic"),
+    "FR": ("RYR", "瑞安航空", "Ryanair"),
+    "U2": ("EZY", "易捷航空", "easyJet"),
     "UA": ("UAL", "美国联合航空", "United Airlines"),
     "DL": ("DAL", "达美航空", "Delta Air Lines"),
     "AA": ("AAL", "美国航空", "American Airlines"),
     "AC": ("ACA", "加拿大航空", "Air Canada"),
     "QF": ("QFA", "澳洲航空", "Qantas"),
     "NZ": ("ANZ", "新西兰航空", "Air New Zealand"),
+    "5X": ("UPS", "UPS 联合包裹货航", "UPS Airlines"),
+    "FX": ("FDX", "联邦快递货航", "FedEx Express"),
+    "5Y": ("GTI", "阿特拉斯货航", "Atlas Air"),
+    "CV": ("CLX", "卢森堡货航", "Cargolux"),
+    "C8": ("ICV", "意大利卢森堡货航", "Cargolux Italia"),
+    "7L": ("AZG", "丝绸之路西部货航", "Silk Way West"),
+    "K4": ("CKS", "卡利塔货航", "Kalitta Air"),
 }
 
 ICAO_TO_IATA_AIRLINE: dict[str, str] = {v[0]: k for k, v in AIRLINES.items()}
@@ -172,36 +227,108 @@ AIRPORTS: dict[str, tuple[str, str, str]] = {
     "URC": ("ZWWW", "乌鲁木齐地窝堡", "乌鲁木齐"),
     "SYX": ("ZJSY", "三亚凤凰", "三亚"),
     "HAK": ("ZJHK", "海口美兰", "海口"),
+    "TSN": ("ZBTJ", "天津滨海", "天津"),
+    "ZUH": ("ZGSD", "珠海金湾", "珠海"),
+    "TNA": ("ZSJN", "济南遥墙", "济南"),
+    "CGQ": ("ZYCC", "长春龙嘉", "长春"),
+    "FOC": ("ZSFZ", "福州长乐", "福州"),
+    "SWA": ("ZGOW", "揭阳潮汕", "揭阳"),
+    "SJW": ("ZBSJ", "石家庄正定", "石家庄"),
+    "KWE": ("ZUGY", "贵阳龙洞堡", "贵阳"),
+    "WUX": ("ZSWX", "无锡硕放", "无锡"),
+    "NNG": ("ZGNN", "南宁吴圩", "南宁"),
+    "TYN": ("ZBYN", "太原武宿", "太原"),
+    "HFE": ("ZSOF", "合肥新桥", "合肥"),
+    "KHN": ("ZSCN", "南昌昌北", "南昌"),
+    "WNZ": ("ZSWZ", "温州龙湾", "温州"),
+    "NGB": ("ZSNB", "宁波栎社", "宁波"),
+    "CZX": ("ZSCG", "常州奔牛", "常州"),
+    "LHW": ("ZLLL", "兰州中川", "兰州"),
+    "INC": ("ZLIC", "银川河东", "银川"),
+    "XNN": ("ZLXN", "西宁曹家堡", "西宁"),
+    "LXA": ("ZULS", "拉萨贡嘎", "拉萨"),
+    "HET": ("ZBHH", "呼和浩特白塔", "呼和浩特"),
+    "KWL": ("ZGKL", "桂林两江", "桂林"),
+    "LJG": ("ZPLJ", "丽江三义", "丽江"),
+    "JHG": ("ZPJH", "西双版纳嘎洒", "景洪"),
+    "BHY": ("ZGBH", "北海福成", "北海"),
+    "YNT": ("ZSYT", "烟台蓬莱", "烟台"),
+    "EHU": ("ZHEC", "鄂州花湖", "鄂州"),
+    "ZYI": ("ZUZY", "遵义新舟", "遵义"),
+    "ENY": ("ZLYA", "延安南泥湾", "延安"),
+    "XFN": ("ZHXF", "襄阳刘集", "襄阳"),
     "HKG": ("VHHH", "香港国际", "香港"),
     "MFM": ("VMMC", "澳门国际", "澳门"),
     "TPE": ("RCTP", "台北桃园", "台北"),
+    "TSA": ("RCSS", "台北松山", "台北"),
+    "KHH": ("RCKH", "高雄小港", "高雄"),
+    "KNH": ("RCBS", "金门尚义", "金门"),
     "SIN": ("WSSS", "新加坡樟宜", "新加坡"),
     "HND": ("RJTT", "东京羽田", "东京"),
     "NRT": ("RJAA", "东京成田", "东京"),
+    "KIX": ("RJBB", "大阪关西", "大阪"),
+    "ITM": ("RJOO", "大阪伊丹", "大阪"),
+    "UKB": ("RJBE", "神户机场", "神户"),
+    "CTS": ("RJCC", "札幌新千岁", "札幌"),
+    "FUK": ("RJFF", "福冈机场", "福冈"),
+    "NGO": ("RJGG", "名古屋中部", "名古屋"),
+    "OKA": ("ROAH", "冲绳那霸", "那霸"),
+    "SDJ": ("RJSS", "仙台机场", "仙台"),
+    "KOJ": ("RJFK", "鹿儿岛机场", "鹿儿岛"),
     "ICN": ("RKSI", "首尔仁川", "首尔"),
+    "GMP": ("RKSS", "首尔金浦", "首尔"),
+    "CJU": ("RKPC", "济州国际", "济州"),
+    "PUS": ("RKPK", "釜山金海", "釜山"),
+    "CJJ": ("RKTU", "清州国际", "清州"),
     "BKK": ("VTBS", "曼谷素万那普", "曼谷"),
+    "DMK": ("VTBD", "曼谷廊曼", "曼谷"),
+    "HKT": ("VTSP", "普吉国际", "普吉"),
+    "CNX": ("VTCC", "清迈国际", "清迈"),
+    "SGN": ("VVTS", "胡志明新山一", "胡志明"),
+    "HAN": ("VVNB", "河内内排", "河内"),
+    "DAD": ("VVDN", "岘港国际", "岘港"),
+    "PQC": ("VVPQ", "富国岛国际", "富国岛"),
+    "CGK": ("WIII", "雅加达苏加诺", "雅加达"),
+    "DPS": ("WADD", "巴厘岛伍拉赖", "巴厘岛"),
+    "KUL": ("WMKK", "吉隆坡国际", "吉隆坡"),
+    "PEN": ("WMKP", "槟城国际", "槟城"),
+    "BKI": ("WBKK", "亚庇国际", "亚庇"),
+    "MNL": ("RPLL", "马尼拉尼诺伊", "马尼拉"),
+    "DEL": ("VIDP", "新德里英迪拉", "新德里"),
+    "BOM": ("VABB", "孟买贾特拉帕蒂", "孟买"),
     "DXB": ("OMDB", "迪拜国际", "迪拜"),
+    "AUH": ("OMAA", "阿布扎比扎耶德", "阿布扎比"),
     "DOH": ("OTHH", "多哈哈马德", "多哈"),
+    "RUH": ("OERK", "利雅得哈立德", "利雅得"),
+    "JED": ("OEJN", "吉达阿卜杜勒", "吉达"),
+    "SVO": ("UUEE", "莫斯科谢列梅捷沃", "莫斯科"),
+    "DME": ("UUDD", "莫斯科多莫杰多沃", "莫斯科"),
+    "ALA": ("UAAA", "阿拉木图国际", "阿拉木图"),
+    "IST": ("LTFM", "伊斯坦布尔", "伊斯坦布尔"),
     "LHR": ("EGLL", "伦敦希思罗", "伦敦"),
+    "LGW": ("EGKK", "伦敦盖特威克", "伦敦"),
     "CDG": ("LFPG", "巴黎戴高乐", "巴黎"),
     "FRA": ("EDDF", "法兰克福", "法兰克福"),
+    "MUC": ("EDDM", "慕尼黑国际", "慕尼黑"),
     "AMS": ("EHAM", "阿姆斯特丹", "阿姆斯特丹"),
+    "ZRH": ("LSZH", "苏黎世国际", "苏黎世"),
+    "VIE": ("LOWW", "维也纳国际", "维也纳"),
+    "FCO": ("LIRF", "罗马菲乌米奇诺", "罗马"),
+    "MAD": ("LEMD", "马德里巴拉哈斯", "马德里"),
     "SYD": ("YSSY", "悉尼金斯福德", "悉尼"),
+    "MEL": ("YMML", "墨尔本国际", "墨尔本"),
+    "AKL": ("NZAA", "奥克兰国际", "奥克兰"),
     "LAX": ("KLAX", "洛杉矶国际", "洛杉矶"),
     "SFO": ("KSFO", "旧金山国际", "旧金山"),
     "JFK": ("KJFK", "纽约肯尼迪", "纽约"),
+    "EWR": ("KEWR", "纽约纽瓦克", "纽约"),
     "ORD": ("KORD", "芝加哥奥黑尔", "芝加哥"),
+    "DFW": ("KDFW", "达拉斯沃斯堡", "达拉斯"),
+    "ATL": ("KATL", "亚特兰大哈茨菲尔德", "亚特兰大"),
+    "SEA": ("KSEA", "西雅图塔科马", "西雅图"),
+    "ANC": ("PANC", "安克雷奇泰德", "安克雷奇"),
     "YVR": ("CYVR", "温哥华国际", "温哥华"),
     "YYZ": ("CYYZ", "多伦多皮尔逊", "多伦多"),
-    "MEL": ("YMML", "墨尔本国际", "墨尔本"),
-    "AKL": ("NZAA", "奥克兰国际", "奥克兰"),
-    "KUL": ("WMKK", "吉隆坡国际", "吉隆坡"),
-    "KIX": ("RJBB", "大阪关西", "大阪"),
-    "IST": ("LTFM", "伊斯坦布尔", "伊斯坦布尔"),
-    "ZRH": ("LSZH", "苏黎世国际", "苏黎世"),
-    "MUC": ("EDDM", "慕尼黑国际", "慕尼黑"),
-    "FCO": ("LIRF", "罗马菲乌米奇诺", "罗马"),
-    "MAD": ("LEMD", "马德里巴拉哈斯", "马德里"),
 }
 
 # Multi-airport city groups for Chinese & global megacities (e.g. "BJS" / "北京" -> PEK + PKX)
@@ -229,15 +356,53 @@ def expand_airport_or_city(code: str) -> list[str]:
     return [c] if c else []
 
 
+_WORLD_AIRLINES_CACHE: dict[str, dict[str, list[str]]] | None = None
+_WORLD_AIRPORTS_CACHE: dict[str, list[str]] | None = None
+_REF_DATA_DIR = Path(__file__).resolve().parent / "data"
+
+
+def _load_world_airlines() -> dict[str, dict[str, list[str]]]:
+    global _WORLD_AIRLINES_CACHE
+    if _WORLD_AIRLINES_CACHE is None:
+        p = _REF_DATA_DIR / "world_airlines.json"
+        if p.exists():
+            try:
+                _WORLD_AIRLINES_CACHE = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                _WORLD_AIRLINES_CACHE = {"by_icao": {}, "by_iata": {}}
+        else:
+            _WORLD_AIRLINES_CACHE = {"by_icao": {}, "by_iata": {}}
+    return _WORLD_AIRLINES_CACHE
+
+
+def _load_world_airports() -> dict[str, list[str]]:
+    global _WORLD_AIRPORTS_CACHE
+    if _WORLD_AIRPORTS_CACHE is None:
+        p = _REF_DATA_DIR / "world_airports.json"
+        if p.exists():
+            try:
+                _WORLD_AIRPORTS_CACHE = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                _WORLD_AIRPORTS_CACHE = {}
+        else:
+            _WORLD_AIRPORTS_CACHE = {}
+    return _WORLD_AIRPORTS_CACHE
+
+
 def normalize_flight_no(raw: str) -> str:
     """Normalize input flight number like 'mu 5101' or 'CCA1501' -> 'MU5101' / 'CA1501'."""
     cleaned = re.sub(r"[\s\-_]+", "", (raw or "").upper())
     if not cleaned:
         return ""
-    # Convert 3-letter ICAO callsign to IATA when recognized (e.g. CES5101 -> MU5101)
+    # Convert 3-letter ICAO callsign to 2-letter IATA when known (curated table first, then 5,773 worldwide airlines)
     m_icao = re.match(r"^([A-Z]{3})(\d+[A-Z]?)$", cleaned)
-    if m_icao and m_icao.group(1) in ICAO_TO_IATA_AIRLINE:
-        return f"{ICAO_TO_IATA_AIRLINE[m_icao.group(1)]}{m_icao.group(2)}"
+    if m_icao:
+        prefix, num = m_icao.group(1), m_icao.group(2)
+        if prefix in ICAO_TO_IATA_AIRLINE:
+            return f"{ICAO_TO_IATA_AIRLINE[prefix]}{num}"
+        wa = _load_world_airlines().get("by_icao", {}).get(prefix)
+        if wa and wa[0]:
+            return f"{wa[0]}{num}"
     return cleaned
 
 
@@ -245,20 +410,37 @@ def flight_no_to_callsign(flight_no: str) -> str:
     """Convert IATA flight number 'MU5101' -> ICAO callsign 'CES5101'."""
     norm = normalize_flight_no(flight_no)
     m = re.match(r"^([A-Z0-9]{2})(\d+[A-Z]?)$", norm)
-    if m and m.group(1) in AIRLINES:
-        return f"{AIRLINES[m.group(1)][0]}{m.group(2)}"
+    if m:
+        code, num = m.group(1), m.group(2)
+        if code in AIRLINES:
+            return f"{AIRLINES[code][0]}{num}"
+        wa = _load_world_airlines().get("by_iata", {}).get(code)
+        if wa and wa[0]:
+            return f"{wa[0]}{num}"
     return norm
 
 
 def extract_airline_iata(flight_no: str) -> str:
     norm = normalize_flight_no(flight_no)
-    m = re.match(r"^([A-Z0-9]{2})\d+", norm)
-    if m and m.group(1) in AIRLINES:
+    if not norm or re.match(r"^\d+$", norm):
+        return ""
+    m = re.match(r"^([A-Z0-9]{2})\d+[A-Z]?$", norm)
+    if m:
+        code = m.group(1)
+        if code in AIRLINES or code in _load_world_airlines().get("by_iata", {}):
+            return code
+    m3 = re.match(r"^([A-Z]{3})\d+[A-Z]?$", norm)
+    if m3:
+        code3 = m3.group(1)
+        if code3 in ICAO_TO_IATA_AIRLINE:
+            return ICAO_TO_IATA_AIRLINE[code3]
+        wa = _load_world_airlines().get("by_icao", {}).get(code3)
+        if wa and wa[0]:
+            return wa[0]
+        return code3
+    if m:
         return m.group(1)
-    m3 = re.match(r"^([A-Z]{3})\d+", norm)
-    if m3 and m3.group(1) in ICAO_TO_IATA_AIRLINE:
-        return ICAO_TO_IATA_AIRLINE[m3.group(1)]
-    return norm[:2] if len(norm) >= 2 else ""
+    return ""
 
 
 def get_airline_info(code: str) -> dict[str, str]:
@@ -268,6 +450,13 @@ def get_airline_info(code: str) -> dict[str, str]:
     if c in AIRLINES:
         icao, zh, en = AIRLINES[c]
         return {"iata": c, "icao": icao, "name_zh": zh, "name_en": en}
+    wa = _load_world_airlines()
+    if c in wa.get("by_iata", {}):
+        icao, name, _country = wa["by_iata"][c]
+        return {"iata": c, "icao": icao or c, "name_zh": name, "name_en": name}
+    if c in wa.get("by_icao", {}):
+        iata, name, _country = wa["by_icao"][c]
+        return {"iata": iata or c, "icao": c, "name_zh": name, "name_en": name}
     return {"iata": c, "icao": c, "name_zh": c or "未知航司", "name_en": c or "Unknown"}
 
 
@@ -322,6 +511,10 @@ def get_airport_info(code: str | None) -> dict[str, str]:
     if c in AIRPORTS:
         icao, name_zh, city = AIRPORTS[c]
         return {"iata": c, "icao": icao, "name_zh": name_zh, "city": city}
+    wa = _load_world_airports()
+    if c in wa:
+        icao, name_en, city = wa[c]
+        return {"iata": c, "icao": icao, "name_zh": name_en, "city": city}
     return {"iata": c, "icao": "", "name_zh": c or "未知机场", "city": c or ""}
 
 

@@ -77,11 +77,15 @@ class AdsbDbProvider:
                 origin = fr.get("origin") or {}
                 dest = fr.get("destination") or {}
                 airline = fr.get("airline") or {}
+                raw_iata = (fr.get("callsign_iata") or "").strip().upper()
+                raw_icao = (fr.get("callsign_icao") or cs).strip().upper()
+                # Guard against adsbdb returning pure-numeric strings like "200" or "9955" when IATA airline code is unknown
+                chosen_fn = normalize_flight_no(raw_iata) if (raw_iata and not raw_iata.isdigit()) else normalize_flight_no(raw_icao)
                 return {
-                    "callsign": fr.get("callsign_icao") or cs,
-                    "flight_no": normalize_flight_no(fr.get("callsign_iata") or cs),
-                    "airline_iata": (airline.get("iata") or "").upper(),
-                    "airline_name": get_airline_info(airline.get("iata") or airline.get("icao") or "")["name_zh"],
+                    "callsign": raw_icao,
+                    "flight_no": chosen_fn,
+                    "airline_iata": (airline.get("iata") or "").upper() or extract_airline_iata(chosen_fn),
+                    "airline_name": get_airline_info(airline.get("iata") or airline.get("icao") or extract_airline_iata(chosen_fn))["name_zh"],
                     "origin": (origin.get("iata_code") or "").upper(),
                     "origin_name": origin.get("name") or "",
                     "destination": (dest.get("iata_code") or "").upper(),

@@ -115,16 +115,21 @@ async def backfill_local_routes(db_path: Path = DB_PATH) -> dict[str, int]:
             cs = (r["callsign"] or "").upper()
             new_fn = normalize_flight_no(cs or r["flight_no"])
             ori, dst = r["origin"] or "", r["destination"] or ""
-            changed = new_fn != r["flight_no"]
             if (not ori or not dst) and cs:
                 hit = vrs.lookup(cs)
                 if hit:
                     ori, dst = hit
-                    changed = True
-            if not changed:
-                continue
             aiata = extract_airline_iata(new_fn)
             aname = get_airline_info(aiata)["name_zh"]
+            changed = (
+                new_fn != r["flight_no"]
+                or ori != (r["origin"] or "")
+                or dst != (r["destination"] or "")
+                or aiata != (r["airline_iata"] or "")
+                or aname != (r["airline_name"] or "")
+            )
+            if not changed:
+                continue
             # Avoid UNIQUE(flight_no, flight_date, origin) collision if already exists
             dup = conn.execute(
                 "SELECT id FROM flight_records WHERE flight_no=? AND flight_date=? AND origin=? AND id != ?",

@@ -15,7 +15,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.aviation_ref import AIRCRAFT_TYPES, AIRLINES, AIRPORTS, get_aircraft_info
+from backend.aviation_ref import (
+    AIRCRAFT_TYPES,
+    AIRLINES,
+    AIRPORTS,
+    get_aircraft_info,
+    get_airline_info,
+    get_airport_info,
+)
 from backend.seed_data import FLEET_REFERENCE
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -109,9 +116,18 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
                 widebody_count += 1
             ac_counter[ac] += 1
 
-    # 3. Build reference dictionaries
+    # 3. Build reference dictionaries (include ALL airports present in records via 6,415 global fallback!)
     airports_map = {code: {"name": val[1], "city": val[2]} for code, val in AIRPORTS.items()}
+    for rec in records_compact:
+        for ap_code in (rec[2], rec[3]):
+            if ap_code and ap_code not in airports_map:
+                info = get_airport_info(ap_code)
+                airports_map[ap_code] = {"name": info["name_zh"], "city": info["city"]}
     airlines_map = {code: val[1] for code, val in AIRLINES.items()}
+    for rec in records_compact:
+        al_code = rec[6]
+        if al_code and al_code not in airlines_map:
+            airlines_map[al_code] = get_airline_info(al_code)["name_zh"]
     aircraft_ref = {
         code: {
             "name": meta["name"],
