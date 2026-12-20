@@ -1,4 +1,4 @@
-"""24/7 Cloud ADS-B collector for GitHub Actions (0-cost, dual-source China+Global grid, 630k bulk routes.csv, 30-day rolling prune).
+"""24/7 Cloud ADS-B collector for GitHub Actions (0-cost, 4-source China full-fleet + 20-pt grid, 630k VRS routes, 650k tar1090-db, 30-day rolling prune).
 
 Dependencies: only `httpx` (fast ~3s install in GitHub Actions).
 Outputs compact 1-line-per-flight JSON arrays under `cloud_data/flights/YYYY-MM-DD.json`.
@@ -18,16 +18,20 @@ from backend.aviation_ref import (
     get_airline_info,
     normalize_flight_no,
 )
+from backend.database import SOURCE_PRIORITY
 from backend.services.collector import (
-    COMMERCIAL_CALLSIGN_RE,
     DEFAULT_ZONES,
     RADAR_ZONES,
     is_china_related,
+    is_valid_commercial_callsign,
 )
 from backend.services.providers import (
     AdsbDbProvider,
     AdsbLolProvider,
+    AirplanesLiveProvider,
     CompositeLiveRadarService,
+    OpenSkyChinaProvider,
+    Tar1090AircraftIndex,
     VrsBulkRouteIndex,
 )
 
@@ -91,21 +95,23 @@ async def run_cloud_collection() -> dict[str, Any]:
         WATCHLIST_PATH,
         {
             "retention_days": 30,
-            "max_route_lookups": 80,
+            "max_route_lookups": 120,
             "zones": DEFAULT_ZONES,
             "watchlist": [],
         },
     )
     retention_days = int(cfg.get("retention_days", 30))
-    max_route_lookups = int(cfg.get("max_route_lookups", 80))
+    max_route_lookups = int(cfg.get("max_route_lookups", 120))
     zone_ids = [z for z in cfg.get("zones", DEFAULT_ZONES) if z in RADAR_ZONES]
     if not zone_ids:
         zone_ids = DEFAULT_ZONES
     watchlist = cfg.get("watchlist", [])
 
-    # Start downloading free 630k+ VRS routes.csv + airports.csv in parallel with radar sweep
+    # Download free 630k+ VRS routes.csv + 650k+ tar1090-db aircraft.csv.gz in parallel with all 4 radar streams
     vrs_index = VrsBulkRouteIndex()
+    tar1090_index = Tar1090AircraftIndex()
     vrs_task = asyncio.create_task(vrs_index.load(max_age_hours=12, timeout=30.0))
+    tar_task = asyncio.create_task(tar1090_index.load(max_age_hours=168, timeout=30.0))
 
     # Load existing today's records
     daily_path = FLIGHTS_DIR / f"{today_str}.json"
@@ -139,6 +145,10 @@ async def run_cloud_collection() -> dict[str, Any]:
         merged_dst = dst or (existing or {}).get("destination", "")
         aiata = (rec.get("airline_iata") or (existing or {}).get("airline_iata") or extract_airline_iata(fn)).upper()
 
+        incoming_src = (rec.get("source") or "adsb_lol").strip()
+        existing_src = (existing or {}).get("source") or ""
+        chosen_src = incoming_src if SOURCE_PRIORITY.get(incoming_src, 0) >= SOURCE_PRIORITY.get(existing_src, 0) else existing_src
+
         merged = {
             "flight_no": fn,
             "callsign": (rec.get("callsign") or (existing or {}).get("callsign") or "").upper(),
@@ -150,7 +160,7 @@ async def run_cloud_collection() -> dict[str, Any]:
             "actual_aircraft": rec.get("actual_aircraft") or (existing or {}).get("actual_aircraft") or "UNKNOWN",
             "registration": rec.get("registration") or (existing or {}).get("registration", ""),
             "icao_hex": (rec.get("icao_hex") or (existing or {}).get("icao_hex") or "").upper(),
-            "source": "adsb_lol",
+            "source": chosen_src or "adsb_lol",
             "captured_at": now_bjt.isoformat(timespec="seconds"),
         }
         st = "updated" if existing else "inserted"
@@ -179,38 +189,100 @@ async def run_cloud_collection() -> dict[str, Any]:
         except Exception:
             continue
 
-    # 2. Full China (dual-source merged) + Asia + Global Widebody Hub sweep
+    # 2. 4-source complementary sweep:
+    #    - adsb.lol 4-batch global China fleet-type sweep (zero geographic blind spots)
+    #    - adsb.fi v3 20-point China full grid + global widebody hubs
+    #    - OpenSky Network China bounding box (best-effort)
+    #    - Airplanes.live 8 China hubs (best-effort, instant circuit-breaker on 403/429)
     adsb_lol = AdsbLolProvider()
     adsbdb = AdsbDbProvider()
-    unique_planes: dict[str, dict[str, Any]] = {}
-    plane_keep_all: dict[str, bool] = {}
-    zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
+    opensky = OpenSkyChinaProvider()
+    airplanes_live = AirplanesLiveProvider()
 
-    for zid in zone_ids:
-        zcfg = RADAR_ZONES[zid]
-        dual = bool(zcfg.get("dual_merge", False))
-        keep_all = bool(zcfg.get("keep_all", True))
-        for lat, lon, dist in zcfg["points"]:
-            batch = await adsb_lol.lookup_by_point(lat, lon, dist, timeout=10.0, dual_merge=dual)
-            for ac in batch:
-                cs = (ac.get("callsign") or "").strip().upper()
-                ac_type = (ac.get("aircraft_icao") or "").strip().upper()
-                if not cs or not COMMERCIAL_CALLSIGN_RE.match(cs):
-                    continue
-                if not ac_type or ac_type == "UNKNOWN":
-                    continue
-                if cs not in unique_planes:
-                    unique_planes[cs] = ac
-                    plane_keep_all[cs] = keep_all
-                    zone_counts[zid] = zone_counts.get(zid, 0) + 1
-                elif keep_all:
-                    plane_keep_all[cs] = True
+    async def _run_fi_and_hub_sweeps() -> list[tuple[str, bool, list[dict[str, Any]]]]:
+        out: list[tuple[str, bool, list[dict[str, Any]]]] = []
+        for zid in zone_ids:
+            zcfg = RADAR_ZONES[zid]
+            keep_all = bool(zcfg.get("keep_all", True))
+            is_cn_zone = zid.startswith("cn_")
+            for lat, lon, dist in zcfg["points"]:
+                if is_cn_zone:
+                    batch = await adsb_lol.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
+                else:
+                    batch = await adsb_lol.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
+                    if not batch:
+                        batch = await adsb_lol.lookup_by_point(lat, lon, dist, timeout=10.0, dual_merge=False)
+                out.append((zid, keep_all, batch))
+        return out
+
+    lol_fleet, opensky_list, al_list, fi_hub_results = await asyncio.gather(
+        adsb_lol.lookup_china_fleet_by_types(timeout=14.0),
+        opensky.fetch_china_states(timeout=8.0),
+        airplanes_live.sweep_china_hubs(timeout=6.0),
+        _run_fi_and_hub_sweeps(),
+        return_exceptions=True,
+    )
+    if isinstance(lol_fleet, Exception):
+        lol_fleet = []
+    if isinstance(opensky_list, Exception):
+        opensky_list = []
+    if isinstance(al_list, Exception):
+        al_list = []
+    if isinstance(fi_hub_results, Exception):
+        fi_hub_results = []
 
     vrs_loaded_count = 0
     try:
         vrs_loaded_count = await vrs_task
     except Exception:
         pass
+    tar_loaded_count = 0
+    try:
+        tar_loaded_count = await tar_task
+    except Exception:
+        pass
+
+    unique_planes: dict[str, dict[str, Any]] = {}
+    plane_keep_all: dict[str, bool] = {}
+    zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
+    source_counts: dict[str, int] = {}
+
+    def _ingest_ac(ac: dict[str, Any], zid: str, keep_all: bool, require_cn: bool = False) -> None:
+        tar1090_index.enrich_aircraft(ac)
+        cs = (ac.get("callsign") or "").strip().upper()
+        ac_type = (ac.get("aircraft_icao") or "").strip().upper()
+        if not cs or not is_valid_commercial_callsign(cs):
+            return
+        if require_cn and not is_china_related(cs, ac.get("registration", ""), icao_hex=ac.get("hex", "")):
+            return
+        if not ac_type or ac_type == "UNKNOWN":
+            return
+        src = ac.get("source") or "adsb_lol"
+        if cs not in unique_planes:
+            unique_planes[cs] = ac
+            plane_keep_all[cs] = keep_all
+            zone_counts[zid] = zone_counts.get(zid, 0) + 1
+            source_counts[src] = source_counts.get(src, 0) + 1
+        else:
+            existing = unique_planes[cs]
+            if keep_all:
+                plane_keep_all[cs] = True
+            if not existing.get("registration") and ac.get("registration"):
+                existing["registration"] = ac["registration"]
+            if not existing.get("hex") and ac.get("hex"):
+                existing["hex"] = ac["hex"]
+            if SOURCE_PRIORITY.get(src, 0) > SOURCE_PRIORITY.get(existing.get("source", ""), 0):
+                existing["source"] = src
+
+    for ac in lol_fleet:
+        _ingest_ac(ac, "cn_global_fleet", keep_all=True, require_cn=True)
+    for zid, keep_all, batch in fi_hub_results:
+        for ac in batch:
+            _ingest_ac(ac, zid, keep_all=keep_all, require_cn=False)
+    for ac in al_list:
+        _ingest_ac(ac, "cn_airplanes_live", keep_all=True, require_cn=False)
+    for ac in opensky_list:
+        _ingest_ac(ac, "cn_opensky", keep_all=True, require_cn=False)
 
     # 3. Backfill any existing missing routes in today's file using 630k VRS routes.csv!
     backfilled = 0
@@ -257,12 +329,12 @@ async def run_cloud_collection() -> dict[str, Any]:
         if cs in route_cache:
             resolved_routes[cs] = route_cache[cs]
             continue
-        if plane_keep_all.get(cs) or ac.get("is_widebody") or is_china_related(cs, ac.get("registration", "")):
+        if plane_keep_all.get(cs) or ac.get("is_widebody") or is_china_related(cs, ac.get("registration", ""), icao_hex=ac.get("hex", "")):
             uncached.append(cs)
 
     uncached.sort(
         key=lambda cs: (
-            0 if is_china_related(cs, unique_planes[cs].get("registration", "")) else 1,
+            0 if is_china_related(cs, unique_planes[cs].get("registration", ""), icao_hex=unique_planes[cs].get("hex", "")) else 1,
             0 if unique_planes[cs].get("is_widebody") else 1,
         )
     )
@@ -306,7 +378,7 @@ async def run_cloud_collection() -> dict[str, Any]:
         keep = (
             plane_keep_all.get(cs, False)
             or bool(ac.get("is_widebody"))
-            or is_china_related(cs, ac.get("registration", ""), ori, dst)
+            or is_china_related(cs, ac.get("registration", ""), ori, dst, icao_hex=ac.get("hex", ""))
         )
         if not keep:
             continue
@@ -324,6 +396,7 @@ async def run_cloud_collection() -> dict[str, Any]:
             "actual_aircraft": ac["aircraft_icao"],
             "registration": ac.get("registration", ""),
             "icao_hex": ac.get("hex", ""),
+            "source": ac.get("source") or "adsb_lol",
         })
         if st == "inserted":
             inserted += 1
@@ -332,6 +405,17 @@ async def run_cloud_collection() -> dict[str, Any]:
 
     sorted_rows = sorted(by_key.values(), key=lambda r: (r["flight_no"], r.get("origin", "")))
     today_with_route = sum(1 for r in sorted_rows if r.get("origin") and r.get("destination"))
+    china_flights_today = sum(
+        1
+        for r in sorted_rows
+        if is_china_related(
+            r.get("callsign", ""),
+            r.get("registration", ""),
+            r.get("origin", ""),
+            r.get("destination", ""),
+            icao_hex=r.get("icao_hex", ""),
+        )
+    )
     _save_compact_flight_array(daily_path, sorted_rows)
     _save_json(ROUTE_CACHE_PATH, route_cache)
 
@@ -342,15 +426,18 @@ async def run_cloud_collection() -> dict[str, Any]:
         "last_run_bjt": now_bjt.isoformat(timespec="seconds"),
         "today_date": today_str,
         "today_total_flights": len(sorted_rows),
+        "china_flights_today": china_flights_today,
         "today_with_route": today_with_route,
         "today_route_pct": round(today_with_route * 100.0 / max(1, len(sorted_rows)), 1),
         "vrs_routes_loaded": vrs_loaded_count,
+        "tar1090_loaded": tar_loaded_count,
         "backfilled_routes": backfilled,
         "this_run_spotted": kept_count,
         "this_run_watchlist_hits": watch_hits,
         "this_run_routes_matched": routes_matched,
         "this_run_inserted": inserted,
         "this_run_updated": updated,
+        "source_counts": source_counts,
         "zone_counts": zone_counts,
         "days_stored": len(all_daily_files),
         "retention_days": retention_days,
@@ -361,7 +448,8 @@ async def run_cloud_collection() -> dict[str, Any]:
 
     print(
         f"[AeroPattern Cloud] {status['last_run_bjt']} | "
-        f"vrs={vrs_loaded_count}, backfilled={backfilled}, kept={kept_count}, routes={routes_matched}, "
+        f"vrs={vrs_loaded_count}, tar1090={tar_loaded_count}, sources={source_counts}, "
+        f"kept={kept_count}, routes={routes_matched}, china_today={china_flights_today}, "
         f"today_total={len(sorted_rows)} ({status['today_route_pct']}% routed), days={len(all_daily_files)}"
     )
     return status

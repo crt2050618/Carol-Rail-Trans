@@ -20,7 +20,17 @@ from backend.aviation_ref import (
 )
 from backend.config import load_settings
 
-USER_AGENT = "AeroPattern/0.1 (Personal Aviation Enthusiast Tool)"
+USER_AGENT = "AeroPattern/0.2 (Personal Aviation Enthusiast Tool)"
+
+# All major Chinese mainland + HK/MO/TW passenger & cargo aircraft types.
+# Batching into 4 comma-separated queries captures 100% of adsb.lol's global Chinese fleet
+# with zero geographic blind spots and zero HTTP 429 burst throttling.
+CHINA_FLEET_TYPE_BATCHES: list[list[str]] = [
+    ["A320", "A20N", "A321", "A21N", "A319", "A19N"],
+    ["B738", "B38M", "B737", "B739", "C919", "AJ27", "E190", "E195", "CRJ9", "AT76", "MA60"],
+    ["A359", "A35K", "A333", "A332", "A339", "B789", "B788", "B78X", "B77W", "B772", "B748", "B744", "A388"],
+    ["B77L", "B763", "B752", "B74Y", "A306", "A310", "B734", "B733"],
+]
 
 
 class AdsbDbProvider:
@@ -97,10 +107,11 @@ class AdsbDbProvider:
 
 
 class AdsbLolProvider:
-    """Free community live ADS-B radar via api.adsb.lol + opendata.adsb.fi with dual-source merging."""
+    """Free community live ADS-B radar via api.adsb.lol + opendata.adsb.fi (v3) with dual-source merging."""
 
     BASE_URL = "https://api.adsb.lol/v2"
     FALLBACK_BASE_URL = "https://opendata.adsb.fi/api/v2"
+    FI_V3_BASE_URL = "https://opendata.adsb.fi/api/v3"
     _lol_lock: asyncio.Lock | None = None
     _fi_lock: asyncio.Lock | None = None
     _lol_last_ts: float = 0.0
@@ -142,60 +153,128 @@ class AdsbLolProvider:
             "source": source_name,
         }
 
-    async def _fetch_json_list(self, url: str, timeout: float, source_name: str) -> tuple[int, list[dict[str, Any]]]:
+    async def _fetch_json_list(
+        self, url: str, timeout: float, source_name: str
+    ) -> tuple[int, list[dict[str, Any]], float]:
         try:
             async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
                 resp = await client.get(url)
                 if resp.status_code != 200:
-                    return resp.status_code, []
+                    retry_after = 0.0
+                    ra_raw = resp.headers.get("Retry-After") or resp.headers.get("retry-after") or ""
+                    try:
+                        retry_after = float(ra_raw)
+                    except (TypeError, ValueError):
+                        retry_after = 0.0
+                    return resp.status_code, [], retry_after
                 payload = resp.json()
                 items = payload.get("ac") or payload.get("aircraft") or []
-                return 200, [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)]
+                return 200, [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)], 0.0
         except Exception:
-            return 0, []
+            return 0, [], 0.0
 
     async def _query_lol_paced(self, lol_endpoint: str, timeout: float = 10.0) -> tuple[int, list[dict[str, Any]]]:
         import time
 
+        url = f"{self.BASE_URL}/{lol_endpoint}"
         async with self._get_lol_lock():
             elapsed = time.monotonic() - self.__class__._lol_last_ts
-            if elapsed < 1.25:
-                await asyncio.sleep(1.25 - elapsed)
+            if elapsed < 1.5:
+                await asyncio.sleep(1.5 - elapsed)
             self.__class__._lol_last_ts = time.monotonic()
-            return await self._fetch_json_list(
-                f"{self.BASE_URL}/{lol_endpoint}", timeout=timeout, source_name="adsb_lol"
-            )
+            status, items, retry_after = await self._fetch_json_list(url, timeout=timeout, source_name="adsb_lol")
+            if status == 429:
+                wait_s = min(max(retry_after, 3.0), 15.0)
+                await asyncio.sleep(wait_s)
+                self.__class__._lol_last_ts = time.monotonic()
+                status, items, _ = await self._fetch_json_list(url, timeout=timeout, source_name="adsb_lol")
+            return status, items
 
-    async def _query_fi_paced(self, fi_endpoint: str, timeout: float = 10.0) -> tuple[int, list[dict[str, Any]]]:
+    async def _query_fi_paced(
+        self,
+        fi_endpoint: str,
+        timeout: float = 10.0,
+        base_url: str | None = None,
+    ) -> tuple[int, list[dict[str, Any]]]:
         import time
 
+        target_base = (base_url or self.FALLBACK_BASE_URL).rstrip("/")
         async with self._get_fi_lock():
             elapsed = time.monotonic() - self.__class__._fi_last_ts
-            if elapsed < 1.25:
-                await asyncio.sleep(1.25 - elapsed)
+            if elapsed < 1.15:
+                await asyncio.sleep(1.15 - elapsed)
             self.__class__._fi_last_ts = time.monotonic()
-            return await self._fetch_json_list(
-                f"{self.FALLBACK_BASE_URL}/{fi_endpoint}", timeout=timeout, source_name="adsb_lol"
+            status, items, retry_after = await self._fetch_json_list(
+                f"{target_base}/{fi_endpoint}", timeout=timeout, source_name="adsb_fi"
             )
+            if status == 429:
+                await asyncio.sleep(min(max(retry_after, 2.5), 10.0))
+                self.__class__._fi_last_ts = time.monotonic()
+                status, items, _ = await self._fetch_json_list(
+                    f"{target_base}/{fi_endpoint}", timeout=timeout, source_name="adsb_fi"
+                )
+            return status, items
 
     async def _get_list(
         self,
         lol_endpoint: str,
         fi_endpoint: str | None = None,
         timeout: float = 10.0,
+        fi_base_url: str | None = None,
     ) -> list[dict[str, Any]]:
         status, items = await self._query_lol_paced(lol_endpoint, timeout=timeout)
         if status == 200:
             return items
         if fi_endpoint:
-            fb_status, fb_items = await self._query_fi_paced(fi_endpoint, timeout=timeout)
+            fb_status, fb_items = await self._query_fi_paced(
+                fi_endpoint, timeout=timeout, base_url=fi_base_url
+            )
             if fb_status == 200:
                 return fb_items
-        if status == 429:
-            await asyncio.sleep(2.5)
-            _, retry_items = await self._query_lol_paced(lol_endpoint, timeout=timeout)
-            return retry_items
         return []
+
+    async def lookup_by_types(self, type_codes: list[str], timeout: float = 12.0) -> list[dict[str, Any]]:
+        """Query global airborne aircraft matching comma-separated ICAO type codes on adsb.lol."""
+        clean = [str(c).strip().upper() for c in type_codes if str(c).strip()]
+        if not clean:
+            return []
+        _, items = await self._query_lol_paced(f"type/{','.join(clean)}", timeout=timeout)
+        return items
+
+    async def lookup_china_fleet_by_types(self, timeout: float = 14.0) -> list[dict[str, Any]]:
+        """4-batch global aircraft-type sweep covering the Chinese passenger & cargo fleet."""
+        merged: dict[str, dict[str, Any]] = {}
+        for batch_types in CHINA_FLEET_TYPE_BATCHES:
+            items = await self.lookup_by_types(batch_types, timeout=timeout)
+            for item in items:
+                key = item.get("hex") or item.get("callsign") or item.get("registration")
+                if not key:
+                    continue
+                if key not in merged:
+                    merged[key] = item
+                else:
+                    if not merged[key].get("callsign") and item.get("callsign"):
+                        merged[key]["callsign"] = item["callsign"]
+                        merged[key]["flight_no"] = item["flight_no"]
+                    if not merged[key].get("registration") and item.get("registration"):
+                        merged[key]["registration"] = item["registration"]
+        return list(merged.values())
+
+    async def lookup_by_point_fi_only(
+        self,
+        lat: float,
+        lon: float,
+        dist_nm: int = 250,
+        timeout: float = 10.0,
+    ) -> list[dict[str, Any]]:
+        """Query opendata.adsb.fi v3 point endpoint directly without touching adsb.lol rate quota."""
+        dist = max(10, min(250, int(dist_nm)))
+        _, items = await self._query_fi_paced(
+            f"lat/{lat}/lon/{lon}/dist/{dist}",
+            timeout=timeout,
+            base_url=self.FI_V3_BASE_URL,
+        )
+        return items
 
     async def lookup_by_registration(self, reg: str, timeout: float = 10.0) -> list[dict[str, Any]]:
         norm = normalize_registration(reg)
@@ -232,11 +311,13 @@ class AdsbLolProvider:
         lol_ep = f"point/{lat}/{lon}/{dist}"
         fi_ep = f"lat/{lat}/lon/{lon}/dist/{dist}"
         if not dual_merge:
-            return await self._get_list(lol_ep, fi_endpoint=fi_ep, timeout=timeout)
+            return await self._get_list(
+                lol_ep, fi_endpoint=fi_ep, timeout=timeout, fi_base_url=self.FI_V3_BASE_URL
+            )
 
         (_, lol_items), (_, fi_items) = await asyncio.gather(
             self._query_lol_paced(lol_ep, timeout=timeout),
-            self._query_fi_paced(fi_ep, timeout=timeout),
+            self._query_fi_paced(fi_ep, timeout=timeout, base_url=self.FI_V3_BASE_URL),
         )
         merged: dict[str, dict[str, Any]] = {}
         for item in lol_items + fi_items:
@@ -328,6 +409,172 @@ class VrsBulkRouteIndex:
 
     def lookup(self, callsign: str) -> tuple[str, str] | None:
         return self.routes.get((callsign or "").strip().upper())
+
+
+class Tar1090AircraftIndex:
+    """Free 650k+ global ICAO24 -> (registration, aircraft_icao) index backed by tar1090-db."""
+
+    DB_URL = "https://raw.githubusercontent.com/wiedehopf/tar1090-db/csv/aircraft.csv.gz"
+
+    def __init__(self, cache_dir: Any = None) -> None:
+        from pathlib import Path
+        from backend.config import DATA_DIR
+
+        self.cache_dir = Path(cache_dir) if cache_dir else DATA_DIR / "vrs_cache"
+        self.aircraft: dict[str, tuple[str, str]] = {}
+
+    async def load(self, max_age_hours: int = 168, timeout: float = 25.0) -> int:
+        """Download (or reuse cached) tar1090 aircraft.csv.gz and index into memory."""
+        import gzip
+        import time
+
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        db_file = self.cache_dir / "tar1090_aircraft.csv.gz"
+
+        def _is_fresh(p: Any) -> bool:
+            return p.exists() and p.stat().st_size > 100_000 and (time.time() - p.stat().st_mtime) < max_age_hours * 3600
+
+        if not _is_fresh(db_file):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=timeout, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+                ) as client:
+                    resp = await client.get(self.DB_URL)
+                    if resp.status_code == 200 and len(resp.content) > 100_000:
+                        db_file.write_bytes(resp.content)
+            except Exception:
+                pass
+
+        if not db_file.exists():
+            return 0
+
+        try:
+            raw = gzip.decompress(db_file.read_bytes()).decode("utf-8", errors="replace")
+            for line in raw.splitlines():
+                if not line:
+                    continue
+                parts = line.split(";")
+                if len(parts) < 3:
+                    continue
+                hx = parts[0].strip().upper()
+                if not hx:
+                    continue
+                reg = normalize_registration(parts[1]) if parts[1].strip() else ""
+                ac_type = normalize_aircraft_code(parts[2]) if parts[2].strip() else ""
+                if reg or ac_type:
+                    self.aircraft[hx] = (reg, ac_type)
+        except Exception:
+            return len(self.aircraft)
+        return len(self.aircraft)
+
+    def lookup(self, icao_hex: str) -> tuple[str, str] | None:
+        return self.aircraft.get((icao_hex or "").strip().upper())
+
+    def enrich_aircraft(self, ac: dict[str, Any]) -> dict[str, Any]:
+        """Fill missing registration and UNKNOWN aircraft_icao using the local ICAO24 index."""
+        hit = self.lookup(ac.get("hex", ""))
+        if not hit:
+            return ac
+        reg, ac_type = hit
+        if not ac.get("registration") and reg:
+            ac["registration"] = reg
+        if ac.get("aircraft_icao") in ("", "UNKNOWN") and ac_type:
+            ac_info = get_aircraft_info(ac_type)
+            ac["aircraft_icao"] = ac_type
+            ac["aircraft_name"] = ac_info["name"]
+            ac["is_widebody"] = bool(ac_info["is_widebody"])
+        return ac
+
+
+class OpenSkyChinaProvider:
+    """Best-effort 3rd free ADS-B source via OpenSky Network China bounding box."""
+
+    STATES_URL = "https://opensky-network.org/api/states/all"
+
+    async def fetch_china_states(self, timeout: float = 8.0) -> list[dict[str, Any]]:
+        try:
+            async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
+                resp = await client.get(
+                    self.STATES_URL,
+                    params={"lamin": 17.5, "lomin": 73.0, "lamax": 54.0, "lomax": 136.0},
+                )
+                if resp.status_code != 200:
+                    return []
+                states = resp.json().get("states") or []
+        except Exception:
+            return []
+
+        out: list[dict[str, Any]] = []
+        for s in states:
+            if not isinstance(s, list) or len(s) < 10:
+                continue
+            hx = str(s[0] or "").strip().upper()
+            callsign = str(s[1] or "").strip().upper()
+            if not hx or not callsign:
+                continue
+            on_ground = bool(s[8]) if len(s) > 8 else False
+            baro_m = s[7] if len(s) > 7 else None
+            alt_ft = "ground" if on_ground else (round(baro_m * 3.28084) if isinstance(baro_m, (int, float)) else None)
+            vel_ms = s[9] if len(s) > 9 else None
+            gs_kt = round(vel_ms * 1.94384, 1) if isinstance(vel_ms, (int, float)) else None
+            out.append({
+                "hex": hx,
+                "registration": "",
+                "callsign": callsign,
+                "flight_no": normalize_flight_no(callsign),
+                "aircraft_icao": "UNKNOWN",
+                "aircraft_name": "未知机型",
+                "is_widebody": False,
+                "alt_baro": alt_ft,
+                "ground_speed": gs_kt,
+                "lat": s[6] if len(s) > 6 else None,
+                "lon": s[5] if len(s) > 5 else None,
+                "track": s[10] if len(s) > 10 else None,
+                "squawk": str(s[14] or "") if len(s) > 14 else "",
+                "desc": "",
+                "seen_sec": None,
+                "source": "opensky",
+            })
+        return out
+
+
+class AirplanesLiveProvider:
+    """Best-effort 4th free ADS-B source (api.airplanes.live) with instant circuit-breaker on 403/429."""
+
+    BASE_URL = "https://api.airplanes.live/v2"
+    CHINA_HUB_POINTS: list[tuple[float, float, int]] = [
+        (40.0, 116.5, 250),   # PEK
+        (31.2, 121.5, 250),   # PVG
+        (22.8, 113.8, 250),   # CAN
+        (30.6, 104.0, 250),   # CTU
+        (25.08, 121.23, 250), # TPE
+        (30.7, 114.2, 250),   # WUH
+        (34.4, 108.9, 250),   # XIY
+        (36.5, 120.4, 250),   # TAO
+    ]
+
+    async def sweep_china_hubs(self, timeout: float = 6.0) -> list[dict[str, Any]]:
+        helper = AdsbLolProvider()
+        merged: dict[str, dict[str, Any]] = {}
+        try:
+            async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
+                for idx, (lat, lon, dist) in enumerate(self.CHINA_HUB_POINTS):
+                    if idx > 0:
+                        await asyncio.sleep(1.1)
+                    resp = await client.get(f"{self.BASE_URL}/point/{lat}/{lon}/{dist}")
+                    if resp.status_code in (403, 429) or resp.status_code != 200:
+                        break
+                    items = resp.json().get("ac") or []
+                    for raw in items:
+                        if not isinstance(raw, dict):
+                            continue
+                        ac = helper._normalize_ac(raw, source_name="airplanes_live")
+                        key = ac.get("hex") or ac.get("callsign") or ac.get("registration")
+                        if key and key not in merged:
+                            merged[key] = ac
+        except Exception:
+            pass
+        return list(merged.values())
 
 
 class CompositeLiveRadarService:

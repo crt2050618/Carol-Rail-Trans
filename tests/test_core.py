@@ -285,9 +285,15 @@ def test_build_pages_static_site(tmp_path: Path):
     assert bundle["records"][0][0] == "SQ801"
 
 
-def test_account_auth_rules_and_uniqueness(tmp_path: Path):
+def test_account_auth_rules_and_uniqueness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import asyncio
+    from backend.services import auth_service
     from backend.services.auth_service import login_account, register_account, validate_username_password
+
+    # Isolate from live Cloudflare Worker & local data/settings.json session
+    saved_sessions: list[dict] = []
+    monkeypatch.setattr(auth_service, "get_auth_api_base", lambda: "")
+    monkeypatch.setattr(auth_service, "_save_session", lambda s: saved_sessions.append(s))
 
     # Password policy: 8-15 chars, at least 1 ASCII letter and 1 digit
     assert validate_username_password("飞友1号", "abc1234") is not None  # too short (7)
@@ -316,3 +322,58 @@ def test_account_auth_rules_and_uniqueness(tmp_path: Path):
         assert r_ok["user"]["username"] == "AvGeek"
 
     asyncio.run(_run())
+
+
+def test_tar1090_enrichment_china_filters_and_popular_ranking(tmp_path: Path):
+    from backend.services.analytics import list_popular_routes
+    from backend.services.collector import is_china_related, is_valid_commercial_callsign
+    from backend.services.providers import Tar1090AircraftIndex
+
+    # 1. Tar1090AircraftIndex enriches missing registration and UNKNOWN aircraft type
+    idx = Tar1090AircraftIndex(cache_dir=tmp_path)
+    idx.aircraft["780002"] = ("B-1655", "A320")
+    ac = {"hex": "780002", "registration": "", "aircraft_icao": "UNKNOWN", "aircraft_name": "未知机型", "is_widebody": False}
+    enriched = idx.enrich_aircraft(ac)
+    assert enriched["registration"] == "B-1655"
+    assert enriched["aircraft_icao"] == "A320"
+    assert enriched["is_widebody"] is False
+
+    # 2. Callsign & China-related detection
+    assert is_valid_commercial_callsign("CA1501") is True
+    assert is_valid_commercial_callsign("3U3838") is True
+    assert is_valid_commercial_callsign("CCA1501") is True
+    assert is_valid_commercial_callsign("B65AP") is False
+    assert is_china_related("UNKNOWN1", "", icao_hex="781234") is True
+    assert is_china_related("DLH720", "D-AIMA", origin="FRA", dest="MUC", icao_hex="3C65A1") is False
+
+    # 3. list_popular_routes ranks domestic CN routes ahead of higher-volume overseas routes
+    db_file = tmp_path / "pop.db"
+    init_db(db_file)
+    with get_conn(db_file) as conn:
+        for i in range(5):
+            upsert_flight_record(
+                conn,
+                {
+                    "flight_no": f"KE{100 + i}",
+                    "flight_date": "2026-12-20",
+                    "origin": "CJU",
+                    "destination": "GMP",
+                    "actual_aircraft": "B738",
+                    "source": "adsb_lol",
+                },
+            )
+        upsert_flight_record(
+            conn,
+            {
+                "flight_no": "MU5101",
+                "flight_date": "2026-12-20",
+                "origin": "SHA",
+                "destination": "PEK",
+                "actual_aircraft": "A359",
+                "source": "adsb_lol",
+            },
+        )
+    routes = list_popular_routes(include_demo=False, db_path=db_file)
+    assert len(routes) == 2
+    assert routes[0]["origin"] == "SHA" and routes[0]["destination"] == "PEK"
+    assert routes[1]["origin"] == "CJU" and routes[1]["destination"] == "GMP"

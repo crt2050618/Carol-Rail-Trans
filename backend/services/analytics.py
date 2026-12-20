@@ -486,6 +486,16 @@ def analyze_registration(
 
 
 def list_popular_flights(include_demo: bool = True, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    from backend.services.collector import CN_AIRPORTS_PRIORITY
+
+    cn_airlines = (
+        "CA", "MU", "CZ", "HU", "3U", "MF", "ZH", "SC", "9C", "HO", "FM", "GS",
+        "KN", "TV", "GJ", "EU", "JD", "NS", "PN", "DR", "AQ", "QW", "UQ", "DZ",
+        "BK", "KY", "RY", "GX", "GT", "8L", "A6", "G5", "JR", "Y8",
+        "CX", "HX", "UO", "NX", "CI", "BR", "JX", "LD", "O3",
+    )
+    ap_sql = ",".join(f"'{a}'" for a in sorted(CN_AIRPORTS_PRIORITY))
+    al_sql = ",".join(f"'{a}'" for a in cn_airlines)
     with get_conn(db_path) as conn:
         where = "" if include_demo else "WHERE source != 'demo'"
         rows = conn.execute(
@@ -498,7 +508,12 @@ def list_popular_flights(include_demo: bool = True, db_path: Path = DB_PATH) -> 
             FROM flight_records
             {where}
             GROUP BY flight_no
-            ORDER BY (cnt - demo_cnt) DESC,
+            ORDER BY CASE
+                       WHEN origin IN ({ap_sql}) AND destination IN ({ap_sql}) THEN 2
+                       WHEN origin IN ({ap_sql}) OR destination IN ({ap_sql}) OR airline_iata IN ({al_sql}) THEN 1
+                       ELSE 0
+                     END DESC,
+                     (cnt - demo_cnt) DESC,
                      CASE WHEN origin != '' AND destination != '' THEN 1 ELSE 0 END DESC,
                      wb_cnt DESC,
                      cnt DESC,
@@ -522,6 +537,9 @@ def list_popular_flights(include_demo: bool = True, db_path: Path = DB_PATH) -> 
 
 
 def list_popular_routes(include_demo: bool = True, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    from backend.services.collector import CN_AIRPORTS_PRIORITY
+
+    ap_sql = ",".join(f"'{a}'" for a in sorted(CN_AIRPORTS_PRIORITY))
     with get_conn(db_path) as conn:
         where = "WHERE origin != '' AND destination != ''"
         if not include_demo:
@@ -535,7 +553,13 @@ def list_popular_routes(include_demo: bool = True, db_path: Path = DB_PATH) -> l
             FROM flight_records
             {where}
             GROUP BY origin, destination
-            ORDER BY flight_cnt DESC, record_cnt DESC
+            ORDER BY CASE
+                       WHEN origin IN ({ap_sql}) AND destination IN ({ap_sql}) THEN 2
+                       WHEN origin IN ({ap_sql}) OR destination IN ({ap_sql}) THEN 1
+                       ELSE 0
+                     END DESC,
+                     flight_cnt DESC,
+                     record_cnt DESC
             LIMIT 16
             """
         ).fetchall()

@@ -24,6 +24,8 @@ SOURCE_PRIORITY: dict[str, int] = {
     "demo": 1,
     "opensky": 2,
     "adsb_lol": 3,
+    "adsb_fi": 3,
+    "airplanes_live": 3,
     "manual_import": 4,
     "ai_vision_import": 4,
     "aerodatabox": 5,

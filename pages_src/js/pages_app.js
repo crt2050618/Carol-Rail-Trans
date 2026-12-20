@@ -3,8 +3,27 @@
   const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
   const CN_AIRLINES = new Set([
     "CA", "MU", "CZ", "HU", "3U", "ZH", "MF", "HO", "FM", "SC", "EU", "9C",
-    "GS", "JD", "PN", "KN", "GJ", "KY", "TV", "CX", "HX", "UO", "NX", "BR", "CI", "JX", "LD", "O3",
+    "GS", "JD", "PN", "KN", "GJ", "KY", "TV", "DR", "AQ", "QW", "UQ", "DZ",
+    "BK", "RY", "GX", "GT", "8L", "A6", "G5", "JR", "Y8", "NS",
+    "CX", "HX", "UO", "NX", "BR", "CI", "JX", "LD", "O3",
   ]);
+  const CN_AIRPORTS = new Set([
+    "PEK", "PKX", "SHA", "PVG", "CAN", "SZX", "CTU", "TFU", "CKG", "KMG",
+    "XIY", "HGH", "NKG", "XMN", "WUH", "CSX", "TAO", "CGO", "DLC", "SHE",
+    "HRB", "URC", "SYX", "HAK", "TSN", "FOC", "NNG", "KWE", "TYN", "TNA",
+    "HFE", "KHN", "WNZ", "NGB", "CZX", "WUX", "CGQ", "LHW", "INC", "XNN",
+    "LXA", "HKG", "MFM", "TPE", "KHH", "EHU", "BHY", "XFN", "YNT",
+    "SJW", "ZUH", "JJN", "YTY", "NTG", "LJG", "JHG", "KWL", "BAV", "YIW",
+    "SWA", "HNY", "DYG", "ZHA", "MIG", "YIH", "LYI", "WEH", "MDG", "NDG",
+    "KHG", "KRL", "AKU", "HLD",
+  ]);
+  const cnRouteTier = (o, d) => {
+    const ho = CN_AIRPORTS.has(o);
+    const hd = CN_AIRPORTS.has(d);
+    if (ho && hd) return 2;
+    if (ho || hd) return 1;
+    return 0;
+  };
   const PALETTE = ["#38bdf8", "#10b981", "#f59e0b", "#a78bfa", "#fb7185", "#2dd4bf", "#60a5fa", "#f97316"];
 
   const state = {
@@ -222,8 +241,10 @@
     if (state.flightFilter === "with_route") arr = arr.filter((x) => x.origin && x.destination);
 
     arr.sort((a, b) => {
-      const aScore = (a.origin ? 20 : 0) + (CN_AIRLINES.has(a.airline) ? 10 : 0) + (a.wb > 0 ? 8 : 0) + a.count * 5;
-      const bScore = (b.origin ? 20 : 0) + (CN_AIRLINES.has(b.airline) ? 10 : 0) + (b.wb > 0 ? 8 : 0) + b.count * 5;
+      const aTier = cnRouteTier(a.origin, a.destination);
+      const bTier = cnRouteTier(b.origin, b.destination);
+      const aScore = (a.origin ? 20 : 0) + aTier * 25 + (CN_AIRLINES.has(a.airline) ? 18 : 0) + (a.wb > 0 ? 8 : 0) + a.count * 5;
+      const bScore = (b.origin ? 20 : 0) + bTier * 25 + (CN_AIRLINES.has(b.airline) ? 18 : 0) + (b.wb > 0 ? 8 : 0) + b.count * 5;
       return bScore - aScore || a.flight_no.localeCompare(b.flight_no);
     });
     return arr;
@@ -565,7 +586,13 @@
       it.count++;
       if (r.is_widebody) it.wb++;
     }
-    const sorted = [...rtMap.values()].sort((a, b) => b.flights.size - a.flights.size || b.wb - a.wb || b.count - a.count).slice(0, 18);
+    const sorted = [...rtMap.values()]
+      .sort((a, b) => {
+        const ta = cnRouteTier(a.origin, a.dest);
+        const tb = cnRouteTier(b.origin, b.dest);
+        return tb - ta || b.flights.size - a.flights.size || b.wb - a.wb || b.count - a.count;
+      })
+      .slice(0, 18);
     const wrap = document.getElementById("hotRoutesWrap");
     if (!sorted.length) {
       wrap.innerHTML = `<span class="text-xs muted">航线数据持续积累中</span>`;
