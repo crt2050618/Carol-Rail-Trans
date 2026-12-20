@@ -283,3 +283,36 @@ def test_build_pages_static_site(tmp_path: Path):
     bundle = json.loads((out_dir / "data" / "bundle.json").read_text("utf-8"))
     assert bundle["stats"]["total_records"] == 1
     assert bundle["records"][0][0] == "SQ801"
+
+
+def test_account_auth_rules_and_uniqueness(tmp_path: Path):
+    import asyncio
+    from backend.services.auth_service import login_account, register_account, validate_username_password
+
+    # Password policy: 8-15 chars, at least 1 ASCII letter and 1 digit
+    assert validate_username_password("飞友1号", "abc1234") is not None  # too short (7)
+    assert validate_username_password("飞友1号", "abcd123456789012") is not None  # too long (16)
+    assert validate_username_password("飞友1号", "12345678") is not None  # no letter
+    assert validate_username_password("飞友1号", "abcdefgh") is not None  # no digit
+    assert validate_username_password("飞友1号", "Aero2026") is None  # valid (8)
+    assert validate_username_password("AvGeek_CN", "a12345678901234") is None  # valid (15)
+
+    db_file = tmp_path / "auth.db"
+    init_db(db_file)
+
+    async def _run():
+        r1 = await register_account("AvGeek", "Aero2026", db_path=db_file)
+        assert r1["ok"] is True
+        # Duplicate username (case-insensitive) must be rejected
+        r_dup = await register_account("avgeek", "Pass12345", db_path=db_file)
+        assert r_dup["ok"] is False
+        assert "占用" in r_dup["error"]
+        # Wrong password rejected
+        r_bad = await login_account("AvGeek", "Wrong1234", db_path=db_file)
+        assert r_bad["ok"] is False
+        # Correct password succeeds
+        r_ok = await login_account("AvGeek", "Aero2026", db_path=db_file)
+        assert r_ok["ok"] is True
+        assert r_ok["user"]["username"] == "AvGeek"
+
+    asyncio.run(_run())

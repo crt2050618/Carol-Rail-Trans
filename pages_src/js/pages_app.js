@@ -15,6 +15,10 @@
     currentFlight: "",
     currentReg: "",
     charts: new Map(), // id -> { inst, render }
+    authApiBase: "",
+    authToken: localStorage.getItem("aeropattern_cloud_token") || "",
+    authUser: localStorage.getItem("aeropattern_cloud_user") || "",
+    cloudVault: null,
   };
 
   // ==================== Helpers ====================
@@ -143,6 +147,7 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       state.bundle = data;
+      state.authApiBase = (data.auth_api_base || "").trim().replace(/\/+$/, "");
       // Decode compact tuple: [fn, date, ori, dst, ac, reg, airline, is_wb]
       state.records = (data.records || []).map((t) => ({
         flight_no: t[0],
@@ -166,6 +171,7 @@
       renderLiveryGallery();
       renderRecentRegs();
       renderCloudOverview();
+      refreshMobileAuthUI();
 
       const firstFlight = getFilteredFlights()[0]?.flight_no || state.records[0]?.flight_no;
       if (firstFlight) renderFlight(firstFlight);
@@ -842,7 +848,63 @@
     }
   }
 
+  async function refreshMobileAuthUI() {
+    const btn = document.getElementById("btnMobileAuth");
+    const note = document.getElementById("mAuthModeNote");
+    const loggedBox = document.getElementById("mAuthLoggedIn");
+    const formBox = document.getElementById("mAuthForm");
+
+    if (note) {
+      note.innerHTML = state.authApiBase
+        ? `☁️ <strong>云端账号服务已连接</strong>：登录与电脑端相同的账号即可自动共享加密 API Key（无需重复填写）。`
+        : `⚠️ 尚未部署 Cloudflare Worker（<code>cloud_data/auth_config.json</code> 中未填地址）。部署完成后手机与电脑即可跨端登录共享 API Key；目前仍可在「☁️ 云端概览」填写手机本机 Key。`;
+    }
+
+    if (state.authApiBase && state.authToken) {
+      try {
+        const r = await fetch(`${state.authApiBase}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${state.authToken}` },
+        });
+        const j = await r.json();
+        if (r.ok && j.ok) {
+          state.authUser = j.user.username;
+          state.cloudVault = j.vault;
+          localStorage.setItem("aeropattern_cloud_user", state.authUser);
+        } else {
+          state.authToken = "";
+          state.authUser = "";
+          localStorage.removeItem("aeropattern_cloud_token");
+          localStorage.removeItem("aeropattern_cloud_user");
+        }
+      } catch {
+        // offline tolerance
+      }
+    }
+
+    if (state.authToken && state.authUser) {
+      if (btn) btn.title = `已登录：${state.authUser}`;
+      document.getElementById("mAuthUserLabel").textContent = state.authUser;
+      loggedBox.style.display = "block";
+      formBox.style.display = "none";
+    } else {
+      if (btn) btn.title = "登录账号以与电脑共享 API Key";
+      loggedBox.style.display = "none";
+      formBox.style.display = "block";
+    }
+    loadMobileAiUI();
+  }
+
   function loadMobileAiUI() {
+    if (state.authApiBase && state.authToken && state.cloudVault) {
+      const prov = state.cloudVault.active_provider || "deepseek";
+      document.getElementById("mobileAiProvider").value = prov;
+      document.getElementById("mobileAiKey").value = "";
+      const pInfo = state.cloudVault.providers?.[prov];
+      document.getElementById("mobileAiStatus").textContent = pInfo?.has_key
+        ? `☁️ 已登录账号 ${state.authUser} · 共享 ${prov} Key (${pInfo.api_key_masked})，修改后自动同步至电脑端`
+        : `☁️ 已登录账号 ${state.authUser} · 当前模型暂未保存 Key，填入保存后将自动共享给电脑端`;
+      return;
+    }
     const prov = localStorage.getItem("aeropattern_mobile_ai_provider") || "deepseek";
     const key = localStorage.getItem("aeropattern_mobile_ai_key") || "";
     document.getElementById("mobileAiProvider").value = prov;
@@ -853,19 +915,8 @@
   }
 
   async function runMobileAiForFlight(d) {
-    const prov = localStorage.getItem("aeropattern_mobile_ai_provider") || "deepseek";
-    const key = localStorage.getItem("aeropattern_mobile_ai_key") || "";
     const out = document.getElementById("mobileAiOut");
-    if (!key) {
-      toast("请先在「☁️ 云端概览」底部填入你自己的 AI API Key");
-      switchTab("cloud");
-      return;
-    }
     const btn = document.getElementById("btnMobileAiFlight");
-    btn.disabled = true;
-    btn.textContent = "⏳ AI 分析中...";
-    out.innerHTML = `<div class="muted text-sm">正在直连 ${esc(prov)} 分析 ${esc(d.flight_no)}...</div>`;
-
     const prompt = `你是专业民航飞友顾问。请仅根据以下真实统计数据，用简洁中文 Markdown 输出 ${d.flight_no} (${d.origin || "?"}->${d.dest || "?"}) 的执飞规律研判（包含主力机型、宽体率、周期规律和购票建议，不要编造数据）：\n${JSON.stringify({
       flight_no: d.flight_no,
       total_flights: d.total,
@@ -875,6 +926,44 @@
       weekday_matrix: d.wdMatrix,
       registrations: d.regs.slice(0, 6),
     })}`;
+
+    // Mode A: Use shared Cloud Account Encrypted Vault Proxy (0 CORS issues!)
+    if (state.authApiBase && state.authToken) {
+      btn.disabled = true;
+      btn.textContent = "⏳ 云端账号 AI 分析中...";
+      out.innerHTML = `<div class="muted text-sm">正在通过账号共享加密密钥调用大模型分析 ${esc(d.flight_no)}...</div>`;
+      try {
+        const resp = await fetch(`${state.authApiBase}/api/ai/proxy`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${state.authToken}`,
+          },
+          body: JSON.stringify({ messages: [{ role: "user", content: prompt }] }),
+        });
+        const j = await resp.json();
+        if (!resp.ok || !j.ok) throw new Error(j.error || `HTTP ${resp.status}`);
+        out.innerHTML = `<div class="text-xs muted mb-4">☁️ 账号共享模型：${esc(j.provider)} (${esc(j.model)}) · ${j.latency_ms} ms</div>` + renderMd(j.content);
+      } catch (err) {
+        out.innerHTML = `<div class="callout gold">调用失败：${esc(err.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✨ AI 深度研判";
+      }
+      return;
+    }
+
+    // Mode B: Fallback to browser-local key
+    const prov = localStorage.getItem("aeropattern_mobile_ai_provider") || "deepseek";
+    const key = localStorage.getItem("aeropattern_mobile_ai_key") || "";
+    if (!key) {
+      toast("请先点击右上角 👤 登录共享账号，或在「☁️ 云端概览」填入 API Key");
+      switchTab("cloud");
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "⏳ AI 分析中...";
+    out.innerHTML = `<div class="muted text-sm">正在直连 ${esc(prov)} 分析 ${esc(d.flight_no)}...</div>`;
 
     try {
       let text = "";
@@ -907,10 +996,10 @@
       }
       out.innerHTML = renderMd(text || "模型返回为空");
     } catch (err) {
-      out.innerHTML = `<div class="callout gold">调用失败：${esc(err.message)}（提示：部分模型接口在手机浏览器直连可能受跨域/代理限制，电脑本地版后端调用不受此限制）</div>`;
+      out.innerHTML = `<div class="callout gold">调用失败：${esc(err.message)}（提示：登录 Cloudflare 云端账号后可自动转发解决跨域限制）</div>`;
     } finally {
       btn.disabled = false;
-      btn.textContent = "✨ AI 深度研判（使用本机 Key）";
+      btn.textContent = "✨ AI 深度研判";
     }
   }
 
@@ -978,15 +1067,130 @@
       if (e.key === "Enter") renderReg(e.target.value);
     });
 
-    document.getElementById("btnSaveMobileAi").addEventListener("click", () => {
+    // Mobile Auth Modal bindings
+    let mAuthMode = "login";
+    const openMAuth = () => {
+      document.getElementById("mAuthErr").style.display = "none";
+      document.getElementById("mAuthBackdrop").style.display = "grid";
+    };
+    const closeMAuth = () => (document.getElementById("mAuthBackdrop").style.display = "none");
+    document.getElementById("btnMobileAuth").addEventListener("click", openMAuth);
+    document.getElementById("btnCloseMAuth").addEventListener("click", closeMAuth);
+    document.getElementById("mAuthBackdrop").addEventListener("click", (e) => {
+      if (e.target.id === "mAuthBackdrop") closeMAuth();
+    });
+    document.querySelectorAll("[data-mauth-mode]").forEach((b) =>
+      b.addEventListener("click", () => {
+        mAuthMode = b.dataset.mauthMode;
+        document.querySelectorAll("[data-mauth-mode]").forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        document.getElementById("btnMAuthSubmit").textContent = mAuthMode === "register" ? "注册并登录" : "登录";
+        document.getElementById("mAuthPwRules").style.display = mAuthMode === "register" ? "block" : "none";
+        document.getElementById("mAuthErr").style.display = "none";
+      })
+    );
+    document.getElementById("mAuthPassword").addEventListener("input", (e) => {
+      const pw = e.target.value || "";
+      const mark = (id, ok, t) => {
+        const el = document.getElementById(id);
+        el.style.color = ok ? "var(--emerald)" : "";
+        el.textContent = (ok ? "✓ " : "○ ") + t;
+      };
+      mark("mRuleLen", pw.length >= 8 && pw.length <= 15, "8–15位");
+      mark("mRuleAlpha", /[A-Za-z]/.test(pw), "含字母");
+      mark("mRuleDigit", /\d/.test(pw), "含数字");
+    });
+    document.getElementById("btnMAuthSubmit").addEventListener("click", async () => {
+      const errEl = document.getElementById("mAuthErr");
+      errEl.style.display = "none";
+      if (!state.authApiBase) {
+        errEl.textContent = "云端账号服务尚未部署（请先完成 Cloudflare Worker 一键部署并填入 auth_config.json）";
+        errEl.style.display = "block";
+        return;
+      }
+      const username = document.getElementById("mAuthUsername").value.trim();
+      const password = document.getElementById("mAuthPassword").value;
+      if (mAuthMode === "register" && !/^(?=.*[A-Za-z])(?=.*\d).{8,15}$/.test(password)) {
+        errEl.textContent = "密码必须为 8–15 位，且至少包含 1 个英文字母和 1 个数字";
+        errEl.style.display = "block";
+        return;
+      }
+      try {
+        const r = await fetch(`${state.authApiBase}/api/auth/${mAuthMode}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        });
+        const j = await r.json();
+        if (!r.ok || !j.ok) {
+          errEl.textContent = j.error || "操作失败";
+          errEl.style.display = "block";
+          return;
+        }
+        state.authToken = j.token;
+        state.authUser = j.user.username;
+        state.cloudVault = j.vault;
+        localStorage.setItem("aeropattern_cloud_token", state.authToken);
+        localStorage.setItem("aeropattern_cloud_user", state.authUser);
+        document.getElementById("mAuthPassword").value = "";
+        await refreshMobileAuthUI();
+        closeMAuth();
+        toast(`欢迎 ${state.authUser}！已同步账号共享 API Key`);
+      } catch (err) {
+        errEl.textContent = `连接失败：${err.message}`;
+        errEl.style.display = "block";
+      }
+    });
+    document.getElementById("btnMAuthLogout").addEventListener("click", () => {
+      state.authToken = "";
+      state.authUser = "";
+      state.cloudVault = null;
+      localStorage.removeItem("aeropattern_cloud_token");
+      localStorage.removeItem("aeropattern_cloud_user");
+      refreshMobileAuthUI();
+      toast("已退出登录");
+    });
+
+    document.getElementById("btnSaveMobileAi").addEventListener("click", async () => {
       const prov = document.getElementById("mobileAiProvider").value;
       const key = document.getElementById("mobileAiKey").value.trim();
+      if (state.authApiBase && state.authToken) {
+        try {
+          const r = await fetch(`${state.authApiBase}/api/vault`, {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${state.authToken}`,
+            },
+            body: JSON.stringify({ active_provider: prov, providers: { [prov]: { api_key: key } } }),
+          });
+          const j = await r.json();
+          if (!r.ok || !j.ok) throw new Error(j.error || "保存失败");
+          state.cloudVault = j.vault;
+          loadMobileAiUI();
+          toast("已加密保存至云端账号，电脑端登录即可共享！");
+        } catch (err) {
+          toast(`云端保存失败：${err.message}`);
+        }
+        return;
+      }
       localStorage.setItem("aeropattern_mobile_ai_provider", prov);
       if (key) localStorage.setItem("aeropattern_mobile_ai_key", key);
       loadMobileAiUI();
       toast("已安全保存到本机浏览器");
     });
-    document.getElementById("btnClearMobileAi").addEventListener("click", () => {
+    document.getElementById("btnClearMobileAi").addEventListener("click", async () => {
+      const prov = document.getElementById("mobileAiProvider").value;
+      if (state.authApiBase && state.authToken) {
+        await fetch(`${state.authApiBase}/api/vault`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.authToken}` },
+          body: JSON.stringify({ providers: { [prov]: { clear_key: true } } }),
+        });
+        await refreshMobileAuthUI();
+        toast(`已清除云端账号中的 ${prov} Key`);
+        return;
+      }
       localStorage.removeItem("aeropattern_mobile_ai_key");
       loadMobileAiUI();
       toast("已清除本机保存的 Key");

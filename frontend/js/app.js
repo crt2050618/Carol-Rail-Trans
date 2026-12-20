@@ -19,6 +19,7 @@
     document.getElementById("globalIncludeDemo").checked = state.includeDemo;
     bindEvents();
     await loadSettingsAndMeta();
+    await loadAuthStatus();
     const [flightsData] = await Promise.all([
       loadPopularFlights(),
       loadPopularRoutes(),
@@ -38,6 +39,91 @@
   }
 
   function bindEvents() {
+    // Auth Modal bindings
+    let authMode = "login";
+    const openAuthModal = () => {
+      document.getElementById("authErrorBox").classList.add("hidden");
+      document.getElementById("authModalBackdrop").classList.remove("hidden");
+    };
+    const closeAuthModal = () => document.getElementById("authModalBackdrop").classList.add("hidden");
+    document.getElementById("btnOpenAuth").addEventListener("click", openAuthModal);
+    document.getElementById("btnCloseAuthModal").addEventListener("click", closeAuthModal);
+    document.getElementById("authModalBackdrop").addEventListener("click", (e) => {
+      if (e.target.id === "authModalBackdrop") closeAuthModal();
+    });
+    document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        authMode = btn.dataset.authMode;
+        document.querySelectorAll("[data-auth-mode]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("btnSubmitAuth").textContent = authMode === "register" ? "注册并登录" : "登录";
+        document.getElementById("authPasswordRules").classList.toggle("hidden", authMode !== "register");
+        document.getElementById("authErrorBox").classList.add("hidden");
+      });
+    });
+    document.getElementById("authPassword").addEventListener("input", (e) => {
+      const pw = e.target.value || "";
+      const okLen = pw.length >= 8 && pw.length <= 15;
+      const okAlpha = /[A-Za-z]/.test(pw);
+      const okDigit = /\d/.test(pw);
+      const setRule = (id, ok, txt) => {
+        const el = document.getElementById(id);
+        el.classList.toggle("ok", ok);
+        el.textContent = (ok ? "✓ " : "○ ") + txt;
+      };
+      setRule("ruleLen", okLen, "8–15 位");
+      setRule("ruleAlpha", okAlpha, "含英文字母");
+      setRule("ruleDigit", okDigit, "含数字");
+    });
+    document.getElementById("btnSubmitAuth").addEventListener("click", async () => {
+      const username = document.getElementById("authUsername").value.trim();
+      const password = document.getElementById("authPassword").value;
+      const errBox = document.getElementById("authErrorBox");
+      errBox.classList.add("hidden");
+      if (authMode === "register" && !/^(?=.*[A-Za-z])(?=.*\d).{8,15}$/.test(password)) {
+        errBox.textContent = "密码必须为 8–15 位，且至少包含 1 个英文字母和 1 个数字";
+        errBox.classList.remove("hidden");
+        return;
+      }
+      const btn = document.getElementById("btnSubmitAuth");
+      btn.disabled = true;
+      try {
+        const res =
+          authMode === "register"
+            ? await window.AeroAPI.registerAuth(username, password)
+            : await window.AeroAPI.loginAuth(username, password);
+        if (!res.ok) {
+          errBox.textContent = res.error || "操作失败";
+          errBox.classList.remove("hidden");
+          return;
+        }
+        document.getElementById("authPassword").value = "";
+        showToast(authMode === "register" ? `注册成功，欢迎 ${res.user.username}！` : `欢迎回来，${res.user.username}！已同步共享 API Key`, "success");
+        await loadAuthStatus();
+        await loadSettingsAndMeta();
+        closeAuthModal();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("btnLogoutAccount").addEventListener("click", async () => {
+      await window.AeroAPI.logoutAuth();
+      showToast("已退出当前账号", "info");
+      await loadAuthStatus();
+    });
+    document.getElementById("btnSyncAccountVault").addEventListener("click", async () => {
+      const res = await window.AeroAPI.syncAuthVault();
+      if (res.ok) {
+        showToast(res.message || "账号共享 API Key 已同步！", "success");
+        await loadSettingsAndMeta();
+      } else {
+        showToast(res.error || "同步失败", "error");
+      }
+    });
+
     // Top bar one-click cloud sync & regional sweep
     document.getElementById("topSyncCloudBtn").addEventListener("click", () => handleSyncCloud("topSyncCloudBtn"));
     document.getElementById("topSweepBtn").addEventListener("click", () => handleRegionalSweep("topSweepBtn"));
@@ -285,6 +371,34 @@
         <div class="mini-stat"><div class="kpi-label">机队/彩绘档案</div><div class="kpi-value mono">${stats.fleet_aircraft} / ${stats.special_liveries}</div></div>
         <div class="mini-stat"><div class="kpi-label">数据库体积</div><div class="kpi-value mono">${stats.db_size_kb} KB</div></div>
       `;
+    }
+  }
+
+  async function loadAuthStatus() {
+    try {
+      const st = await window.AeroAPI.getAuthStatus();
+      const label = document.getElementById("authBtnLabel");
+      const banner = document.getElementById("authModeBanner");
+      const loggedPane = document.getElementById("authLoggedInPane");
+      const formPane = document.getElementById("authFormPane");
+      if (banner) {
+        banner.innerHTML =
+          st.mode === "cloud"
+            ? `☁️ <strong>Cloudflare 云端账号模式已启用</strong>：手机与电脑登录同一账号，自动加密共享 DeepSeek / 千问 / Gemini API Key。`
+            : `💻 <strong>当前为本机预览模式</strong>：可立即体验注册/登录与 8–15 位密码校验；按 <code>cloud_auth_worker/README_DEPLOY.md</code> 部署免费 Cloudflare Worker 后，自动升级为手机+电脑跨端共享！`;
+      }
+      if (st.logged_in && st.user) {
+        if (label) label.textContent = st.user.username;
+        document.getElementById("authCurrentUsername").textContent = st.user.username;
+        loggedPane.classList.remove("hidden");
+        formPane.classList.add("hidden");
+      } else {
+        if (label) label.textContent = "登录 / 注册";
+        loggedPane.classList.add("hidden");
+        formPane.classList.remove("hidden");
+      }
+    } catch {
+      // ignore
     }
   }
 

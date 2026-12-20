@@ -26,6 +26,7 @@
       </div>
 
       <div class="topbar-right">
+        <button class="icon-btn" id="btnMobileAuth" type="button" title="登录账号以与电脑共享 API Key">👤</button>
         <button class="icon-btn" id="btnReloadBundle" type="button" title="刷新最新云端数据">🔄</button>
         <button class="icon-btn" id="btnThemeToggle" type="button" title="切换深色/浅色">☀️</button>
       </div>
@@ -170,6 +171,43 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- Mobile Account Login / Register Modal -->
+  <div id="mAuthBackdrop" class="m-modal-backdrop" style="display:none;">
+    <div class="card m-modal-card">
+      <div class="card-head">
+        <h3>👤 云端账号（手机↔电脑共享 API Key）</h3>
+        <button class="icon-btn" id="btnCloseMAuth" type="button">✕</button>
+      </div>
+      <div id="mAuthModeNote" class="callout text-xs"></div>
+
+      <div id="mAuthLoggedIn" style="display:none;" class="mt-10">
+        <div class="callout" style="border-left-color:var(--emerald)">
+          已登录：<strong id="mAuthUserLabel" class="mono"></strong>
+        </div>
+        <p class="text-xs muted mt-6">
+          当前账号已与电脑端共享 DeepSeek / 千问 / Gemini 加密 API Key，在下方「☁️ 云端概览」保存的 Key 会自动同步到电脑端。
+        </p>
+        <button class="btn btn-ghost btn-sm mt-10" id="btnMAuthLogout" type="button">退出登录</button>
+      </div>
+
+      <div id="mAuthForm" class="mt-10">
+        <div class="filter-row" style="margin-top:0;">
+          <button class="chip-filter active" data-mauth-mode="login" type="button">登录</button>
+          <button class="chip-filter" data-mauth-mode="register" type="button">注册新账号</button>
+        </div>
+        <div class="form-stack mt-10">
+          <input id="mAuthUsername" type="text" maxlength="32" placeholder="用户名（任意填写，全站不重复）" autocomplete="username" />
+          <input id="mAuthPassword" type="password" minlength="8" maxlength="15" placeholder="密码（8–15 位，含字母和数字）" autocomplete="current-password" />
+          <div id="mAuthPwRules" class="text-xs muted" style="display:none;">
+            <span id="mRuleLen">○ 8–15位</span> · <span id="mRuleAlpha">○ 含字母</span> · <span id="mRuleDigit">○ 含数字</span>
+          </div>
+          <div id="mAuthErr" class="callout gold text-xs" style="display:none;"></div>
+          <button class="btn btn-primary" id="btnMAuthSubmit" type="button">登录</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <datalist id="flightDatalist"></datalist>

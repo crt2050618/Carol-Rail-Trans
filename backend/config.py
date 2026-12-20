@@ -154,6 +154,7 @@ def get_public_settings() -> dict[str, Any]:
     """Return settings safe for browser display (secrets masked)."""
     cfg = load_settings()
     pub = copy.deepcopy(cfg)
+    pub.pop("auth_session", None)
     for p_cfg in pub["ai"]["providers"].values():
         raw_key = p_cfg.get("api_key", "")
         p_cfg["has_key"] = bool(raw_key and raw_key.strip())

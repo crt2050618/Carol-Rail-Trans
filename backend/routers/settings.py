@@ -11,6 +11,7 @@ from backend.aviation_ref import AIRPORTS
 from backend.config import get_public_settings, load_settings, save_settings
 from backend.database import clear_demo_records, get_db_stats, prune_old_records
 from backend.seed_data import seed_initial_data
+from backend.services.auth_service import push_local_ai_keys_to_vault
 from backend.services.providers import get_provider_status_list
 
 router = APIRouter(prefix="/api", tags=["settings"])
@@ -37,7 +38,7 @@ def api_get_settings() -> dict[str, Any]:
 
 
 @router.post("/settings")
-def api_update_settings(body: SettingsUpdateRequest) -> dict[str, Any]:
+async def api_update_settings(body: SettingsUpdateRequest) -> dict[str, Any]:
     current = load_settings()
     patch: dict[str, Any] = {}
 
@@ -81,11 +82,15 @@ def api_update_settings(body: SettingsUpdateRequest) -> dict[str, Any]:
         patch["ui"] = body.ui
 
     save_settings(patch)
+    vault_sync = None
+    if body.ai is not None:
+        vault_sync = await push_local_ai_keys_to_vault()
     return {
         "ok": True,
         "settings": get_public_settings(),
         "providers": get_provider_status_list(),
         "stats": get_db_stats(),
+        "vault_sync": vault_sync,
     }
 
 

@@ -159,6 +159,17 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 found INTEGER DEFAULT 0,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS local_users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                username_lower TEXT NOT NULL UNIQUE,
+                password_salt TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                vault_json TEXT DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                last_login_at TEXT NOT NULL
+            );
             """
         )
 

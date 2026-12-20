@@ -467,6 +467,21 @@ input:focus, select:focus { border-color: var(--accent); }
   box-shadow: var(--shadow);
 }
 
+.m-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 18, 0.72);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  z-index: 9500;
+}
+.m-modal-card {
+  width: 100%;
+  max-width: 420px;
+}
+
 /* Mobile Layout Overrides */
 @media (max-width: 768px) {
   .app-shell {

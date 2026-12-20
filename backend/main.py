@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.config import FRONTEND_DIR, load_settings
 from backend.database import init_db
-from backend.routers import ai, aircraft, flights, importer, routes, settings, watchlist
+from backend.routers import ai, aircraft, auth, flights, importer, routes, settings, watchlist
 from backend.seed_data import seed_initial_data
 from backend.services.collector import run_regional_radar_sweep, run_watchlist_collection
 
@@ -59,6 +59,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.include_router(auth.router)
 app.include_router(flights.router)
 app.include_router(routes.router)
 app.include_router(aircraft.router)

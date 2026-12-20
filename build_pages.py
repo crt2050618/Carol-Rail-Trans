@@ -155,10 +155,12 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
     }
 
     cloud_status = _load_json(STATUS_PATH, {})
+    auth_cfg = _load_json(CLOUD_DIR / "auth_config.json", {})
     bundle = {
         "schema_version": 1,
         "generated_at_bjt": now_bjt.isoformat(timespec="seconds"),
         "retention_days": retention_days,
+        "auth_api_base": (auth_cfg.get("auth_api_base") or "").strip().rstrip("/"),
         "cloud_status": cloud_status,
         "stats": {
             "total_records": len(records_compact),

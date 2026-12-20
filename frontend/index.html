@@ -44,6 +44,10 @@
           <span>含示例数据</span>
         </label>
 
+        <button class="btn btn-secondary btn-sm" id="btnOpenAuth" type="button" title="登录账号以在电脑与手机间共享 AI API Key">
+          👤 <span id="authBtnLabel">登录 / 注册</span>
+        </button>
+
         <button class="btn btn-ghost btn-sm" id="themeToggleBtn" type="button" title="切换深色/浅色主题">
           <span id="themeToggleIcon">☀️</span>
           <span id="themeToggleLabel">浅色模式</span>
@@ -471,6 +475,54 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- Account Login / Register Modal -->
+  <div id="authModalBackdrop" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <div class="card-header">
+        <h3 id="authModalTitle">👤 账号登录与共享 API Key</h3>
+        <button class="btn btn-ghost btn-sm" id="btnCloseAuthModal" type="button">✕</button>
+      </div>
+      <div id="authModeBanner" class="info-callout text-sm"></div>
+
+      <div id="authLoggedInPane" class="hidden mt-12">
+        <div class="callout-user">
+          已登录账号：<strong id="authCurrentUsername" class="mono"></strong>
+        </div>
+        <p class="muted text-sm mt-8">
+          在「🤖 AI 顾问与设置」中保存的 DeepSeek / 千问 / Gemini API Key 会自动加密同步到你的账号中，手机与电脑登录同一账号即可共享使用。
+        </p>
+        <div class="btn-group wrap mt-12">
+          <button class="btn btn-primary" id="btnSyncAccountVault" type="button">🔄 同步账号共享 API Key</button>
+          <button class="btn btn-danger-outline" id="btnLogoutAccount" type="button">退出登录</button>
+        </div>
+      </div>
+
+      <div id="authFormPane" class="mt-12">
+        <div class="subtabs">
+          <button class="subtab active" data-auth-mode="login" type="button">已有账号登录</button>
+          <button class="subtab" data-auth-mode="register" type="button">注册新账号</button>
+        </div>
+        <div class="input-group mt-12">
+          <label for="authUsername">用户名（任意填写，中英文/数字均可，全站不重复）</label>
+          <input id="authUsername" type="text" maxlength="32" placeholder="例如：飞友小王 或 avgeek2026" autocomplete="username" />
+        </div>
+        <div class="input-group mt-10">
+          <label for="authPassword">密码（8–15 位，至少包含 1 个英文字母和 1 个数字）</label>
+          <input id="authPassword" type="password" minlength="8" maxlength="15" placeholder="输入 8–15 位密码" autocomplete="current-password" />
+          <div id="authPasswordRules" class="pw-rules hidden">
+            <span id="ruleLen">○ 8–15 位</span>
+            <span id="ruleAlpha">○ 含英文字母</span>
+            <span id="ruleDigit">○ 含数字</span>
+          </div>
+        </div>
+        <div id="authErrorBox" class="alert-box danger hidden mt-10"></div>
+        <div class="btn-group mt-12">
+          <button class="btn btn-primary" id="btnSubmitAuth" type="button" style="width:100%;">登录</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Shared Airport Datalist -->

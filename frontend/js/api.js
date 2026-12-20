@@ -90,6 +90,15 @@ window.AeroAPI = (() => {
         body: JSON.stringify({ records, source }),
       }),
 
+    // Auth & Shared Vault
+    getAuthStatus: () => request("/api/auth/status"),
+    registerAuth: (username, password) =>
+      request("/api/auth/register", { method: "POST", body: JSON.stringify({ username, password }) }),
+    loginAuth: (username, password) =>
+      request("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+    logoutAuth: () => request("/api/auth/logout", { method: "POST" }),
+    syncAuthVault: () => request("/api/auth/sync-vault", { method: "POST" }),
+
     // AI
     analyzeFlightAI: (payload) =>
       request("/api/ai/analyze-flight", { method: "POST", body: JSON.stringify(payload) }),
