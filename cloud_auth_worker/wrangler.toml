@@ -1,8 +1,14 @@
 name = "aeropattern-auth"
 main = "src/index.js"
-compatibility_date = "2025-11-01"
+compatibility_date = "2026-12-20"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
 
 [[d1_databases]]
 binding = "DB"
 database_name = "aeropattern-auth-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "f52c45ac-ceea-4e91-9dbc-71c609377680"

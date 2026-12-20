@@ -115,7 +115,7 @@ async def register_account(username: str, password: str, db_path: Path = DB_PATH
                     json={"username": u, "password": password},
                 )
                 data = r.json()
-                if not r.ok or not data.get("ok"):
+                if not r.is_success or not data.get("ok"):
                     return {"ok": False, "error": data.get("error") or f"注册失败 (HTTP {r.status_code})"}
                 _save_session({
                     "mode": "cloud",
@@ -179,7 +179,7 @@ async def login_account(username: str, password: str, db_path: Path = DB_PATH) -
                     json={"username": u, "password": password},
                 )
                 data = r.json()
-                if not r.ok or not data.get("ok"):
+                if not r.is_success or not data.get("ok"):
                     return {"ok": False, "error": data.get("error") or f"登录失败 (HTTP {r.status_code})"}
                 token = data["token"]
                 _save_session({
@@ -193,7 +193,7 @@ async def login_account(username: str, password: str, db_path: Path = DB_PATH) -
                     f"{api_base}/api/auth/me?include_secrets=1",
                     headers={"Authorization": f"Bearer {token}"},
                 )
-                if rm.ok and rm.json().get("ok"):
+                if rm.is_success and rm.json().get("ok"):
                     _apply_vault_to_local_ai_settings(rm.json().get("vault", {}))
                 return {"ok": True, "mode": "cloud", "user": data["user"], "vault": data.get("vault")}
         except Exception as exc:
@@ -254,7 +254,7 @@ async def push_local_ai_keys_to_vault(db_path: Path = DB_PATH) -> dict[str, Any]
                     headers={"Authorization": f"Bearer {sess['token']}"},
                     json=vault_payload,
                 )
-                return {"ok": r.ok, "mode": "cloud", "status": r.status_code}
+                return {"ok": r.is_success, "mode": "cloud", "status": r.status_code}
         except Exception as exc:
             return {"ok": False, "mode": "cloud", "error": str(exc)}
 
@@ -283,7 +283,7 @@ async def pull_vault_to_local(db_path: Path = DB_PATH) -> dict[str, Any]:
                 headers={"Authorization": f"Bearer {sess['token']}"},
             )
             data = r.json()
-            if not r.ok or not data.get("ok"):
+            if not r.is_success or not data.get("ok"):
                 return {"ok": False, "error": data.get("error") or "拉取云端密钥失败"}
             _apply_vault_to_local_ai_settings(data.get("vault", {}))
             return {"ok": True, "mode": "cloud", "message": "已将云端账号共享的 API Key 同步到本机！"}
