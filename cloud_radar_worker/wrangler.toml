@@ -1,0 +1,11 @@
+name = "aeropattern-radar"
+main = "index.mjs"
+compatibility_date = "2026-12-20"
+workers_dev = true
+
+[triggers]
+crons = ["*/4 * * * *"]
+
+[[kv_namespaces]]
+binding = "RADAR"
+id = "b4a2adddd0e34982878755f3660362ea"

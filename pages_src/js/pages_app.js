@@ -826,6 +826,8 @@
     const st = state.bundle.stats;
     const cs = state.bundle.cloud_status || {};
     document.getElementById("cloudKpiGrid").innerHTML = `
+      <div class="kpi-box"><div class="kpi-label">大陆机场进出港 · ${esc(cs.today_date || "")}</div><div class="kpi-val mono">${cs.mainland_auto_today ?? "—"}</div><div class="kpi-sub">自动记录，含境内 ${cs.domestic_auto_today ?? "—"} 班</div></div>
+      <div class="kpi-box"><div class="kpi-label">本轮自动补采</div><div class="kpi-val mono">${cs.buffer_added ?? "—"}</div><div class="kpi-sub">过去 24 小时新增班次 · ${cs.buffer_samples_read ?? "—"} 批观测</div></div>
       <div class="kpi-box"><div class="kpi-label">真实总记录</div><div class="kpi-val mono" style="color:var(--emerald)">${st.total_records}</div><div class="kpi-sub">近 ${st.days_stored} 天滚动</div></div>
       <div class="kpi-box"><div class="kpi-label">覆盖航班数</div><div class="kpi-val mono">${st.unique_flights}</div><div class="kpi-sub">已识别航线 ${st.unique_routes}</div></div>
       <div class="kpi-box"><div class="kpi-label">宽体机记录</div><div class="kpi-val mono" style="color:var(--accent)">${st.widebody_records}</div><div class="kpi-sub">独立注册号 ${st.unique_registrations}</div></div>

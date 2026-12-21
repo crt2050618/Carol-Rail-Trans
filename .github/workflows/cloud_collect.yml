@@ -3,13 +3,15 @@ name: AeroPattern 24/7 Cloud Radar Collector & Pages Deploy
 on:
   schedule:
     # 24/7 every 10 minutes (144 sweeps/day to catch short-haul China domestic flights)
-    - cron: "*/10 * * * *"
+    - cron: "3,13,23,33,43,53 * * * *"
   workflow_dispatch:
   push:
     branches: ["main"]
     paths:
       - "pages_src/**"
       - "build_pages.py"
+      - "cloud_collect.py"
+      - "radar_buffer.py"
       - "cloud_data/**"
       - ".github/workflows/cloud_collect.yml"
 
@@ -24,7 +26,8 @@ concurrency:
 
 jobs:
   collect:
-    if: github.event_name != 'push'
+    # GITHUB_TOKEN pushes do not recurse. A PC snapshot sync only needs Pages.
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(sync):') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -41,7 +44,18 @@ jobs:
       - name: Install lightweight HTTP client
         run: pip install --quiet httpx
 
-      - name: Run 4-source China full-fleet + 20-pt grid ADS-B sweep with VRS & tar1090-db
+      - name: Reference cache date
+        id: refdate
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache aircraft and airport reference files
+        uses: actions/cache@v4
+        with:
+          path: data/vrs_cache
+          key: radar-ref-v1-${{ steps.refdate.outputs.day }}
+          restore-keys: radar-ref-v1-
+
+      - name: Collect live aircraft and recover missed mainland flights from the last 24 hours
         run: python cloud_collect.py
 
       - name: Commit and push updated 30-day cloud snapshots
@@ -55,7 +69,7 @@ jobs:
           fi
           TODAY=$(TZ=Asia/Shanghai date +"%Y-%m-%d %H:%M BJT")
           git commit -m "chore(cloud): real ADS-B snapshot ${TODAY}"
-          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git pull --rebase origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
   deploy_pages:

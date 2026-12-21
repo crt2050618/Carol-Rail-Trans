@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import radar_buffer
+from backend.services.cloud_git import read_rows
 from backend.aviation_ref import (
     extract_airline_iata,
     get_airline_info,
@@ -115,7 +117,9 @@ async def run_cloud_collection() -> dict[str, Any]:
 
     # Load existing today's records
     daily_path = FLIGHTS_DIR / f"{today_str}.json"
-    daily_rows: list[dict[str, Any]] = _load_json(daily_path, [])
+    daily_rows = read_rows(daily_path.read_bytes(), today_str) if daily_path.exists() else []
+    previous = _load_json(STATUS_PATH, {})
+    buffer_task = asyncio.create_task(radar_buffer.download(now_bjt, previous))
     by_key: dict[str, dict[str, Any]] = {}
     for row in daily_rows:
         fn = row.get("flight_no", "")
@@ -148,6 +152,11 @@ async def run_cloud_collection() -> dict[str, Any]:
         incoming_src = (rec.get("source") or "adsb_lol").strip()
         existing_src = (existing or {}).get("source") or ""
         chosen_src = incoming_src if SOURCE_PRIORITY.get(incoming_src, 0) >= SOURCE_PRIORITY.get(existing_src, 0) else existing_src
+
+        if existing and chosen_src != incoming_src:
+            by_key[f"{fn}|{merged_ori}"] = dict(existing, origin=merged_ori,
+                                                destination=existing.get("destination") or dst)
+            return "updated"
 
         merged = {
             "flight_no": fn,
@@ -242,6 +251,7 @@ async def run_cloud_collection() -> dict[str, Any]:
     except Exception:
         pass
 
+    airports = radar_buffer.mainland_airports(vrs_index.cache_dir / "airports.csv")
     unique_planes: dict[str, dict[str, Any]] = {}
     plane_keep_all: dict[str, bool] = {}
     zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
@@ -254,7 +264,10 @@ async def run_cloud_collection() -> dict[str, Any]:
         if not cs or not is_valid_commercial_callsign(cs):
             return
         if require_cn and not is_china_related(cs, ac.get("registration", ""), icao_hex=ac.get("hex", "")):
-            return
+            # Foreign airlines can also be flying into or out of a mainland airport.
+            hit = vrs_index.lookup(cs)
+            if not hit or not airports.intersection(hit):
+                return
         if not ac_type or ac_type == "UNKNOWN":
             return
         src = ac.get("source") or "adsb_lol"
@@ -292,6 +305,9 @@ async def run_cloud_collection() -> dict[str, Any]:
             hit = vrs_index.lookup(row.get("callsign", ""))
             if hit:
                 ori, dst = hit
+                target = f"{normalize_flight_no(row.get('callsign') or row['flight_no'])}|{ori}"
+                if target != k and target in by_key:
+                    continue
                 by_key.pop(k, None)
                 row["origin"] = ori
                 row["destination"] = dst
@@ -326,7 +342,8 @@ async def run_cloud_collection() -> dict[str, Any]:
                 "found": True,
             }
             continue
-        if cs in route_cache:
+        if cs in route_cache and (route_cache[cs].get("found")
+                                  or route_cache[cs].get("updated_at") == today_str):
             resolved_routes[cs] = route_cache[cs]
             continue
         if plane_keep_all.get(cs) or ac.get("is_widebody") or is_china_related(cs, ac.get("registration", ""), icao_hex=ac.get("hex", "")):
@@ -403,6 +420,14 @@ async def run_cloud_collection() -> dict[str, Any]:
         elif st == "updated":
             updated += 1
 
+    samples, buffer_stats = await buffer_task
+    if not airports or not vrs_loaded_count:
+        buffer_stats["buffer_complete_hours"] = []
+    else:
+        buffer_stats.update(radar_buffer.replay(samples, FLIGHTS_DIR, today_str, by_key,
+                                                vrs_index, airports, route_cache))
+    print(f"[Radar buffer] samples={len(samples)}, added={buffer_stats.get('buffer_added')}, "
+          f"failed_hours={buffer_stats['buffer_failed_hours']}")
     sorted_rows = sorted(by_key.values(), key=lambda r: (r["flight_no"], r.get("origin", "")))
     today_with_route = sum(1 for r in sorted_rows if r.get("origin") and r.get("destination"))
     china_flights_today = sum(
@@ -423,6 +448,8 @@ async def run_cloud_collection() -> dict[str, Any]:
     all_daily_files = sorted(p.name for p in FLIGHTS_DIR.glob("*.json"))
 
     status = {
+        **buffer_stats,
+        **radar_buffer.automatic_counts(sorted_rows, airports),
         "last_run_bjt": now_bjt.isoformat(timespec="seconds"),
         "today_date": today_str,
         "today_total_flights": len(sorted_rows),
