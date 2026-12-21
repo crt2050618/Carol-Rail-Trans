@@ -30,9 +30,17 @@ export function observations(data) {
   return rows;
 }
 
+async function retryWatchdog(env) {
+  const last = await env.RADAR.get("watchdog", "json");
+  if (!last || !/^(github_unreachable|github_5\d\d)$/.test(last.state)) return;
+  const age = Date.now() - Date.parse(last.checked);
+  if (age >= 60000 && age < 8 * 60000) await checkRadar(env);
+}
+
 export default {
-  async scheduled(event, env) {
+  async scheduled(event, env, ctx) {
     if (event.cron === WATCH_CRON) return checkRadar(env);
+    if (env.GITHUB_DISPATCH_TOKEN && ctx) ctx.waitUntil(retryWatchdog(env));
     const slot = Math.floor(event.scheduledTime / slotMs);
     const types = batches[slot % batches.length];
     const opts = {headers: {"User-Agent": "AeroPattern/1.0 (non-commercial flight history)"}};

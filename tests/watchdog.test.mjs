@@ -39,3 +39,26 @@ for (const [age, enabled, active, status, expected] of [
     assert.equal(calls, Number(expected === "dispatched" || expected === "github_403"));
   });
 }
+
+test("a transient failure retries through the independent radar cron", async t => {
+  const now = Date.now();
+  const store = new Map([["watchdog", {checked: new Date(now - 180000).toISOString(), state: "github_unreachable"}],
+    ["lol-pause", "1"], ["fi-pause", "1"]]);
+  const env = {GITHUB_DISPATCH_TOKEN: "mock-only",
+    RADAR: {put: (k,v) => store.set(k, JSON.parse(v)), get: k => store.get(k)}};
+  let posts = 0;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (url.includes("health.json")) return new Response(null, {status: 503});
+    assert.equal(opts.redirect, "manual");
+    if (url.includes("/runs?")) return Response.json({workflow_runs: []});
+    posts++;
+    return new Response(null, {status: 204});
+  });
+  for (let i = 0; i < 2; i++) {
+    const pending = [];
+    await worker.scheduled({scheduledTime: now, cron: "*/4 * * * *"}, env, {waitUntil: p => pending.push(p)});
+    await Promise.all(pending);
+  }
+  assert.equal(store.get("watchdog").state, "dispatched");
+  assert.equal(posts, 1);
+});

@@ -61,8 +61,9 @@
   - Collection and Pages have separate concurrency groups. `cloud_gate.py` skips duplicates within eight minutes and retries non-force publication with snapshot conflict resolution. A failed sweep is retried once. No empty heartbeat when all sources fail.
   - Pages publishes `data/health.json` and checks it while visible. The header flags a delay at 20 minutes. The independent radar Worker checks Pages at :05/:15/:25/:35/:45/:55. Inspect https://aeropattern-radar.cloud-auth-worker.workers.dev/health before claiming dispatch is active. Without GITHUB_DISPATCH_TOKEN it can only monitor.
   - Verified push-triggered snapshot 2fdacdc on Dec 21 at 17:51:49 BJT, Pages health showed 28,379 rows at 17:55:02. The Worker ran at 17:55:10 and read the correct timestamp, but reported authorization_required. A sustained 10-minute cadence is unverified.
+  - Dec 21 follow-up: Cloudflare secret configured. The first check at 18:05 returned github_unreachable. Changed GitHub requests to manual redirect handling and added transient retry from the regional cron. At 18:08:24 BJT the Worker reported dispatched and GitHub accepted run 50777038195 two seconds later. Verify /health and the run conclusion separately.
   - One-time authorization via cloud_radar_worker/enable_dispatch.bat. Use a fine-grained GitHub token scoped only to Carol-Rail-Trans, Actions read/write. Enter it only in Wrangler's secret prompt and renew before expiration. Never reuse the desktop Git credential.
-  - Tests: node.exe --test tests/watchdog.test.mjs tests/radar_worker.test.mjs (8 passed). Dispatch behavior tested with mocked GitHub responses.
+  - Tests: node.exe --test tests/watchdog.test.mjs tests/radar_worker.test.mjs (9 passed). Covers transient retry and duplicate suppression.
 
 ## Verified Baseline
 
