@@ -39,7 +39,7 @@ window.AeroCharts = (() => {
     }
     const instance = entry ? entry.instance : echarts.init(dom);
     const renderFn = () => {
-      const opt = buildOptionFn(themeTokens());
+      const opt = buildOptionFn(themeTokens(), instance);
       instance.setOption(opt, true);
       instance.resize();
     };
@@ -66,9 +66,10 @@ window.AeroCharts = (() => {
   }
 
   function resizeAll() {
-    for (const { instance } of registry.values()) {
+    for (const { instance, renderFn } of registry.values()) {
       try {
-        instance.resize();
+        if (instance.getDom().id === "chartRouteCompare") renderFn();
+        else instance.resize();
       } catch {
         // ignore
       }
@@ -276,53 +277,8 @@ window.AeroCharts = (() => {
 
   function renderRouteComparison(containerId, routeData) {
     const flights = routeData.flights || [];
-    const labels = flights.map((f) => `${f.flight_no}\n(${f.dominant_aircraft})`);
-    const wbRates = flights.map((f) => f.widebody_rate);
-    const stabScores = flights.map((f) => f.stability_score);
-
-    mount(containerId, (t) => ({
-      backgroundColor: "transparent",
-      tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "shadow" },
-        backgroundColor: t.tooltipBg,
-        borderColor: t.tooltipBorder,
-        textStyle: { color: t.text },
-      },
-      legend: {
-        top: 0,
-        textStyle: { color: t.text },
-      },
-      grid: { top: 38, right: 20, bottom: 48, left: 48 },
-      xAxis: {
-        type: "category",
-        data: labels,
-        axisLabel: { color: t.text, fontWeight: 600, interval: 0 },
-        axisLine: { lineStyle: { color: t.splitLine } },
-      },
-      yAxis: {
-        type: "value",
-        max: 100,
-        axisLabel: { color: t.muted, formatter: "{value}%" },
-        splitLine: { lineStyle: { color: t.splitLine, type: "dashed" } },
-      },
-      series: [
-        {
-          name: "宽体率 (%)",
-          type: "bar",
-          data: wbRates,
-          barMaxWidth: 30,
-          itemStyle: { color: "#10b981", borderRadius: [6, 6, 0, 0] },
-        },
-        {
-          name: "稳定度评分",
-          type: "bar",
-          data: stabScores,
-          barMaxWidth: 30,
-          itemStyle: { color: "#38bdf8", borderRadius: [6, 6, 0, 0] },
-        },
-      ],
-    }));
+    const rows = flights.map(f => [f.flight_no, f.dominant_aircraft, f.widebody_rate, f.stability_score]);
+    mount(containerId, (t, chart) => window.routeRankingOption(chart, t, rows));
   }
 
   return {

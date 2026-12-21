@@ -65,6 +65,8 @@
   - One-time authorization via cloud_radar_worker/enable_dispatch.bat. Use a fine-grained GitHub token scoped only to Carol-Rail-Trans, Actions read/write. Enter it only in Wrangler's secret prompt and renew before expiration. Never reuse the desktop Git credential.
   - Tests: node.exe --test tests/watchdog.test.mjs tests/radar_worker.test.mjs (9 passed). Covers transient retry and duplicate suppression.
 
+- [x] **Scrollable route rankings** — Both editions use `frontend/js/route-ranking.js`, copied into Pages by build_pages.py. All flights remain selectable via horizontal drag, touch swipe, the range control or group buttons. Verified 129 SHA/PEK entries at desktop and phone widths in Edge, including final rank and resizing. Pages build and 33 pytest tests passed.
+
 ## Verified Baseline
 
 - **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`33 passed, 1 warning`**

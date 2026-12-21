@@ -95,7 +95,7 @@
     }
     const inst = entry ? entry.inst : echarts.init(dom);
     const render = () => {
-      inst.setOption(buildOpt(chartTokens()), true);
+      inst.setOption(buildOpt(chartTokens(), inst), true);
       inst.resize();
     };
     state.charts.set(id, { inst, render });
@@ -109,8 +109,8 @@
   }
 
   function resizeCharts() {
-    for (const { inst } of state.charts.values()) {
-      try { inst.resize(); } catch {}
+    for (const { inst, render } of state.charts.values()) {
+      try { inst.getDom().id === "mChartRoute" ? render() : inst.resize(); } catch {}
     }
   }
   window.addEventListener("resize", resizeCharts);
@@ -730,18 +730,8 @@
       })
     );
 
-    mountChart("mChartRoute", (t) => ({
-      backgroundColor: "transparent",
-      tooltip: { trigger: "axis", backgroundColor: t.tipBg, borderColor: t.tipBorder, textStyle: { color: t.text } },
-      legend: { top: 0, textStyle: { color: t.text, fontSize: 11 } },
-      grid: { top: 34, right: 12, bottom: 44, left: 42 },
-      xAxis: { type: "category", data: list.slice(0, 10).map((f) => `${f.flight_no}\n${f.dominant.code}`), axisLabel: { color: t.text, fontSize: 10, interval: 0 } },
-      yAxis: { type: "value", max: 100, axisLabel: { color: t.muted, formatter: "{value}%" }, splitLine: { lineStyle: { color: t.split, type: "dashed" } } },
-      series: [
-        { name: "宽体率%", type: "bar", data: list.slice(0, 10).map((f) => f.wbRate), barMaxWidth: 24, itemStyle: { color: "#10b981", borderRadius: [5, 5, 0, 0] } },
-        { name: "稳定度", type: "bar", data: list.slice(0, 10).map((f) => f.score), barMaxWidth: 24, itemStyle: { color: "#38bdf8", borderRadius: [5, 5, 0, 0] } },
-      ],
-    }));
+    const rows = list.map(f => [f.flight_no, f.dominant.code, f.wbRate, f.score]);
+    mountChart("mChartRoute", (t, chart) => window.routeRankingOption(chart, t, rows));
   }
 
   // ==================== Tab 3: Aircraft & Liveries ====================
