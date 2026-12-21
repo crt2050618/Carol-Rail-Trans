@@ -35,9 +35,16 @@
   - Hardened `run_server_silent.py` (`os.chdir` + `sys.path`), added `install_web_autostart.bat`, and enabled Windows logon task `AeroPattern_WebServer`.
   - Losslessly resolved an earlier `cloud_data/flights/2026-12-21.json` rebase conflict (`2a4ee67`, merged 6,089 flights, 96.9% routed, 2,558 China-related).
 
+- [x] **P0 cloud snapshot sync recovery** (`edd4092`)
+  - `backend/services/cloud_git.py` serializes sync jobs, checks main and local changes, and restricts outgoing commits to daily snapshots and status. Only this job's rebase is eligible for automatic rollback.
+  - Reconcile Git stages 2 and 3 by exact daily `(flight_no, origin)`. Prefer higher SOURCE_PRIORITY then newer captured_at and fill missing fields. Keep distinct origins, including blank ones. Recompute latest daily counts, route percentage, China-related count and days stored. Keep source_counts as collector-run telemetry.
+  - `cloud_sync.py` and desktop UI report failures. Pending snapshot commits can be retried after pull/push failures. Tests use disposable local bare remotes and two clones, including a writer racing the second pull.
+  - Restarted AeroPattern_WebServer. GET / and /api/watchlist/cloud-status both returned 200. Node syntax check passed for frontend/js/app.js.
+
 ## Verified Baseline
 
-- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`9 passed, 1 warning`**
+- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`24 passed, 1 warning`**
+  - 15 new offline Git cases in tests/test_cloud_git.py require Git on PATH. Existing Starlette TestClient deprecation warning remains.
   - Note: `test_account_auth_rules_and_uniqueness` is monkeypatched to isolate from the live Cloudflare Worker and local `data/settings.json`.
 - **Cloud AI Vault (`crt2050618`)**:
   - `deepseek`: configured (`deepseek-chat`, masked `sk-d********c4b8`) — PC direct `OK` (~2.6s), Worker proxy `OK` (~0.65s).
@@ -48,7 +55,7 @@
 
 ## Known Gotchas & Active Friction Points
 
-1. **`cloud_data/` Rebase Conflicts During Bidirectional Sync**: Because GitHub Actions pushes every 10 minutes, `backend/services/cloud_sync.py`'s `git pull --rebase` can hit a conflict on `cloud_data/flights/YYYY-MM-DD.json` or `cloud_data/latest_status.json` and leave the repo in a detached `rebase-merge` state (this happened once on 2026-12-21).
+1. **Cloud sync guards**: Resolve any existing Git operation, tracked changes, untracked cloud_data files or outgoing non-snapshot commits before syncing. If commit fails, review staged snapshots. After an interrupted process, inspect git status and confirm no sync is running before clearing a stale .git/aeropattern-sync.lock directory. Never discard either side of a snapshot conflict.
 2. **Free ADS-B China Coverage Ceiling**: `airplanes.live` returns HTTP 403 and `opensky-network.org` times out on the local China network (handled gracefully via fast fail/circuit-breaker; GitHub Actions US runners may still collect extra hits). Free sources remain limited by sparse volunteer ground stations inside mainland China.
 3. **PowerShell `.ps1` Policy**: Always invoke `.\.venv\Scripts\python.exe`, `npm.cmd`, `npx.cmd`, or `.bat` scripts — never bare `npm` / `npx`.
 4. **Local Autostart Server Has No `--reload`**: After editing backend Python files, restart `AeroPattern_WebServer` to serve changes on `http://127.0.0.1:8000`.
@@ -56,12 +63,12 @@
 
 ## Open Backlog (Suggested Antigravity ↔ Codex Split)
 
-- [ ] **Harden `cloud_sync.py` auto-merge on rebase conflict** *(high value, backend-isolated)*: Catch `git pull --rebase` conflicts on `cloud_data/flights/*.json` and `cloud_data/latest_status.json`, merge both JSON sides losslessly by `(flight_no, origin)`, finish rebase automatically (or abort safely with a clear UI error — never leave the repo stuck in detached `HEAD`). Add pytest coverage using a temp git repo.
+
 - [ ] **Verify/test 通义千问 (Qwen) API Key** *(waiting on user)*: Once the user saves an Alibaba Bailian key in Settings, verify PC direct + Cloudflare proxy + D1 sync.
 - [ ] **Optional: Sync `model` overrides on mobile Pages UI**: Let `pages_src/js/pages_app.js` display the active provider/model from `state.cloudVault` (including `gemini-3.5-flash` and fallback status) and add a one-tap model selector / connection test button inside the mobile account modal.
 - [ ] **Optional: Track `source_counts` & `china_flights_today` in desktop & mobile Cloud Overview UI** so the user can visually monitor daily China capture growth over the next 7–30 days.
 - [ ] **Optional: Commercial Aviation History Provider**: Implement `VariFlightStubProvider` / `AeroDataBoxStubProvider` / `Fr24StubProvider` in `backend/services/providers.py` if the user later obtains a paid API key for 100% domestic schedule coverage & historical backfill.
-- [ ] **Optional: Git commit/push guard for `AeroPattern_WebServer` & `build_pages.py`** and expanding `tests/test_core.py` for `cloud_sync.py` lossless merge logic.
+- [ ] **Optional: Git commit/push guard for `AeroPattern_WebServer` & `build_pages.py`** outside the snapshot sync workflow.
 
 ## Handoff Checklist (Before Ending Any Agent Session)
 
