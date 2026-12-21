@@ -56,9 +56,17 @@
   - HKIA actual passenger movement reference, first flight number only, exact directional route match: inbound 62 to 103 of 110, outbound 65 to 109 of 111. Combined 127 to 212 of 221 (57.5% to 95.9%). This measures flight matches, not model accuracy or mainland domestic coverage. No independent mainland-wide denominator. VRS routes and BJT observation dates are inferred. `cloud_data/coverage.json` reports the latest archive day.
   - `airport_feed.py` uses Taoyuan's official CSV, only To Gate/Flew rows with a known model on mainland routes, source airport_tpe. Initial Actions feed yielded zero eligible rows. Local automated fetch identified 40 eligible records and filled 19 missing keys. Added a longer timeout and retry for transient network failures. No paid API, OCR or manual import. Restarted local server and verified both endpoints HTTP 200.
 
+- [x] **Unattended collection guardrails** (`99430a3`)
+  - Native schedule remains at :03/:13/:23/:33/:43/:53. GitHub previously reported only three scheduled successes (04:37, 07:49, 10:45 BJT on Dec 21); the following five were push-triggered. Scheduled start times are not guaranteed.
+  - Collection and Pages have separate concurrency groups. `cloud_gate.py` skips duplicates within eight minutes and retries non-force publication with snapshot conflict resolution. A failed sweep is retried once. No empty heartbeat when all sources fail.
+  - Pages publishes `data/health.json` and checks it while visible. The header flags a delay at 20 minutes. The independent radar Worker checks Pages at :05/:15/:25/:35/:45/:55. Inspect https://aeropattern-radar.cloud-auth-worker.workers.dev/health before claiming dispatch is active. Without GITHUB_DISPATCH_TOKEN it can only monitor.
+  - Verified push-triggered snapshot 2fdacdc on Dec 21 at 17:51:49 BJT, Pages health showed 28,379 rows at 17:55:02. The Worker ran at 17:55:10 and read the correct timestamp, but reported authorization_required. A sustained 10-minute cadence is unverified.
+  - One-time authorization via cloud_radar_worker/enable_dispatch.bat. Use a fine-grained GitHub token scoped only to Carol-Rail-Trans, Actions read/write. Enter it only in Wrangler's secret prompt and renew before expiration. Never reuse the desktop Git credential.
+  - Tests: node.exe --test tests/watchdog.test.mjs tests/radar_worker.test.mjs (8 passed). Dispatch behavior tested with mocked GitHub responses.
+
 ## Verified Baseline
 
-- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`31 passed, 1 warning`**
+- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`33 passed, 1 warning`**
   - 2 archive/airport regression tests and 5 radar replay tests plus 3 independent Worker tests via `node.exe --test tests/radar_worker.test.mjs`. No Node build required.
   - 15 new offline Git cases in tests/test_cloud_git.py require Git on PATH. Existing Starlette TestClient deprecation warning remains.
   - Note: `test_account_auth_rules_and_uniqueness` is monkeypatched to isolate from the live Cloudflare Worker and local `data/settings.json`.
