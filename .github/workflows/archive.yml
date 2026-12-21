@@ -1,0 +1,42 @@
+name: Recover mainland flights from daily ADS-B archives
+on:
+  schedule:
+    - cron: "37 5,10,14 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [archive_collect.py, .github/workflows/archive.yml]
+
+permissions:
+  contents: write
+concurrency:
+  group: aeropattern-archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: date
+        run: echo "day=$(TZ=Asia/Shanghai date -d yesterday +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: data/vrs_cache/archive
+          key: archive-v1-${{ steps.date.outputs.day }}
+          restore-keys: archive-v1-
+      - run: pip install --quiet httpx
+      - run: python -u archive_collect.py
+      - name: Publish only daily results
+        run: |
+          git config user.name "AeroPattern Cloud Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add cloud_data/flights/ cloud_data/coverage.json
+          git diff --cached --quiet && exit 0
+          git commit -m "chore(archive): restore mainland flights and measure route coverage"
+          git pull --rebase origin main
+          git push origin HEAD:main
