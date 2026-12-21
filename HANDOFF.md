@@ -50,10 +50,16 @@
   - Actions now also rechecks the domestic grid plus 8 additional points with a 60s budget independent of the Worker. A local dry run against 2f71736 yielded 609 observations, +87 mainland keys (+76 domestic), zero on identical replay. This is a later live sample, not a measured increase in percentage coverage.
   - Check regional_recheck_added, buffer_samples_read, buffer_failed_hours and buffer_added together. Scheduled collection and publication are independent. Data visibility still depends on successful Actions and Pages deployment.
 
+- [x] **Daily archive and airport coverage** (`0943854`, verified snapshot `0a01895`, airport/UI `60cbf0e`)
+  - `.github/workflows/archive.yml` attempts yesterday at 05:37, 10:37 and 14:37 UTC. `archive_collect.py` reads two UTC days of adsb.lol prod-0 tar parts, caches compact matches in the Actions cache, and fills missing daily keys only. Uses temporary disk for multi-GB downloads. Successful publication triggers Pages. No new paid services.
+  - For 2026-12-20 mainland endpoints rose from 3,834 to 8,913, including mainland domestic 2,543 to 6,680. All 11,176 previous records survived. 5,079 new records had registrations and were tagged source=adsb_lol, capture_method=archive.
+  - HKIA actual passenger movement reference, first flight number only, exact directional route match: inbound 62 to 103 of 110, outbound 65 to 109 of 111. Combined 127 to 212 of 221 (57.5% to 95.9%). This measures flight matches, not model accuracy or mainland domestic coverage. No independent mainland-wide denominator. VRS routes and BJT observation dates are inferred. `cloud_data/coverage.json` reports the latest archive day.
+  - `airport_feed.py` uses Taoyuan's official CSV, only To Gate/Flew rows with a known model on mainland routes, source airport_tpe. Initial Actions feed yielded zero eligible rows. Local automated fetch identified 40 eligible records and filled 19 missing keys. Added a longer timeout and retry for transient network failures. No paid API, OCR or manual import. Restarted local server and verified both endpoints HTTP 200.
+
 ## Verified Baseline
 
-- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`29 passed, 1 warning`**
-  - 5 radar replay tests plus 3 independent Worker tests via `node.exe --test tests/radar_worker.test.mjs`. No Node build required.
+- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`31 passed, 1 warning`**
+  - 2 archive/airport regression tests and 5 radar replay tests plus 3 independent Worker tests via `node.exe --test tests/radar_worker.test.mjs`. No Node build required.
   - 15 new offline Git cases in tests/test_cloud_git.py require Git on PATH. Existing Starlette TestClient deprecation warning remains.
   - Note: `test_account_auth_rules_and_uniqueness` is monkeypatched to isolate from the live Cloudflare Worker and local `data/settings.json`.
 - **Cloud AI Vault (`crt2050618`)**:

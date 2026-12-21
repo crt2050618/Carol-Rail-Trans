@@ -1,4 +1,5 @@
 """Taoyuan International Airport public CSV. Completed mainland legs only."""
+import asyncio
 import csv
 import io
 import re
@@ -43,10 +44,28 @@ def completed(text, day, airports, now):
 
 
 async def fetch(now, airports):
-    try:
-        async with httpx.AsyncClient(timeout=12, follow_redirects=True) as client:
-            response = await client.get(TPE)
-            response.raise_for_status()
-            return completed(response.content.decode("utf-8-sig"), now.date().isoformat(), airports, now)
-    except (httpx.HTTPError, UnicodeError, csv.Error):
-        return []
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+        for attempt in range(2):
+            try:
+                response = await client.get(TPE)
+                response.raise_for_status()
+                return completed(response.content.decode("utf-8-sig"), now.date().isoformat(), airports, now)
+            except httpx.HTTPStatusError as exc:
+                print("TPE HTTP", exc.response.status_code)
+                if exc.response.status_code < 500:
+                    break
+            except (httpx.HTTPError, UnicodeError, csv.Error) as exc:
+                print("TPE unavailable:", type(exc).__name__)
+            if not attempt:
+                await asyncio.sleep(2)
+    return []
+
+
+def fill(records, airport_rows):
+    added = 0
+    for row in airport_rows:
+        key = f"{row['flight_no']}|{row['origin']}"
+        if key not in records and f"{row['flight_no']}|" not in records:
+            records[key] = row
+            added += 1
+    return added

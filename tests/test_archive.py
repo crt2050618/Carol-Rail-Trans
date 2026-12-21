@@ -34,7 +34,7 @@ def test_stream_merge_and_coverage():
 
 def test_tpe_completed_only():
     import csv
-    from airport_feed import completed
+    from airport_feed import completed, fill
     text = io.StringIO()
     writer = csv.writer(text)
     header = [""] * 20
@@ -50,3 +50,6 @@ def test_tpe_completed_only():
     rows = completed(text.getvalue(), day, {"PEK"}, a.datetime.now(a.BJT))
     assert len(rows) == 1 and rows[0]["actual_aircraft"] == "A332"
     assert rows[0]["source"] == "airport_tpe" and rows[0]["origin"] == "PEK"
+    snapshot = {}
+    assert fill(snapshot, rows) == 1
+    assert fill(snapshot, rows) == 0
