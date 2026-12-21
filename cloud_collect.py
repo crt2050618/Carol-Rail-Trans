@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -451,6 +452,9 @@ async def run_cloud_collection() -> dict[str, Any]:
             icao_hex=r.get("icao_hex", ""),
         )
     )
+    if not (kept_count or watch_hits or buffer_stats.get("regional_recheck_hits") or airport_added
+            or buffer_stats.get("buffer_added")):
+        raise RuntimeError("No live aircraft or recovered flights. Retaining previous snapshot timestamp.")
     _save_compact_flight_array(daily_path, sorted_rows)
     _save_json(ROUTE_CACHE_PATH, route_cache)
 
@@ -460,6 +464,7 @@ async def run_cloud_collection() -> dict[str, Any]:
     status = {
         **buffer_stats,
         **radar_buffer.automatic_counts(sorted_rows, airports),
+        "trigger": os.environ.get("GITHUB_EVENT_NAME", "local"),
         "last_run_bjt": now_bjt.isoformat(timespec="seconds"),
         "today_date": today_str,
         "today_total_flights": len(sorted_rows),

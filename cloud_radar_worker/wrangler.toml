@@ -4,7 +4,7 @@ compatibility_date = "2026-12-20"
 workers_dev = true
 
 [triggers]
-crons = ["*/4 * * * *"]
+crons = ["*/4 * * * *", "5,15,25,35,45,55 * * * *"]
 
 [[kv_namespaces]]
 binding = "RADAR"

@@ -1,3 +1,4 @@
+import {checkRadar, WATCH_CRON} from "./watchdog.mjs";
 // Scheduled requests only. Never expose an upstream proxy.
 const batches = [
   "A320,A20N,A319,A19N",
@@ -31,6 +32,7 @@ export function observations(data) {
 
 export default {
   async scheduled(event, env) {
+    if (event.cron === WATCH_CRON) return checkRadar(env);
     const slot = Math.floor(event.scheduledTime / slotMs);
     const types = batches[slot % batches.length];
     const opts = {headers: {"User-Agent": "AeroPattern/1.0 (non-commercial flight history)"}};
@@ -87,6 +89,11 @@ export default {
 
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if (request.method === "GET" && path === "/health") {
+      const last = await env.RADAR.get("watchdog", "json");
+      return Response.json({configured: Boolean(env.GITHUB_DISPATCH_TOKEN), last},
+                           {headers: {"Cache-Control": "no-store"}});
+    }
     const hour = Number(path.slice(1));
     const current = Math.floor(Date.now() / hourMs);
     if (request.method !== "GET" || !/^\/[0-9]{6}$/.test(path) || hour > current || hour < current - 24)

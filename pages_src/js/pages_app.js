@@ -160,7 +160,32 @@
   }
 
   // ==================== Load Bundle ====================
-  async function loadBundle() {
+  function showFreshness() {
+    if (!state.bundle) return;
+    const { cloud_status: cs, stats } = state.bundle;
+    const last = cs?.last_run_bjt || "";
+    const age = Math.floor((Date.now() - Date.parse(last)) / 60000);
+    const stamp = last.replace("T", " ").slice(5, 16);
+    const label = !Number.isFinite(age) ? "采集时间未知"
+      : age >= 20 ? `采集延迟 · ${age} 分钟前` : `上次采集 ${stamp}`;
+    document.getElementById("cloudFreshnessText").textContent =
+      `${label} · 真实 ${stats.total_records} 条 (${stats.days_stored} 天)`;
+  }
+
+  async function checkUpdates() {
+    if (document.hidden || !state.bundle) return;
+    showFreshness();
+    try {
+      const response = await fetch("./data/health.json", { cache: "no-store" });
+      if (!response.ok) return;
+      const health = await response.json();
+      if (Date.parse(health.generated_at_bjt) > Date.parse(state.bundle.generated_at_bjt)) {
+        await loadBundle(true);
+      }
+    } catch { /* Keep the last working snapshot when offline. */ }
+  }
+
+  async function loadBundle(background = false) {
     try {
       const resp = await fetch(`./data/bundle.json?t=${Date.now()}`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -179,11 +204,7 @@
         is_widebody: Boolean(t[7]),
       }));
 
-      const cs = data.cloud_status || {};
-      const ts = (cs.last_run_bjt || data.generated_at_bjt || "").replace("T", " ").slice(5, 16);
-      document.getElementById("cloudFreshnessText").textContent =
-        `云端更新 ${ts} · 真实 ${data.stats.total_records} 条 (${data.stats.days_stored} 天)`;
-
+      showFreshness();
       populateDatalists();
       renderHotFlights();
       renderHotRoutes();
@@ -192,10 +213,13 @@
       renderCloudOverview();
       refreshMobileAuthUI();
 
-      const firstFlight = getFilteredFlights()[0]?.flight_no || state.records[0]?.flight_no;
+      if (background && state.activeTab === "route") renderRouteCompare();
+      if (background && state.activeTab === "aircraft" && state.currentReg) renderReg(state.currentReg);
+      const firstFlight = state.currentFlight || getFilteredFlights()[0]?.flight_no || state.records[0]?.flight_no;
       if (firstFlight) renderFlight(firstFlight);
       else document.getElementById("flightResultArea").innerHTML = `<div class="card empty-box">云端尚在首次积累数据，稍后刷新查看。</div>`;
     } catch (err) {
+      if (background) return;
       document.getElementById("flightResultArea").innerHTML =
         `<div class="card empty-box">加载云端数据失败：${esc(err.message)}</div>`;
     }
@@ -1238,6 +1262,8 @@
     });
 
     loadBundle();
+    setInterval(checkUpdates, 120000);
+    document.addEventListener("visibilitychange", checkUpdates);
   }
 
   document.addEventListener("DOMContentLoaded", init);

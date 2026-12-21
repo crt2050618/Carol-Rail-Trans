@@ -170,3 +170,27 @@ def test_export_and_stop_on_error(repos, monkeypatch, failure):
         assert len(json.loads((cloud / FILE).read_bytes())) == count
         assert json.loads((cloud / STATUS).read_bytes())["today_total_flights"] == count
         assert_clean(pc)
+
+
+def test_scheduled_gate():
+    from datetime import datetime, timezone
+    from cloud_gate import due
+    status = {"last_run_bjt": "2026-12-21T09:00:00+08:00"}
+    now = datetime(2026, 12, 21, 1, 3, tzinfo=timezone.utc)
+    for trigger in ["schedule", "workflow_dispatch"]:
+        assert not due(trigger, status, now)
+        assert due(trigger, status, now.replace(minute=10))
+        assert due(trigger, {}, now)
+    assert due("push", status, now)
+
+
+def test_cloud_publisher_preserves_racing_data(repos):
+    from cloud_gate import publish
+    pc, cloud = repos
+    commit(pc, [BASE, dict(BASE, flight_no="CA102")], "11")
+    commit(cloud, [BASE, dict(BASE, flight_no="CA103")], "12")
+    git(cloud, "push")
+    publish(pc)
+    git(cloud, "pull", "--ff-only")
+    assert len(json.loads((cloud / FILE).read_bytes())) == 3
+    assert_clean(pc)

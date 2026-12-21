@@ -3,7 +3,12 @@ name: AeroPattern 24/7 Cloud Radar Collector & Pages Deploy
 on:
   schedule:
     # 24/7 every 10 minutes (144 sweeps/day to catch short-haul China domestic flights)
-    - cron: "3,13,23,33,43,53 * * * *"
+    - cron: "3 * * * *"
+    - cron: "13 * * * *"
+    - cron: "23 * * * *"
+    - cron: "33 * * * *"
+    - cron: "43 * * * *"
+    - cron: "53 * * * *"
   workflow_run:
     workflows: ["Recover mainland flights from daily ADS-B archives"]
     types: [completed]
@@ -15,6 +20,7 @@ on:
       - "pages_src/**"
       - "build_pages.py"
       - "cloud_collect.py"
+      - "cloud_gate.py"
       - "radar_buffer.py"
       - "airport_feed.py"
       - "cloud_data/**"
@@ -25,20 +31,22 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: aeropattern-cloud-pages
-  cancel-in-progress: false
-
 jobs:
   collect:
+    concurrency:
+      group: aeropattern-collect
+      cancel-in-progress: false
     # GITHUB_TOKEN pushes do not recurse. A PC snapshot sync only needs Pages.
     if: ${{ github.event_name != 'workflow_run' && (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(sync):')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    outputs:
+      collect: ${{ steps.gate.outputs.collect }}
+    timeout-minutes: 11
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 1
 
       - name: Set up Python 3.12
@@ -46,14 +54,23 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Skip overlapping scheduled and backup sweeps
+        id: gate
+        run: |
+          git pull --rebase origin main
+          python cloud_gate.py
+
       - name: Install lightweight HTTP client
+        if: steps.gate.outputs.collect == 'yes'
         run: pip install --quiet httpx
 
       - name: Reference cache date
+        if: steps.gate.outputs.collect == 'yes'
         id: refdate
         run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
 
       - name: Cache aircraft and airport reference files
+        if: steps.gate.outputs.collect == 'yes'
         uses: actions/cache@v4
         with:
           path: data/vrs_cache
@@ -61,9 +78,16 @@ jobs:
           restore-keys: radar-ref-v1-
 
       - name: Collect live aircraft and recover missed mainland flights from the last 24 hours
-        run: python cloud_collect.py
+        if: steps.gate.outputs.collect == 'yes'
+        run: |
+          timeout 255s python -u cloud_collect.py || {
+            echo "::warning::First sweep failed. Retrying once."
+            sleep 10
+            timeout 255s python -u cloud_collect.py
+          }
 
       - name: Commit and push updated 30-day cloud snapshots
+        if: steps.gate.outputs.collect == 'yes'
         run: |
           git config user.name "AeroPattern Cloud Bot"
           git config user.email "actions@users.noreply.github.com"
@@ -74,12 +98,14 @@ jobs:
           fi
           TODAY=$(TZ=Asia/Shanghai date +"%Y-%m-%d %H:%M BJT")
           git commit -m "chore(cloud): real ADS-B snapshot ${TODAY}"
-          git pull --rebase origin "${GITHUB_REF_NAME}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          python cloud_gate.py publish
 
   deploy_pages:
+    concurrency:
+      group: aeropattern-cloud-pages
+      cancel-in-progress: false
     needs: collect
-    if: ${{ !cancelled() && (needs.collect.result == 'success' || needs.collect.result == 'skipped') }}
+    if: ${{ !cancelled() && ((needs.collect.result == 'success' && needs.collect.outputs.collect == 'yes') || needs.collect.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment:
