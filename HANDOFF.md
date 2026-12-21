@@ -69,6 +69,8 @@
 
 ## Verified Baseline
 
+- Desktop cache fix: Edge requests at 18:47/18:48 checked the route helper but skipped charts.js. The desktop HTML now requests both with the same `?v=8486a25` suffix. Bump both URLs together when changing either file. Verified both HTTP 200 from the running desktop service.
+
 - **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`33 passed, 1 warning`**
   - 2 archive/airport regression tests and 5 radar replay tests plus 3 independent Worker tests via `node.exe --test tests/radar_worker.test.mjs`. No Node build required.
   - 15 new offline Git cases in tests/test_cloud_git.py require Git on PATH. Existing Starlette TestClient deprecation warning remains.
