@@ -60,7 +60,10 @@ async def download(now, previous):
                     at = item["at"] / 1000
                     if not 0 <= now.timestamp() - at <= 86400 or not isinstance(item["rows"], list):
                         continue
-                    samples.append((at, item["rows"]))
+                    source = item.get("source", "adsb_lol")
+                    if source not in ("adsb_lol", "adsb_fi"):
+                        continue
+                    samples.append((at, item["rows"], source))
                     slots.add(int(at // 240))
                 if len(slots) == 15 and hour < end:
                     completed.add(hour)
@@ -77,7 +80,7 @@ def replay(samples, directory, today, current, vrs, airports, cache):
     days = {today: current}
     changed = set()
     added = routed = 0
-    for ts, rows in sorted(samples, key=lambda x: x[0], reverse=True):
+    for ts, rows, source in sorted(samples, key=lambda x: x[0], reverse=True):
         when = datetime.fromtimestamp(ts, BJT)
         day = when.date().isoformat()
         for item in rows:
@@ -121,7 +124,7 @@ def replay(samples, directory, today, current, vrs, airports, cache):
                                     airline_name=get_airline_info(airline)["name_zh"],
                                     flight_date=day, origin=origin, destination=dest,
                                     actual_aircraft=normalize_aircraft_code(ac), registration=reg,
-                                    icao_hex=hx.upper(), source="adsb_lol",
+                                    icao_hex=hx.upper(), source=source,
                                     captured_at=when.isoformat(timespec="seconds"))
                 added += 1
             changed.add(day)

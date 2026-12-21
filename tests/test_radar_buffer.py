@@ -17,10 +17,12 @@ CN = {"PEK", "SHA", "PVG"}
 
 def test_midnight_and_idempotent_replay(tmp_path):
     records = {}
-    samples = [(NOW.timestamp(), [HIT, HIT]), (NOW.timestamp() - 600, [HIT])]
+    samples = [(NOW.timestamp(), [HIT, HIT], "adsb_fi"), (NOW.timestamp() - 600, [HIT], "adsb_lol")]
     assert rb.replay(samples, tmp_path, DAY, records, VRS, CN, {})["buffer_added"] == 2
     assert rb.replay(samples, tmp_path, DAY, records, VRS, CN, {})["buffer_added"] == 0
     old = json.loads((tmp_path / "2026-12-20.json").read_bytes())
+    assert old[0]["source"] == "adsb_lol"
+    assert records["CA1501|PEK"]["source"] == "adsb_fi"
     assert old[0]["captured_at"].endswith("23:56:00+08:00")
     assert records["CA1501|PEK"]["flight_date"] == DAY
 
@@ -29,7 +31,7 @@ def test_airport_filter_and_sources(tmp_path):
     items = [HIT, ["SIA100", *HIT[1:]], ["BAW100", *HIT[1:]], ["CES544", *HIT[1:]],
              ["CCA1502", "UNKNOWN", "", ""], None]
     records = {}
-    rb.replay([(NOW.timestamp(), items)], tmp_path, DAY, records, VRS, CN, {})
+    rb.replay([(NOW.timestamp(), items, "adsb_lol")], tmp_path, DAY, records, VRS, CN, {})
     assert len(records) == 2
     rows = list(records.values())
     assert rb.automatic_counts(rows + [dict(rows[0], source="manual_import"),
@@ -41,7 +43,7 @@ def test_airport_filter_and_sources(tmp_path):
 def test_preserve_existing_and_fill_missing_route(tmp_path):
     old = dict(callsign="CCA1501", source="adsb_fi", actual_aircraft="A359")
     records = {"CA1501|": old}
-    stats = rb.replay([(NOW.timestamp(), [HIT])], tmp_path, DAY, records, VRS, CN, {})
+    stats = rb.replay([(NOW.timestamp(), [HIT], "adsb_fi")], tmp_path, DAY, records, VRS, CN, {})
     assert stats == {"buffer_added": 0, "buffer_routes_filled": 1}
     assert records == {"CA1501|PEK": dict(old, origin="PEK", destination="SHA")}
 

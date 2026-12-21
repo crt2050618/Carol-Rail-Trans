@@ -1,9 +1,15 @@
-// One scheduled request per four minutes. No on-demand upstream requests.
+// Scheduled requests only. Never expose an upstream proxy.
 const batches = [
   "A320,A20N,A319,A19N",
   "B738,B739,B737,C919,AJ27",
   "A321,A21N,B38M,E190,E195,CRJ9,AT76,MA60",
   "A359,A35K,A333,A332,A339,B789,B788,B78X,B77W,B772,B748,B744,A388,B77L,B763,B752,B74Y,A306,A310,B734,B733",
+];
+const zones = [
+  [[40,116.5],[31.2,121.5],[22.8,113.8],[30.6,104],[34.4,108.9]],
+  [[30.7,114.2],[41.8,123.4],[25.1,102.9],[36.5,120.4],[26.1,119.3]],
+  [[29.7,106.6],[20,110.3],[43.9,87.5],[45.8,126.5],[36.6,103.8]],
+  [[26.6,106.7],[40.8,111.8],[43.8,125.3],[29.3,91],[25.08,121.23]],
 ];
 const slotMs = 240000;
 const hourMs = 3600000;
@@ -27,14 +33,44 @@ export default {
   async scheduled(event, env) {
     const slot = Math.floor(event.scheduledTime / slotMs);
     const types = batches[slot % batches.length];
-    const response = await fetch("https://api.adsb.lol/v2/type/" + types, {
-      headers: {"User-Agent": "AeroPattern/1.0 (non-commercial flight history)"},
-    });
-    if (!response.ok) throw new Error("ADS-B HTTP " + response.status);
-    const data = await response.json();
-    if (!Array.isArray(data.ac) || !(Math.abs(data.now - Date.now()) < 180000))
-      throw new Error("Invalid or stale ADS-B snapshot");
-    const record = {at: data.now, rows: observations(data)};
+    const opts = {headers: {"User-Agent": "AeroPattern/1.0 (non-commercial flight history)"}};
+    let record;
+    if (!await env.RADAR.get("lol-pause")) {
+      try {
+        const response = await fetch("https://api.adsb.lol/v2/type/" + types, opts);
+        if (response.status === 429) {
+          const raw = response.headers.get("Retry-After");
+          const delay = Number(raw) || (Date.parse(raw) - Date.now()) / 1000 || 3600;
+          await env.RADAR.put("lol-pause", "1", {expirationTtl: Math.max(600, Math.ceil(delay))});
+        }
+        if (response.ok) {
+          const data = await response.json();
+          if (Array.isArray(data.ac) && Math.abs(data.now - Date.now()) < 180000)
+            record = {at: data.now, source: "adsb_lol", rows: observations(data)};
+        }
+      } catch { /* independent regional fallback below */ }
+    }
+    if (!record) {
+      const rows = [];
+      let at = 0;
+      for (const [lat, lon] of zones[slot % zones.length]) {
+        try {
+          const response = await fetch(`https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/250`, opts);
+          if ([401, 403, 429].includes(response.status)) break;
+          if (response.ok) {
+            const data = await response.json();
+            if (Array.isArray(data.ac) && Math.abs(data.now - Date.now()) < 180000) {
+              at = data.now;
+              rows.push(...observations(data));
+            }
+          }
+        } catch { /* retain successful regions */ }
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+      if (!at) throw new Error("No fresh regional observations");
+      record = {at, source: "adsb_fi", rows};
+    }
+    console.log(record.source, record.rows.length);
     await env.RADAR.put(String(slot), JSON.stringify(record), {expirationTtl: 26 * 3600});
   },
 
@@ -47,7 +83,7 @@ export default {
     const keys = Array.from({length: 15}, (_, i) => String(hour * 15 + i));
     const values = await env.RADAR.get(keys, "text");
     const parts = [...values.values()].filter(Boolean);
-    return new Response('{"source":"https://www.adsb.lol/","license":"ODbL-1.0","samples":[' +
+    return new Response('{"adsb_lol":"https://www.adsb.lol/ ODbL-1.0","adsb_fi":"https://adsb.fi/ personal non-commercial","samples":[' +
       parts.join(",") + "]}", {headers: {"Content-Type": "application/json", "Cache-Control": "public,max-age=60"}});
   },
 };
