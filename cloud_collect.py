@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import airport_feed
 import radar_buffer
 from backend.services.cloud_git import read_rows
 from backend.aviation_ref import (
@@ -434,6 +435,14 @@ async def run_cloud_collection() -> dict[str, Any]:
         buffer_stats["regional_recheck_hits"] = len(checks)
     print(f"[Radar buffer] samples={len(samples)}, added={buffer_stats.get('buffer_added')}, "
           f"failed_hours={buffer_stats['buffer_failed_hours']}")
+    airport_rows = await airport_feed.fetch(now_bjt, airports)
+    airport_added = 0
+    for row in airport_rows:
+        key = f"{row['flight_no']}|{row['origin']}"
+        if key not in by_key and f"{row['flight_no']}|" not in by_key:
+            by_key[key] = row
+            airport_added += 1
+    buffer_stats.update(tpe_completed=len(airport_rows), tpe_added=airport_added)
     sorted_rows = sorted(by_key.values(), key=lambda r: (r["flight_no"], r.get("origin", "")))
     today_with_route = sum(1 for r in sorted_rows if r.get("origin") and r.get("destination"))
     china_flights_today = sum(

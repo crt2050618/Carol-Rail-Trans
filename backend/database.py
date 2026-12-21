@@ -23,6 +23,7 @@ from backend.config import DB_PATH
 SOURCE_PRIORITY: dict[str, int] = {
     "demo": 1,
     "opensky": 2,
+    "airport_tpe": 2,
     "adsb_lol": 3,
     "adsb_fi": 3,
     "airplanes_live": 3,

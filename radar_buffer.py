@@ -15,7 +15,7 @@ from backend.services.cloud_git import read_rows, save_rows
 
 URL = "https://aeropattern-radar.cloud-auth-worker.workers.dev"
 BJT = timezone(timedelta(hours=8))
-AUTO = {"adsb_lol", "adsb_fi", "opensky", "airplanes_live"}
+AUTO = {"airport_tpe", "adsb_lol", "adsb_fi", "opensky", "airplanes_live"}
 
 
 def mainland_airports(path):

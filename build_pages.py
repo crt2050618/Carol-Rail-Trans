@@ -162,6 +162,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         "retention_days": retention_days,
         "auth_api_base": (auth_cfg.get("auth_api_base") or "").strip().rstrip("/"),
         "cloud_status": cloud_status,
+        "archive_coverage": _load_json(CLOUD_DIR / "coverage.json", {}),
         "stats": {
             "total_records": len(records_compact),
             "unique_flights": len(unique_flights),

@@ -834,6 +834,18 @@
       <div class="kpi-box"><div class="kpi-label">保留窗口</div><div class="kpi-val mono">${state.bundle.retention_days} 天</div><div class="kpi-sub">超期自动清理</div></div>
     `;
 
+    const cov = state.bundle.archive_coverage || {};
+    const lines = [`桃园机场本轮补回 ${cs.tpe_added ?? "—"} 班（仅含大陆航点）。`];
+    if (cov.day) {
+      lines.push(`${cov.day} 归档补采 · 大陆境内 ${cov.before.domestic_auto_today} → ${cov.after.domestic_auto_today} 班`);
+      if (cov.hkg_total) {
+        const pct = n => (100 * n / cov.hkg_total).toFixed(1) + "%";
+        lines.push(`香港往返大陆客运覆盖 · ${cov.hkg_before}/${cov.hkg_total}（${pct(cov.hkg_before)}）→ ${cov.hkg_after}/${cov.hkg_total}（${pct(cov.hkg_after)}）`);
+      }
+      lines.push("境内重点航线 · 补采前后已识别班次（无实际总班次分母）");
+      for (const [route, counts] of Object.entries(cov.routes)) lines.push(route + "　" + counts.join(" → "));
+    }
+    document.getElementById("archiveCoverage").innerHTML = lines.map(line => `<p class="mt-6">${esc(line)}</p>`).join("");
     const zoneNames = {
       cn_north: "华北",
       cn_northwest: "西北走廊",

@@ -4,6 +4,10 @@ on:
   schedule:
     # 24/7 every 10 minutes (144 sweeps/day to catch short-haul China domestic flights)
     - cron: "3,13,23,33,43,53 * * * *"
+  workflow_run:
+    workflows: ["Recover mainland flights from daily ADS-B archives"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
   push:
     branches: ["main"]
@@ -12,6 +16,7 @@ on:
       - "build_pages.py"
       - "cloud_collect.py"
       - "radar_buffer.py"
+      - "airport_feed.py"
       - "cloud_data/**"
       - ".github/workflows/cloud_collect.yml"
 
@@ -27,7 +32,7 @@ concurrency:
 jobs:
   collect:
     # GITHUB_TOKEN pushes do not recurse. A PC snapshot sync only needs Pages.
-    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(sync):') }}
+    if: ${{ github.event_name != 'workflow_run' && (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(sync):')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

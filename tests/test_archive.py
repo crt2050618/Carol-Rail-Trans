@@ -30,3 +30,23 @@ def test_stream_merge_and_coverage():
     assert ref == {("CA101", "PEK", "HKG")}
     stats = a.report(day, [], rows, {"PEK"}, ref)
     assert stats["hkg_after"] == stats["hkg_total"] == 1 and not stats["hkg_before"]
+
+
+def test_tpe_completed_only():
+    import csv
+    from airport_feed import completed
+    text = io.StringIO()
+    writer = csv.writer(text)
+    header = [""] * 20
+    header[6], header[14] = "表訂日期", "機型"
+    writer.writerow(header)
+    day = "2026-12-20"
+    for status, airport, model in [("To Gate", "PEK", "A330-243"), ("", "PEK", "A330-243"),
+                                    ("To Gate", "NRT", "A330-243"), ("To Gate", "PEK", "")]:
+        row = [""] * 20
+        row[1], row[2], row[4], row[6] = "A", "CA", " 195", day
+        row[10], row[14], row[19] = airport, model, status
+        writer.writerow(row)
+    rows = completed(text.getvalue(), day, {"PEK"}, a.datetime.now(a.BJT))
+    assert len(rows) == 1 and rows[0]["actual_aircraft"] == "A332"
+    assert rows[0]["source"] == "airport_tpe" and rows[0]["origin"] == "PEK"
