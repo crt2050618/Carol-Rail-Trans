@@ -12,7 +12,8 @@
 | Cloud Auth & AI Proxy | https://aeropattern-auth.cloud-auth-worker.workers.dev | Cloudflare Worker `aeropattern-auth` (`cloud_auth_worker/`) |
 | Cloudflare D1 Database | `aeropattern-auth-db` (`f52c45ac-ceea-4e91-9dbc-71c609377680`) | Tables: `users`, `user_vault` (AES-256-GCM encrypted API keys) |
 | Worker Secrets | `JWT_SECRET`, `VAULT_SECRET` | Stored in Cloudflare Secrets only (never in Git) |
-| 24/7 Cloud Collector | `.github/workflows/cloud_collect.yml` | Runs `cloud_collect.py` every 10 min (`*/10 * * * *`), pushes `cloud_data/` |
+| 24/7 Cloud Collector | `.github/workflows/cloud_collect.yml` | Scheduled at minutes 03/13/23/33/43/53. Actual intervals vary, check last_run_bjt. |
+| Independent rolling radar | https://aeropattern-radar.cloud-auth-worker.workers.dev | Separate Worker + KV. GET /{UTC epoch hour}. Deploy from cloud_radar_worker with npx.cmd --yes wrangler deploy. |
 | PC Scheduled Tasks | `AeroPattern_WebServer` (logon) & `AeroPattern_AutoCollect` (hourly) | Managed by `install_web_autostart.bat` / `stop_web_server.bat` / `install_auto_collect.bat` |
 
 ## Completed Milestones
@@ -41,9 +42,18 @@
   - `cloud_sync.py` and desktop UI report failures. Pending snapshot commits can be retried after pull/push failures. Tests use disposable local bare remotes and two clones, including a writer racing the second pull.
   - Restarted AeroPattern_WebServer. GET / and /api/watchlist/cloud-status both returned 200. Node syntax check passed for frontend/js/app.js.
 
+- [x] **Automatic mainland flight capture** (`b77242d`)
+  - Independent Cloudflare cron collects one adsb.lol type batch every four minutes (four batches, 360 scheduled calls/day). On HTTP 429 it honors Retry-After using a KV pause flag and switches to adsb.fi v3 at 1.2-second intervals, five regions per slot. Keep the actual provider on every buffered batch. Only fresh airborne observations are buffered. No coordinates retained. KV expires after 26 hours.
+  - `radar_buffer.py` replays the last 24 hours by Beijing observation date and only fills missing mainland flight keys or missing routes. The daily count uses airport country codes and automatic sources with known aircraft types. Callsign route assignments are inferred, and the observation date may differ from actual departure date.
+  - Live Actions snapshot `2f71736` and Pages bundle verified at 2,231 mainland arrivals/departures including 1,231 domestic. Relative to the previous snapshot this was +429 / +245, with zero removed mainland keys. The first run read zero buffer samples during cron activation. This delta measures live collection over time, not a controlled improvement ratio.
+  - Worker fallback (`b99d06e`): Cloudflare egress returned 429 on adsb.lol and 403 on adsb.fi. Independent buffering remains best effort and has not produced a verified live sample. Check RADAR last-error, lol-pause and fi-pause without exposing credentials.
+  - Actions now also rechecks the domestic grid plus 8 additional points with a 60s budget independent of the Worker. A local dry run against 2f71736 yielded 609 observations, +87 mainland keys (+76 domestic), zero on identical replay. This is a later live sample, not a measured increase in percentage coverage.
+  - Check regional_recheck_added, buffer_samples_read, buffer_failed_hours and buffer_added together. Scheduled collection and publication are independent. Data visibility still depends on successful Actions and Pages deployment.
+
 ## Verified Baseline
 
-- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`24 passed, 1 warning`**
+- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`29 passed, 1 warning`**
+  - 5 radar replay tests plus 3 independent Worker tests via `node.exe --test tests/radar_worker.test.mjs`. No Node build required.
   - 15 new offline Git cases in tests/test_cloud_git.py require Git on PATH. Existing Starlette TestClient deprecation warning remains.
   - Note: `test_account_auth_rules_and_uniqueness` is monkeypatched to isolate from the live Cloudflare Worker and local `data/settings.json`.
 - **Cloud AI Vault (`crt2050618`)**:

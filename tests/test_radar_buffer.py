@@ -62,3 +62,23 @@ def test_partial_buffer_outage(monkeypatch):
     assert status["buffer_failed_hours"] == 1
     assert len(status["buffer_complete_hours"]) == 23
     assert len(samples) == 358
+
+
+def test_regional_recheck_filters_ground_and_stale_observations():
+    live = dict(callsign="CCA1501", aircraft_icao="A333", registration="B-1234", hex="780000",
+                alt_baro=20000, ground_speed=300, seen_sec=1)
+    visited = []
+
+    async def lookup(lat, lon, dist, timeout):
+        visited.append((lat, lon))
+        if len(visited) == 2:
+            raise httpx.ReadTimeout("offline")
+        if len(visited) == 1:
+            return [live, dict(live, alt_baro="ground"), dict(live, seen_sec=300)]
+        return []
+
+    checks = asyncio.run(rb.regional_recheck(SimpleNamespace(lookup_by_point_fi_only=lookup),
+                                              SimpleNamespace(enrich_aircraft=lambda ac: ac), ["cn_east"]))
+    assert len(visited) == len(rb.EXTRA_POINTS) + 1
+    assert len(checks) == 1
+    assert checks[0][1:] == ([HIT], "adsb_fi")

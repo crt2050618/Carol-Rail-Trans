@@ -53,21 +53,32 @@ export default {
     if (!record) {
       const rows = [];
       let at = 0;
+      const outcomes = [];
+      if (await env.RADAR.get("fi-pause")) return;
       for (const [lat, lon] of zones[slot % zones.length]) {
         try {
           const response = await fetch(`https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/250`, opts);
-          if ([401, 403, 429].includes(response.status)) break;
+          outcomes.push(response.status);
+          if ([401, 403, 429].includes(response.status)) {
+            const raw = response.headers.get("Retry-After");
+            const delay = Number(raw) || (Date.parse(raw) - Date.now()) / 1000 || 600;
+            await env.RADAR.put("fi-pause", "1", {expirationTtl: Math.max(240, Math.ceil(delay))});
+            break;
+          }
           if (response.ok) {
             const data = await response.json();
             if (Array.isArray(data.ac) && Math.abs(data.now - Date.now()) < 180000) {
               at = data.now;
               rows.push(...observations(data));
-            }
+            } else outcomes.push("stale:" + (Date.now() - data.now));
           }
-        } catch { /* retain successful regions */ }
+        } catch (err) { outcomes.push(err.name); }
         await new Promise(resolve => setTimeout(resolve, 1200));
       }
-      if (!at) throw new Error("No fresh regional observations");
+      if (!at) {
+        await env.RADAR.put("last-error", JSON.stringify({at: Date.now(), outcomes}), {expirationTtl: 3600});
+        return;
+      }
       record = {at, source: "adsb_fi", rows};
     }
     console.log(record.source, record.rows.length);

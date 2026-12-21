@@ -426,6 +426,12 @@ async def run_cloud_collection() -> dict[str, Any]:
     else:
         buffer_stats.update(radar_buffer.replay(samples, FLIGHTS_DIR, today_str, by_key,
                                                 vrs_index, airports, route_cache))
+        checks = await radar_buffer.regional_recheck(adsb_lol, tar1090_index, zone_ids)
+        # The next day's collector handles observations crossing the BJT date boundary.
+        checks = [s for s in checks if datetime.fromtimestamp(s[0], BJT).date() == now_bjt.date()]
+        extra = radar_buffer.replay(checks, FLIGHTS_DIR, today_str, by_key, vrs_index, airports, route_cache)
+        buffer_stats["regional_recheck_added"] = extra["buffer_added"]
+        buffer_stats["regional_recheck_hits"] = len(checks)
     print(f"[Radar buffer] samples={len(samples)}, added={buffer_stats.get('buffer_added')}, "
           f"failed_hours={buffer_stats['buffer_failed_hours']}")
     sorted_rows = sorted(by_key.values(), key=lambda r: (r["flight_no"], r.get("origin", "")))

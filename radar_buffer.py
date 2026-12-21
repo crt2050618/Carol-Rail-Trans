@@ -10,7 +10,7 @@ import httpx
 
 from backend.aviation_ref import (extract_airline_iata, get_airline_info,
                                   normalize_aircraft_code, normalize_flight_no)
-from backend.services.collector import is_valid_commercial_callsign
+from backend.services.collector import RADAR_ZONES, is_valid_commercial_callsign
 from backend.services.cloud_git import read_rows, save_rows
 
 URL = "https://aeropattern-radar.cloud-auth-worker.workers.dev"
@@ -132,3 +132,37 @@ def replay(samples, directory, today, current, vrs, airports, cache):
         records = days[day]
         save_rows(directory / f"{day}.json", [records[k] for k in sorted(records)])
     return {"buffer_added": added, "buffer_routes_filled": routed}
+
+# Cover additional gaps between the original 250 NM circles, including the west.
+EXTRA_POINTS = [(38.4, 77.5), (41.7, 82.9), (43.9, 93.5), (39.8, 98.3),
+                (37.5, 112.6), (47.3, 119.7), (23.3, 108.2), (27.8, 114.9)]
+
+
+async def regional_recheck(provider, aircraft, zones):
+    """Bounded second pass. A failed point must not discard earlier observations."""
+    points = [point[:2] for zone in zones if zone.startswith("cn_")
+              for point in RADAR_ZONES[zone]["points"]]
+    samples = []
+    if not points:
+        return samples
+    deadline = asyncio.get_running_loop().time() + 60
+    for lat, lon in dict.fromkeys(EXTRA_POINTS + points):
+        left = deadline - asyncio.get_running_loop().time()
+        if left <= 0:
+            break
+        try:
+            batch = await asyncio.wait_for(provider.lookup_by_point_fi_only(lat, lon, 250, timeout=5), left)
+        except (TimeoutError, asyncio.TimeoutError, httpx.HTTPError):
+            continue
+        rows = []
+        for ac in batch:
+            aircraft.enrich_aircraft(ac)
+            altitude, speed, seen = ac.get("alt_baro"), ac.get("ground_speed"), ac.get("seen_sec")
+            if not (isinstance(altitude, (int, float)) and altitude > 0
+                    and isinstance(speed, (int, float)) and speed > 60
+                    and isinstance(seen, (int, float)) and 0 <= seen < 90):
+                continue
+            rows.append([ac["callsign"], ac["aircraft_icao"], ac["registration"], ac["hex"]])
+        if rows:
+            samples.append((datetime.now(BJT).timestamp(), rows, "adsb_fi"))
+    return samples

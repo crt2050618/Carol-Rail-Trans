@@ -50,15 +50,15 @@ test("429 pauses the primary and retains successful regional reads", async (t) =
       return new Response(null, {status: 429, headers: {"Retry-After": "7200"}});
     }
     assert.ok(url.startsWith("https://opendata.adsb.fi/api/v3/"));
-    if (++regional % 2 === 0) return new Response(null, {status: 403});
+    if (++regional % 2 === 0) return new Response(null, {status: 503});
     return Response.json({now, ac: [aircraft]});
   });
   for (const scheduledTime of [now, now + 240000]) {
     await worker.scheduled({scheduledTime}, env);
     const batch = JSON.parse(store.get(String(Math.floor(scheduledTime / 240000))));
     assert.equal(batch.source, "adsb_fi");
-    assert.equal(batch.rows.length, 1);
+    assert.equal(batch.rows.length, scheduledTime === now ? 3 : 2);
   }
   assert.equal(primary, 1);
-  assert.equal(regional, 4);
+  assert.equal(regional, 10);
 });
