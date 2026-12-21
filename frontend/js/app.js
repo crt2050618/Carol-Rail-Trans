@@ -1284,6 +1284,10 @@
         box.classList.remove("hidden");
         box.innerHTML = `<strong>${esc(res.summary)}</strong>`;
       }
+      if (!res.ok) {
+        showToast(res.summary, "error", 7000);
+        return;
+      }
       showToast(res.summary, "success", 5000);
       updateStatsUI(res.stats);
       await loadWatchlist();

@@ -1,0 +1,172 @@
+"""Offline integration tests. All remotes are disposable local bare repositories."""
+import json
+import os
+import subprocess
+from datetime import date
+
+import pytest
+
+from backend.database import get_conn, init_db, upsert_flight_record
+from backend.services import cloud_sync
+from backend.services.cloud_git import STATUS, SnapshotGit, SyncError, merge_rows
+
+DAY = date.today().isoformat()
+FILE = f"cloud_data/flights/{DAY}.json"
+BASE = {"flight_no": "CA101", "origin": "PEK", "actual_aircraft": "A320", "source": "adsb_lol"}
+
+
+def git(root, *args):
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True,
+                          encoding="utf-8", errors="replace").stdout.strip()
+
+
+def commit(root, rows, hour, extra=False):
+    (root / FILE).parent.mkdir(parents=True, exist_ok=True)
+    (root / FILE).write_text(json.dumps(rows), encoding="utf-8")
+    (root / STATUS).write_text(json.dumps({"last_run_bjt": f"{DAY}T{hour}:00:00+08:00",
+                                          "source_counts": {"adsb_lol": int(hour)}}), encoding="utf-8")
+    if extra:
+        (root / "notes").write_text(hour, encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-m", hour)
+
+
+@pytest.fixture
+def repos(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "NUL" if os.name == "nt" else "/dev/null")
+    remote, pc, cloud = (tmp_path / n for n in ("origin", "pc", "cloud"))
+    git(tmp_path, "init", "--bare", "-b", "main", str(remote))
+    for repo in (pc, cloud):
+        git(tmp_path, "clone", "--no-hardlinks", str(remote), str(repo))
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "test@example.invalid")
+        if repo == pc:
+            commit(pc, [BASE], "10")
+            git(pc, "push", "-u", "origin", "main")
+    monkeypatch.setattr(cloud_sync, "BASE_DIR", pc)
+    monkeypatch.setattr(cloud_sync, "STATUS_PATH", pc / STATUS)
+    monkeypatch.setattr(cloud_sync, "FLIGHTS_DIR", (pc / FILE).parent)
+    monkeypatch.setattr(cloud_sync, "load_settings", lambda: {})
+    return pc, cloud
+
+
+def sync(pc, push=True):
+    db = pc.parent / "test.db"
+    init_db(db)
+    return cloud_sync.sync_cloud_data(True, push, db, (pc / FILE).parent)
+
+
+def assert_clean(pc):
+    assert git(pc, "branch", "--show-current") == "main"
+    assert not git(pc, "status", "--porcelain")
+    for name in ("rebase-merge", "rebase-apply", "aeropattern-sync.lock"):
+        assert not (pc / ".git" / name).exists()
+
+
+def test_rebase_two_commits_and_retry_pending_push(repos):
+    pc, cloud = repos
+    local = [dict(BASE, registration="B-1000"), dict(BASE, origin="SHA")]
+    commit(pc, local, "11")
+    commit(pc, local + [dict(BASE, flight_no="CA102")], "12")
+    commit(cloud, [dict(BASE, destination="HKG"), dict(BASE, flight_no="CA103")], "13")
+    git(cloud, "push")
+    result = sync(pc, False)
+    assert result["ok"], result
+    assert_clean(pc)
+    rows = json.loads((pc / FILE).read_bytes())
+    assert [(r["flight_no"], r["origin"]) for r in rows] == [
+        ("CA101", "PEK"), ("CA101", "SHA"), ("CA102", "PEK"), ("CA103", "PEK")]
+    assert rows[0]["registration"] == "B-1000" and rows[0]["destination"] == "HKG"
+    status = json.loads((pc / STATUS).read_bytes())
+    assert status["today_total_flights"] == status["china_flights_today"] == 4
+    assert status["today_with_route"] == 1 and status["today_route_pct"] == 25
+    assert status["source_counts"] == {"adsb_lol": 13}
+    assert sync(pc)["git_pushed"]
+    assert not sync(pc)["git_pushed"]
+    assert_clean(pc)
+
+
+def test_malformed_conflict_aborts(repos):
+    pc, cloud = repos
+    commit(pc, [BASE, dict(BASE, flight_no="CA102")], "11")
+    before = git(pc, "rev-parse", "HEAD")
+    commit(cloud, [{"bad": True}], "12")
+    git(cloud, "push")
+    result = sync(pc)
+    assert not result["ok"] and "撤销" in result["summary"]
+    assert git(pc, "rev-parse", "HEAD") == before
+    assert_clean(pc)
+
+
+@pytest.mark.parametrize("case", ["staged", "detached", "busy", "outgoing", "untracked", "offline"])
+def test_refuse_unsafe_repo(repos, case):
+    pc, cloud = repos
+    if case == "detached":
+        git(pc, "switch", "--detach")
+    elif case == "busy":
+        (pc / ".git" / "rebase-merge").mkdir()
+    elif case == "outgoing":
+        commit(pc, [BASE], "11", extra=True)
+    elif case == "offline":
+        git(pc, "remote", "set-url", "origin", str(pc.parent / "missing"))
+    elif case == "untracked":
+        (pc / "cloud_data/notes").write_text("keep")
+    else:
+        (pc / "notes").write_text("keep")
+        git(pc, "add", "notes")
+    before = git(pc, "status", "--porcelain", "-b")
+    result = sync(pc)
+    assert not result["ok"] and not result["git_pushed"]
+    assert git(pc, "status", "--porcelain", "-b") == before
+    assert git(cloud, "ls-remote", "origin", "main").startswith(git(cloud, "rev-parse", "HEAD"))
+    if case == "busy":
+        assert (pc / ".git/rebase-merge").exists()
+
+
+def test_no_parallel_sync(repos):
+    pc, _ = repos
+    with SnapshotGit(pc, "git").exclusive():
+        assert "已有同步" in sync(pc)["summary"]
+    assert_clean(pc)
+
+
+def test_priority_and_exact_keys():
+    real = dict(BASE, source="manual_import", actual_aircraft="A333")
+    demo = dict(BASE, source="demo", registration="FAKE")
+    assert merge_rows([demo, BASE], [real]) == [real]
+    assert len(merge_rows([BASE], [dict(BASE, origin="")])) == 2
+
+
+@pytest.mark.parametrize("failure", ["commit", "pull", "push", "race", None])
+def test_export_and_stop_on_error(repos, monkeypatch, failure):
+    pc, cloud = repos
+    db = pc.parent / "test.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        upsert_flight_record(conn, dict(BASE, flight_no="CA222", flight_date=DAY))
+    calls = []
+    original = SnapshotGit.run
+
+    def intercept(self, *args):
+        calls.append(args[0])
+        if failure == "race" and args[0] == "pull" and calls.count("pull") == 2:
+            commit(cloud, [BASE, dict(BASE, flight_no="CA333")], "14")
+            git(cloud, "push")
+        if args[0] == failure and (failure != "pull" or calls.count("pull") == 2):
+            raise SyncError("模拟失败")
+        return original(self, *args)
+
+    monkeypatch.setattr(SnapshotGit, "run", intercept)
+    result = sync(pc)
+    assert result["ok"] == result["git_pushed"] == (failure in (None, "race")), result
+    if failure in ("commit", "pull"):
+        assert "push" not in calls
+    if failure in ("push", "pull"):
+        monkeypatch.setattr(SnapshotGit, "run", original)
+        assert sync(pc)["git_pushed"]
+    if failure != "commit":
+        git(cloud, "pull", "--ff-only")
+        count = 3 if failure == "race" else 2
+        assert len(json.loads((cloud / FILE).read_bytes())) == count
+        assert json.loads((cloud / STATUS).read_bytes())["today_total_flights"] == count
+        assert_clean(pc)

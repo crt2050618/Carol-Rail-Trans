@@ -1,0 +1,205 @@
+"""Guard GitHub snapshot synchronization. Git diagnostics can contain credentials."""
+import json
+import os
+import re
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+
+from backend.database import SOURCE_PRIORITY
+from backend.services.collector import is_china_related
+
+STATUS = "cloud_data/latest_status.json"
+DAILY = re.compile(r"cloud_data/flights/(\d{4}-\d{2}-\d{2})\.json")
+
+
+class SyncError(RuntimeError):
+    pass
+
+
+def read_rows(raw, day):
+    date.fromisoformat(day)
+    rows = json.loads(raw)
+    if not isinstance(rows, list):
+        raise SyncError("航班快照必须是数组")
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("flight_no"), str)
+                or not row["flight_no"].strip() or not isinstance(row.get("origin", ""), str)
+                or row.get("flight_date", day) != day):
+            raise SyncError("航班快照的航班号、日期或始发地无效")
+    return rows
+
+
+def merge_rows(*groups):
+    """Union exact daily keys. Prefer authoritative observations, then newer ones."""
+    def rank(r):
+        return SOURCE_PRIORITY.get(r.get("source"), 2), r.get("captured_at") or ""
+
+    records = {}
+    for rows in groups:
+        for row in rows:
+            key = (row["flight_no"], row.get("origin", ""))
+            records.setdefault(key, []).append(row)
+    result = []
+    for key in sorted(records):
+        candidates = sorted(records[key], key=rank, reverse=True)
+        best = candidates[0].copy()
+        for other in candidates[1:]:
+            if other.get("source") == "demo" and best.get("source") != "demo":
+                continue
+            for field, value in other.items():
+                if field not in best or best[field] in ("", None, "UNKNOWN"):
+                    best[field] = value
+        result.append(best)
+    return result
+
+
+def write_snapshot(path, content):
+    # A failed write must leave the previous snapshot readable.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+    try:
+        temp.write_text(content, encoding="utf-8")
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def save_rows(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":"), sort_keys=True) for r in rows]
+    write_snapshot(path, "[\n" + ",\n".join(lines) + "\n]\n" if rows else "[]\n")
+
+
+def refresh_status(directory, versions=None):
+    path = directory.parent / "latest_status.json"
+    if versions is None:
+        versions = [json.loads(path.read_text(encoding="utf-8"))] if path.exists() else []
+    if any(not isinstance(v, dict) for v in versions):
+        raise SyncError("云端状态文件格式错误")
+    # Preserve per-run telemetry (including source_counts) from the latest collector.
+    status = {}
+    for version in sorted(versions, key=lambda v: v.get("last_run_bjt", "")):
+        status.update(version)
+    files = sorted(p for p in directory.glob("*.json") if DAILY.fullmatch("cloud_data/flights/" + p.name))
+    if not files:
+        raise SyncError("缺少每日航班快照，无法重算状态")
+    daily = files[-1]
+    rows = read_rows(daily.read_bytes(), daily.stem)
+    routed = sum(1 for r in rows if r.get("origin") and r.get("destination"))
+    china = sum(is_china_related(r.get("callsign"), r.get("registration"), r.get("origin"),
+                                 r.get("destination"), icao_hex=r.get("icao_hex")) for r in rows)
+    status.update(today_date=daily.stem, today_total_flights=len(rows), today_with_route=routed,
+                  today_route_pct=round(100 * routed / max(1, len(rows)), 1),
+                  china_flights_today=china, days_stored=len(files))
+    write_snapshot(path, json.dumps(status, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+class SnapshotGit:
+    def __init__(self, root, exe):
+        self.root = root
+        self.exe = exe
+
+    def run(self, *args):
+        try:
+            p = subprocess.run([self.exe, *args], cwd=self.root, capture_output=True, timeout=60,
+                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SyncError(f"Git {args[0]} 无法运行或超时") from exc
+        if p.returncode:
+            raise SyncError(f"Git {args[0]} 失败，请检查仓库、网络和登录状态")
+        return p.stdout.decode("utf-8").rstrip("\r\n")
+
+    @contextmanager
+    def exclusive(self):
+        self.gitdir = Path(self.run("rev-parse", "--absolute-git-dir"))
+        lock = self.gitdir / "aeropattern-sync.lock"
+        try:
+            lock.mkdir()
+        except FileExistsError:
+            raise SyncError("已有同步任务运行，请稍后重试或检查 .git/aeropattern-sync.lock")
+        try:
+            yield
+        finally:
+            lock.rmdir()
+
+    def rebasing(self):
+        return any((self.gitdir / name).exists() for name in ("rebase-merge", "rebase-apply"))
+
+    def check(self):
+        if self.rebasing() or any((self.gitdir / n).exists() for n in
+                                 ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")):
+            raise SyncError("仓库有未完成的 Git 操作，请先处理")
+        if self.run("branch", "--show-current") != "main":
+            raise SyncError("自动同步仅支持 main 分支")
+        if self.run("status", "--porcelain", "-uno") or self.run("ls-files", "--others", "--exclude-standard", "--", "cloud_data"):
+            raise SyncError("存在未提交的改动，请先提交或暂存到 stash 再同步")
+
+    def check_outgoing(self):
+        paths = self.run("log", "--format=", "--name-only", "origin/main..HEAD").splitlines()
+        if any(p and p != STATUS and not DAILY.fullmatch(p) for p in paths):
+            raise SyncError("本地有未推送的非快照提交，已阻止自动推送")
+        return bool(paths)
+
+    def resolve(self):
+        conflicts = self.run("diff", "--name-only", "--diff-filter=U", "-z").rstrip("\0").split("\0")
+        if any(p != STATUS and not DAILY.fullmatch(p) for p in conflicts):
+            raise SyncError("存在非快照冲突或没有可自动合并的文件")
+        versions = None
+        for path in conflicts:
+            # Missing stages indicate a deletion. Never resurrect an expired file.
+            sides = [self.run("show", f":{stage}:{path}") for stage in (2, 3)]
+            if path == STATUS:
+                versions = [json.loads(s) for s in sides]
+            else:
+                day = DAILY.fullmatch(path)[1]
+                save_rows(self.root / path, merge_rows(*(read_rows(s, day) for s in sides)))
+        refresh_status(self.root / "cloud_data/flights", versions)
+        self.run("add", "--", *sorted(set(conflicts) | {STATUS}))
+
+    def pull(self):
+        self.check()
+        self.run("fetch", "origin", "main")
+        pending = self.check_outgoing()
+        before = self.run("rev-parse", "HEAD") if pending else None
+        try:
+            command = ("pull", "--rebase", "--no-autostash", "origin", "main")
+            while True:
+                try:
+                    self.run(*command)
+                    break
+                except SyncError:
+                    if not self.rebasing():
+                        raise
+                self.resolve()
+                command = ("rebase", "--continue")
+            self.check()
+            # Git can combine disjoint line edits without noticing stale totals.
+            if pending and before != self.run("rev-parse", "HEAD") and self.check_outgoing():
+                refresh_status(self.root / "cloud_data/flights")
+                if self.run("diff", "--name-only", "--", STATUS):
+                    self.run("commit", "--only", "-m", "chore(sync): refresh rebased totals", "--", STATUS)
+        except Exception as exc:
+            if self.rebasing():
+                try:
+                    self.run("rebase", "--abort")
+                except SyncError:
+                    raise SyncError("自动回退失败，请检查 git status 和 git rebase --abort") from exc
+                reason = str(exc) if isinstance(exc, SyncError) else "快照内容无效"
+                raise SyncError(f"{reason}，已撤销本次变基") from exc
+            raise
+
+    def publish(self, paths):
+        if paths:
+            self.run("add", "--", *paths)
+            if self.run("diff", "--cached", "--name-only", "--", *paths):
+                self.run("commit", "--only", "-m", "chore(sync): merge PC flight snapshots", "--", *paths)
+            self.pull()
+        self.check()
+        if not self.check_outgoing():
+            return False
+        head = self.run("rev-parse", "HEAD")
+        self.run("push", "origin", f"{head}:refs/heads/main")
+        return True
