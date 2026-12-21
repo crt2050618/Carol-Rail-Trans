@@ -159,7 +159,7 @@ function defaultVault() {
     providers: {
       deepseek: { api_key: "", base_url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
       qwen: { api_key: "", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
-      gemini: { api_key: "", base_url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash" },
+      gemini: { api_key: "", base_url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-3.5-flash" },
     },
   };
 }

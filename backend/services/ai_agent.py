@@ -124,7 +124,7 @@ async def _call_gemini_native(
 ) -> str:
     base_url = (provider_cfg.get("base_url") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
     api_key = (provider_cfg.get("api_key") or "").strip()
-    model = (provider_cfg.get("model") or "gemini-2.5-flash").strip()
+    model = (provider_cfg.get("model") or "gemini-3.5-flash").strip()
     if not api_key:
         raise RuntimeError("未配置 Gemini API Key")
 

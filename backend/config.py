@@ -69,7 +69,7 @@ def default_settings() -> dict[str, Any]:
                     "base_url": os.getenv(
                         "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"
                     ),
-                    "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                    "model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash"),
                     "supports_vision": True,
                 },
             },
