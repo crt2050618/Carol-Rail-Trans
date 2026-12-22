@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-22 — Duplicate flight legs
+
+- Run `.\.venv\Scripts\python.exe dedupe_flights.py` to audit SQLite and daily snapshots. Add `--apply` to back up affected stores under ignored `data/dedupe/` and repair. Pull before editing snapshots.
+- Match complete date, IATA-normalized number (ignore numeric padding, retain suffix), origin and destination. Keep incomplete routes separate. Prefer source priority, usable aircraft, registration and newer evidence. The radar callsign is preserved. SQLite upserts, collector, archive, snapshot writes, sync and Pages use the comparison.
+- Removed 318 / 74 / 4 extra records on Dec 20 / 21 / 22 respectively in each store. Verified all distinct leg keys survived, SQLite quick_check OK, second audit clean, Pages built, 36 tests passed.
+
 ## Live Infrastructure Snapshot
 
 | Component | Endpoint / Identifier | Notes |

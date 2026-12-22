@@ -8,6 +8,7 @@ plus mobile-first dual-theme PWA assets and vendored ECharts.
 from __future__ import annotations
 
 import json
+from backend.flight_dedupe import deduplicate
 import re
 import shutil
 from collections import Counter
@@ -93,9 +94,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         if not isinstance(rows, list):
             continue
         dates_included.append(p.stem)
-        for r in rows:
-            if not isinstance(r, dict):
-                continue
+        for r in deduplicate((r for r in rows if isinstance(r, dict)), p.stem):
             fn = (r.get("flight_no") or "").strip().upper()
             fdate = (r.get("flight_date") or p.stem).strip()[:10]
             ac = (r.get("actual_aircraft") or "").strip().upper()

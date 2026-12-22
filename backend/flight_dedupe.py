@@ -1,0 +1,48 @@
+"""Shared comparison for daily snapshots, Pages and local cleanup."""
+from backend.aviation_ref import flight_identity, normalize_flight_no
+from backend.database import SOURCE_PRIORITY
+
+
+def leg_key(row, day=""):
+    date = row.get("flight_date") or day
+    number = flight_identity(row.get("flight_no"))
+    origin = (row.get("origin") or "").strip().upper()
+    dest = (row.get("destination") or "").strip().upper()
+    if date and number and origin and dest:
+        return date, number, origin, dest
+
+
+def rank(row):
+    return (SOURCE_PRIORITY.get(row.get("source"), 2),
+            row.get("actual_aircraft") not in (None, "", "UNKNOWN"),
+            bool(row.get("registration")),
+            row.get("captured_at") or row.get("updated_at") or "",
+            row["flight_no"])
+
+
+def combine(group):
+    ordered = sorted(group, key=rank, reverse=True)
+    best = ordered[0].copy()
+    # Keep an existing spelling so another leg's database key cannot collide.
+    names = [r["flight_no"] for r in group]
+    best["flight_no"] = min(names, key=lambda n: (n != normalize_flight_no(n), len(n), n))
+    for other in ordered[1:]:
+        if other.get("source") == "demo":
+            continue
+        for field in ("dep_time_sched", "arr_time_sched", "scheduled_aircraft", "notes"):
+            if not best.get(field) and other.get(field):
+                best[field] = other[field]
+        # Never attach another aircraft's transponder or registration.
+        if best.get("actual_aircraft") == other.get("actual_aircraft"):
+            for field, partner in (("registration", "icao_hex"), ("icao_hex", "registration")):
+                if (not best.get(field) and other.get(field)
+                        and (not best.get(partner) or best[partner] == other.get(partner))):
+                    best[field] = other[field]
+    return best
+
+
+def deduplicate(rows, day=""):
+    groups = {}
+    for i, row in enumerate(rows):
+        groups.setdefault(leg_key(row, day) or i, []).append(row)
+    return [combine(group) if len(group) > 1 else group[0] for group in groups.values()]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from backend.flight_dedupe import deduplicate
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -439,7 +440,7 @@ async def run_cloud_collection() -> dict[str, Any]:
     airport_rows = await airport_feed.fetch(now_bjt, airports)
     airport_added = airport_feed.fill(by_key, airport_rows)
     buffer_stats.update(tpe_completed=len(airport_rows), tpe_added=airport_added)
-    sorted_rows = sorted(by_key.values(), key=lambda r: (r["flight_no"], r.get("origin", "")))
+    sorted_rows = sorted(deduplicate(by_key.values()), key=lambda r: (r["flight_no"], r.get("origin", "")))
     today_with_route = sum(1 for r in sorted_rows if r.get("origin") and r.get("destination"))
     china_flights_today = sum(
         1

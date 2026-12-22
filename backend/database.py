@@ -10,6 +10,7 @@ from typing import Any, Iterator
 
 from backend.aviation_ref import (
     extract_airline_iata,
+    flight_identity,
     flight_no_to_callsign,
     get_aircraft_info,
     get_airline_info,
@@ -202,6 +203,17 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
     status = rec.get("status") or "landed"
     confidence = float(rec.get("confidence", 1.0))
     now = now_iso()
+
+    # Use the route/date index. Never infer aliases from an incomplete leg.
+    if origin and destination:
+        identity = flight_identity(flight_no)
+        for (candidate,) in conn.execute(
+            "SELECT flight_no FROM flight_records WHERE origin=? AND destination=? AND flight_date=?",
+            (origin, destination, flight_date),
+        ):
+            if flight_identity(candidate) == identity:
+                flight_no = candidate
+                break
 
     existing = conn.execute(
         """

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from backend.flight_dedupe import deduplicate, leg_key
 import re
 import shutil
 import subprocess
@@ -200,6 +201,7 @@ def _export_local_real_flights_to_cloud_files(
         known = {key[0] for key in by_key}
         if automatic:
             from collections import Counter
+            known_routes = {leg_key(r, d_str) for r in existing}
             legs = Counter(row["flight_no"] for row in rows)
         changed = False
         for r in rows:
@@ -209,7 +211,7 @@ def _export_local_real_flights_to_cloud_files(
             key = (fn, ori)
             ex = by_key.get(key)
             if automatic:
-                if ex or (not ori and fn in known):
+                if ex or (not ori and fn in known) or (ori and dst and leg_key(r) in known_routes):
                     continue
                 unknown = by_key.get((fn, ""))
                 if unknown:
@@ -309,7 +311,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
             for p in daily_paths:
                 if cutoff_str and re.match(r"^\d{4}-\d{2}-\d{2}$", p.stem) and p.stem < cutoff_str:
                     continue
-                rows = read_rows(p.read_bytes(), p.stem)
+                rows = deduplicate(read_rows(p.read_bytes(), p.stem), p.stem)
                 files_read += 1
                 if automatic:
                     local = {(r[0], r[1]): tuple(r[2:]) for r in conn.execute(

@@ -1,5 +1,6 @@
 """Guard GitHub snapshot synchronization. Git diagnostics can contain credentials."""
 import json
+from backend.flight_dedupe import deduplicate
 import os
 import re
 import subprocess
@@ -69,6 +70,7 @@ def write_snapshot(path, content):
 
 def save_rows(path, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
+    rows = deduplicate(rows)
     lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":"), sort_keys=True) for r in rows]
     write_snapshot(path, "[\n" + ",\n".join(lines) + "\n]\n" if rows else "[]\n")
 

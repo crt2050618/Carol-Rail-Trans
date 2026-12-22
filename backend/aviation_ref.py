@@ -406,6 +406,14 @@ def normalize_flight_no(raw: str) -> str:
     return cleaned
 
 
+def flight_identity(raw: str) -> str:
+    """Compare IATA/ICAO aliases without changing radar callsigns or suffixes."""
+    number = normalize_flight_no(raw)
+    if number.isdigit():
+        return number
+    return re.sub(r"^([A-Z0-9]{2})0+(?=[0-9]+[A-Z]?$)", r"\1", number)
+
+
 def flight_no_to_callsign(flight_no: str) -> str:
     """Convert IATA flight number 'MU5101' -> ICAO callsign 'CES5101'."""
     norm = normalize_flight_no(flight_no)

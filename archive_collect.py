@@ -2,6 +2,7 @@
 import asyncio
 import gzip
 import json
+from backend.flight_dedupe import deduplicate
 import re
 import subprocess
 import tarfile
@@ -138,7 +139,7 @@ def merge(rows, candidates, day):
         if r["flight_date"] == day and key not in keys and (key[0], "") not in keys:
             result.append(r)
             keys.add(key)
-    return sorted(result, key=lambda r: (r["flight_no"], r["origin"]))
+    return sorted(deduplicate(result), key=lambda r: (r["flight_no"], r["origin"]))
 
 
 def report(day, before, after, airports, reference):
