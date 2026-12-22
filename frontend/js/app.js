@@ -20,6 +20,8 @@
     bindEvents();
     await loadSettingsAndMeta();
     await loadAuthStatus();
+    setInterval(refreshAfterSync, 60000);
+    document.addEventListener("visibilitychange", refreshAfterSync);
     const [flightsData] = await Promise.all([
       loadPopularFlights(),
       loadPopularRoutes(),
@@ -36,6 +38,28 @@
           <p>点击右上角「🌐 实时扫频抓真数据」即可立刻从免费 ADS-B 雷达抓取当前真实在飞航班！</p>
         </div>`;
     }
+  }
+
+  let lastSyncCheck = "";
+  async function refreshAfterSync() {
+    if (document.hidden) return;
+    try {
+      const res = await fetch("/api/watchlist/cloud-status", { cache: "no-store" });
+      if (!res.ok) return;
+      const sync = (await res.json()).auto_sync;
+      if (!sync?.checked || sync.checked === lastSyncCheck) return;
+      lastSyncCheck = sync.checked;
+      if (state.activeTab === "collect") await loadWatchlist();
+      if (!sync.ok) return;
+      await Promise.all([refreshStatsPill(), loadPopularFlights(), loadPopularRoutes()]);
+      if (document.activeElement?.matches("input,textarea,select")) return;
+      if (state.activeTab === "flight" && state.currentFlight &&
+          document.getElementById("flightInput").value === state.currentFlight) {
+        await searchFlight(state.currentFlight);
+      } else if (state.activeTab === "route" && document.getElementById("routeAiBox").classList.contains("hidden")) {
+        await runRouteCompare();
+      }
+    } catch { /* Retry on the next check after the local server becomes available. */ }
   }
 
   function bindEvents() {
@@ -1230,7 +1254,11 @@
         const runInfo = ls.last_run_bjt
           ? `最近云端快照：${esc(ls.last_run_bjt.replace("T", " ").slice(0, 19))} · 当日累计 ${ls.today_total_flights || 0} 班 · 已存 ${cs.daily_files_count} 天`
           : `本地已有 ${cs.daily_files_count} 天云端快照文件`;
-        csBanner.innerHTML = `${remoteTag} <span class="muted">${runInfo}</span>`;
+        const auto = cs.auto_sync;
+        const autoInfo = auto?.checked
+          ? `<div class="mt-6"><span class="badge ${auto.ok ? "badge-real" : "badge-gold"}">${auto.ok ? "自动同步成功" : "自动同步待重试"}</span> ${esc(auto.checked.slice(5, 16).replace("T", " "))} · ${esc(auto.summary)}</div>`
+          : "";
+        csBanner.innerHTML = `${remoteTag} <span class="muted">${runInfo}</span>${autoInfo}`;
       }
 
       const logsEl = document.getElementById("collectLogsList");

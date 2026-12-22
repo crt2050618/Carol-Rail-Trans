@@ -105,6 +105,7 @@ class SnapshotGit:
     def run(self, *args):
         try:
             p = subprocess.run([self.exe, *args], cwd=self.root, capture_output=True, timeout=60,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SyncError(f"Git {args[0]} 无法运行或超时") from exc

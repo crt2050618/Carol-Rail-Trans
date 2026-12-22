@@ -67,11 +67,16 @@
 
 - [x] **Scrollable route rankings** — Both editions use `frontend/js/route-ranking.js`, copied into Pages by build_pages.py. All flights remain selectable via horizontal drag, touch swipe, the range control or group buttons. Verified 129 SHA/PEK entries at desktop and phone widths in Edge, including final rank and resizing. Pages build and 33 pytest tests passed.
 
+- [x] **Desktop unattended two-way sync** (2026-12-22)
+  - Installed `AeroPattern_AutoSync` with `install_auto_sync.bat`. Runs `auto_sync.py` at user logon and every ten minutes, battery allowed, no resident process. Remove with `uninstall_auto_sync.bat`. Cloud collection continues independently while PC is off.
+  - Isolated sparse Git checkout and heartbeat under ignored `data/auto_sync/`. Automatic export limits new records to radar and airport feeds, excluding manual, vision, commercial and demo records. Existing manual sync remains separate. The desktop checks status every minute when visible.
+  - First run imported 13,362 and published 49. A second pass filled 8 uniquely matched routes. Incremental run imported 204 more. Compared the live Pages bundle at 12:48:59 BJT against SQLite by date, flight, origin, destination and aircraft type, all 48,731 matched. Desktop restarted and HTTP 200 verified. Totals may differ between cycles or for private imports.
+
 ## Verified Baseline
 
 - Desktop cache fix: Edge requests at 18:47/18:48 checked the route helper but skipped charts.js. The desktop HTML now requests both with the same `?v=8486a25` suffix. Bump both URLs together when changing either file. Verified both HTTP 200 from the running desktop service.
 
-- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`33 passed, 1 warning`**
+- **Unit tests**: `.\.venv\Scripts\python.exe -m pytest -q` → **`34 passed, 1 warning`**
   - 2 archive/airport regression tests and 5 radar replay tests plus 3 independent Worker tests via `node.exe --test tests/radar_worker.test.mjs`. No Node build required.
   - 15 new offline Git cases in tests/test_cloud_git.py require Git on PATH. Existing Starlette TestClient deprecation warning remains.
   - Note: `test_account_auth_rules_and_uniqueness` is monkeypatched to isolate from the live Cloudflare Worker and local `data/settings.json`.

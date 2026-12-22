@@ -14,6 +14,7 @@ from backend.aviation_ref import (
     extract_airline_iata,
     get_airline_info,
     normalize_flight_no,
+    normalize_registration,
 )
 from backend.config import BASE_DIR, load_settings
 from backend.database import (
@@ -78,11 +79,20 @@ def get_cloud_status() -> dict[str, Any]:
         except Exception:
             latest_status = {}
 
+    auto = {}
+    try:
+        auto = json.loads((BASE_DIR / "data/auto_sync/status.json").read_bytes())
+        if auto.get("last_run_bjt", "") > latest_status.get("last_run_bjt", ""):
+            latest_status = {**latest_status, "last_run_bjt": auto["last_run_bjt"],
+                             "today_total_flights": auto["today_total_flights"]}
+    except (OSError, ValueError, KeyError):
+        pass
     daily_files = sorted(FLIGHTS_DIR.glob("*.json")) if FLIGHTS_DIR.exists() else []
     return {
         "has_git_remote": bool(remote_url),
         "remote_url": remote_url,
-        "daily_files_count": len(daily_files),
+        "auto_sync": auto,
+        "daily_files_count": auto.get("days_stored", len(daily_files)),
         "date_range": {
             "from": daily_files[0].stem if daily_files else "",
             "to": daily_files[-1].stem if daily_files else "",
@@ -149,6 +159,7 @@ def _export_local_real_flights_to_cloud_files(
     retention_days: int,
     db_path: Path = DB_PATH,
     flights_dir: Path = FLIGHTS_DIR,
+    *, automatic=False,
 ) -> tuple[int, list[str]]:
     """Merge local SQLite real flights back into cloud_data/flights/YYYY-MM-DD.json so PC & Phone stay 100% synced."""
     cutoff_str = (date.today() - timedelta(days=retention_days)).isoformat() if retention_days > 0 else ""
@@ -165,6 +176,10 @@ def _export_local_real_flights_to_cloud_files(
         if cutoff_str:
             sql += " AND f.flight_date >= ?"
             params.append(cutoff_str)
+        if automatic:
+            sql += """ AND f.source IN ('adsb_lol','adsb_fi','opensky','airplanes_live','airport_tpe')
+                       AND f.actual_aircraft NOT IN ('','UNKNOWN') AND f.flight_date <= ?"""
+            params.append(date.today().isoformat())
         local_rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
 
     by_date: dict[str, list[dict[str, Any]]] = {}
@@ -182,6 +197,10 @@ def _export_local_real_flights_to_cloud_files(
         existing = read_rows(fpath.read_bytes(), d_str) if fpath.exists() else []
         by_key = {(r["flight_no"], r.get("origin", "")): r for r in merge_rows(existing)}
 
+        known = {key[0] for key in by_key}
+        if automatic:
+            from collections import Counter
+            legs = Counter(row["flight_no"] for row in rows)
         changed = False
         for r in rows:
             fn = r["flight_no"]
@@ -189,6 +208,19 @@ def _export_local_real_flights_to_cloud_files(
             dst = (r.get("destination") or "").upper()
             key = (fn, ori)
             ex = by_key.get(key)
+            if automatic:
+                if ex or (not ori and fn in known):
+                    continue
+                unknown = by_key.get((fn, ""))
+                if unknown:
+                    if (legs[fn] == 1 and dst and unknown.get("destination") in ("", None, dst)
+                            and unknown.get("source") == r["source"]
+                            and unknown.get("actual_aircraft") == r["actual_aircraft"]
+                            and normalize_registration(unknown.get("registration")) == r["registration"]):
+                        by_key.pop((fn, ""))
+                        by_key[key] = dict(unknown, origin=ori, destination=dst)
+                        changed = True
+                    continue
 
             aiata = (r.get("airline_iata") or extract_airline_iata(fn)).upper()
             merged = {
@@ -218,6 +250,14 @@ def _export_local_real_flights_to_cloud_files(
 
     if paths:
         refresh_status(flights_dir)
+        if automatic:
+            from radar_buffer import automatic_counts, mainland_airports
+            path = flights_dir.parent / "latest_status.json"
+            status = json.loads(path.read_bytes())
+            day = status["today_date"]
+            airports = mainland_airports(BASE_DIR / "data/vrs_cache/airports.csv")
+            status.update(automatic_counts(read_rows((flights_dir / (day + ".json")).read_bytes(), day), airports))
+            path.write_text(json.dumps(status, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         paths.append(STATUS)
     return added_to_cloud, paths
 
@@ -252,7 +292,7 @@ def sync_cloud_data(
                 "git_message": reason, "summary": f"同步未完成：{reason}"}
 
 
-def _sync_snapshots(db_path, flights_dir, git=None, push_git=False):
+def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic=False):
     git_pushed = False
     git_message = "已从 GitHub 拉取最新云端快照。" if git else "仅导入本地快照。"
     retention_days = int(load_settings().get("collector", {}).get("retention_days", 30))
@@ -271,7 +311,18 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False):
                     continue
                 rows = read_rows(p.read_bytes(), p.stem)
                 files_read += 1
+                if automatic:
+                    local = {(r[0], r[1]): tuple(r[2:]) for r in conn.execute(
+                        "SELECT flight_no,origin,destination,actual_aircraft,registration,source "
+                        "FROM flight_records WHERE flight_date=?", (p.stem,))}
                 for row in rows:
+                    if automatic:
+                        key = (row["flight_no"], row.get("origin", ""))
+                        prev = local.get(key)
+                        if prev and prev == (row.get("destination", ""), row.get("actual_aircraft", ""),
+                                             normalize_registration(row.get("registration")), row.get("source")):
+                            skipped += 1
+                            continue
                     reg = (row.get("registration") or "").strip()
                     if reg:
                         upsert_aircraft_fleet(
@@ -314,7 +365,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False):
     if push_git:
         git.check()
         pushed_added, paths = _export_local_real_flights_to_cloud_files(
-            retention_days, db_path=db_path, flights_dir=flights_dir)
+            retention_days, db_path=db_path, flights_dir=flights_dir, automatic=automatic)
         git_pushed = git.publish(paths)
         git_message += " 快照已推送。" if git_pushed else " 没有待推送的快照。"
 

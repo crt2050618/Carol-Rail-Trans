@@ -194,3 +194,24 @@ def test_cloud_publisher_preserves_racing_data(repos):
     git(cloud, "pull", "--ff-only")
     assert len(json.loads((cloud / FILE).read_bytes())) == 3
     assert_clean(pc)
+
+
+def test_background_sync_uses_separate_checkout_and_only_auto_sources(repos):
+    from auto_sync import synchronize
+    pc, cloud = repos
+    home, db = pc.parent / "auto", pc.parent / "auto.db"
+    remote = str(pc.parent / "origin")
+    init_db(db)
+    (pc / "notes").write_text("local changes")
+    git(pc, "add", "notes")
+    with get_conn(db) as conn:
+        for i, source in enumerate(["adsb_fi", "demo", "manual_import", "ai_vision_import", "fr24"]):
+            upsert_flight_record(conn, dict(BASE, flight_no=f"CA22{i}", flight_date=DAY, source=source))
+    assert synchronize(home, remote, db)["ok"]
+    git(cloud, "pull", "--ff-only")
+    assert {r["flight_no"] for r in json.loads((cloud / FILE).read_bytes())} == {"CA101", "CA220"}
+    head = git(cloud, "rev-parse", "HEAD")
+    assert head.startswith(synchronize(home, remote, db)["revision"])
+    assert git(pc, "diff", "--cached", "--name-only") == "notes"
+    with get_conn(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0] == 6
