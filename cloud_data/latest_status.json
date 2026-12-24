@@ -8,16 +8,16 @@
   "buffer_probe": true,
   "buffer_routes_filled": 0,
   "buffer_samples_read": 0,
-  "china_flights_today": 874,
+  "china_flights_today": 916,
   "days_stored": 6,
-  "domestic_auto_today": 210,
-  "last_run_bjt": "2026-12-25T01:25:28+08:00",
-  "mainland_auto_today": 626,
+  "domestic_auto_today": 221,
+  "last_run_bjt": "2026-12-25T01:35:27+08:00",
+  "mainland_auto_today": 658,
   "radar_health": {
     "alerts": [
-      "airplanes_live: no qualifying data for 68 runs",
-      "airport_tpe: no qualifying data for 30 runs",
-      "buffer: no qualifying data for 68 runs"
+      "airplanes_live: no qualifying data for 69 runs",
+      "airport_tpe: no qualifying data for 31 runs",
+      "buffer: no qualifying data for 69 runs"
     ],
     "archive_added": 115,
     "archive_day": "2026-12-23",
@@ -30,8 +30,8 @@
       2,
       2,
       2,
-      2,
       25,
+      2,
       2,
       2,
       2
@@ -40,83 +40,83 @@
     "sources": {
       "adsb_fi": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-25T01:25:28+08:00",
-        "received": 2521,
-        "stored_today": 1016
+        "last_seen_bjt": "2026-12-25T01:35:27+08:00",
+        "received": 2660,
+        "stored_today": 1088
       },
       "adsb_lol": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-25T01:25:28+08:00",
-        "received": 5477,
-        "stored_today": 565
+        "last_seen_bjt": "2026-12-25T01:35:27+08:00",
+        "received": 5423,
+        "stored_today": 584
       },
       "airplanes_live": {
-        "empty_runs": 68,
+        "empty_runs": 69,
         "last_seen_bjt": null,
         "received": 0,
         "stored_today": 0
       },
       "airport_tpe": {
-        "empty_runs": 30,
+        "empty_runs": 31,
         "last_seen_bjt": "2026-12-24T20:23:01+08:00",
         "received": 0,
         "stored_today": 0
       },
       "buffer": {
-        "empty_runs": 68,
+        "empty_runs": 69,
         "last_seen_bjt": null,
         "received": 0
       },
       "opensky": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-25T01:25:28+08:00",
-        "received": 311,
-        "stored_today": 512
+        "last_seen_bjt": "2026-12-25T01:35:27+08:00",
+        "received": 298,
+        "stored_today": 542
       }
     }
   },
-  "regional_recheck_added": 1,
-  "regional_recheck_hits": 15,
+  "regional_recheck_added": 0,
+  "regional_recheck_hits": 17,
   "removed_old_files": [],
   "retention_days": 30,
-  "route_cache_size": 3937,
+  "route_cache_size": 3941,
   "source_counts": {
-    "adsb_fi": 1541,
-    "adsb_lol": 185,
-    "opensky": 217
+    "adsb_fi": 1614,
+    "adsb_lol": 162,
+    "opensky": 216
   },
   "tar1090_loaded": 600621,
-  "this_run_inserted": 114,
-  "this_run_routes_matched": 668,
-  "this_run_spotted": 701,
-  "this_run_updated": 587,
+  "this_run_inserted": 121,
+  "this_run_routes_matched": 679,
+  "this_run_spotted": 714,
+  "this_run_updated": 593,
   "this_run_watchlist_hits": 0,
   "today_date": "2026-12-25",
-  "today_route_pct": 95.7,
-  "today_total_flights": 2093,
-  "today_with_route": 2003,
+  "today_route_pct": 95.8,
+  "today_total_flights": 2214,
+  "today_with_route": 2121,
   "tpe_added": 0,
   "tpe_completed": 0,
   "trigger": "workflow_dispatch",
   "vrs_routes_loaded": 632587,
   "zone_counts": {
-    "americas_oceania": 595,
-    "asia_hubs": 70,
+    "americas_oceania": 614,
+    "asia_hubs": 75,
     "cn_central": 0,
-    "cn_east": 0,
+    "cn_east": 1,
     "cn_farwest": 0,
-    "cn_fujian": 15,
-    "cn_global_fleet": 185,
-    "cn_hainan": 5,
+    "cn_fujian": 14,
+    "cn_global_fleet": 162,
+    "cn_hainan": 7,
     "cn_north": 3,
     "cn_northeast": 0,
     "cn_northwest": 1,
-    "cn_opensky": 217,
-    "cn_shandong": 0,
-    "cn_south": 13,
-    "cn_taiwan": 1,
+    "cn_opensky": 216,
+    "cn_shandong": 1,
+    "cn_south": 14,
+    "cn_taiwan": 0,
     "cn_west": 1,
-    "europe_hubs": 657,
-    "mideast_hubs": 180
+    "europe_hubs": 651,
+    "mideast_hubs": 232
   }
 }
