@@ -29,7 +29,6 @@
   const state = {
     bundle: null,
     records: [], // decoded objects
-    flightFilter: "all",
     activeTab: "flight",
     currentFlight: "",
     currentReg: "",
@@ -206,7 +205,6 @@
 
       showFreshness();
       populateDatalists();
-      renderHotFlights();
       renderHotRoutes();
       renderLiveryGallery();
       renderRecentRegs();
@@ -215,7 +213,7 @@
 
       if (background && state.activeTab === "route") renderRouteCompare();
       if (background && state.activeTab === "aircraft" && state.currentReg) renderReg(state.currentReg);
-      const firstFlight = state.currentFlight || getFilteredFlights()[0]?.flight_no || state.records[0]?.flight_no;
+      const firstFlight = state.currentFlight || AeroLibrary.latest() || getFilteredFlights()[0]?.flight_no || state.records[0]?.flight_no;
       if (firstFlight) renderFlight(firstFlight);
       else document.getElementById("flightResultArea").innerHTML = `<div class="card empty-box">云端尚在首次积累数据，稍后刷新查看。</div>`;
     } catch (err) {
@@ -260,9 +258,6 @@
       if (!item.origin && r.origin) { item.origin = r.origin; item.destination = r.destination; }
     }
     let arr = [...map.values()];
-    if (state.flightFilter === "cn") arr = arr.filter((x) => CN_AIRLINES.has(x.airline));
-    if (state.flightFilter === "widebody") arr = arr.filter((x) => x.wb > 0);
-    if (state.flightFilter === "with_route") arr = arr.filter((x) => x.origin && x.destination);
 
     arr.sort((a, b) => {
       const aTier = cnRouteTier(a.origin, a.destination);
@@ -272,28 +267,6 @@
       return bScore - aScore || a.flight_no.localeCompare(b.flight_no);
     });
     return arr;
-  }
-
-  function renderHotFlights() {
-    const arr = getFilteredFlights().slice(0, 24);
-    const wrap = document.getElementById("hotFlightsWrap");
-    if (!arr.length) {
-      wrap.innerHTML = `<span class="text-xs muted">该筛选下暂无记录</span>`;
-      return;
-    }
-    wrap.innerHTML = arr
-      .map((f) => {
-        const wbPct = Math.round((f.wb * 100) / f.count);
-        const rt = f.origin && f.destination ? ` ${f.origin}-${f.destination}` : "";
-        return `<button class="pill mono" data-fn="${esc(f.flight_no)}" type="button">
-          <strong>${esc(f.flight_no)}</strong><span class="muted">${esc(rt)}</span>
-          ${wbPct >= 50 ? ` <span style="color:var(--emerald)">${esc(f.latestAc)}</span>` : ""}
-        </button>`;
-      })
-      .join("");
-    wrap.querySelectorAll("[data-fn]").forEach((b) =>
-      b.addEventListener("click", () => renderFlight(b.dataset.fn))
-    );
   }
 
   function analyzeFlightLocal(flightNo, days) {
@@ -384,9 +357,10 @@
     };
   }
 
-  function renderFlight(flightNo) {
+  function renderFlight(flightNo, record = false) {
     const fn = (flightNo || "").trim().toUpperCase();
     if (!fn) return;
+    if (record) AeroLibrary.remember(fn);
     state.currentFlight = fn;
     document.getElementById("flightInput").value = fn;
     const days = Number(document.getElementById("flightDays").value || 30);
@@ -397,7 +371,7 @@
       area.innerHTML = `
         <div class="card empty-box">
           <h3>云端近 ${days} 天暂未捕获 ${esc(fn)}</h3>
-          <p class="text-sm">可能该航班在云端每 2 小时扫频时点未处于空中，或暂未覆盖该区域接收站。可点击上方热门标签，或去外部雷达查看：</p>
+          <p class="text-sm">可能是采集时段或接收站覆盖有限。可调整统计窗口，或去外部雷达查看。</p>
           <div class="btn-row" style="justify-content:center; margin-top:10px;">
             <a class="ext-link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(fn.toLowerCase())}" target="_blank" rel="noopener">🌐 FR24 查 ${esc(fn)}</a>
             <a class="ext-link" href="https://www.flightera.net/en/flight/${encodeURIComponent(fn)}" target="_blank" rel="noopener">📊 Flightera 历史</a>
@@ -726,7 +700,7 @@
     area.querySelectorAll("[data-jump-fn]").forEach((b) =>
       b.addEventListener("click", () => {
         switchTab("flight");
-        renderFlight(b.dataset.jumpFn);
+        renderFlight(b.dataset.jumpFn, true);
       })
     );
 
@@ -830,7 +804,7 @@
     area.querySelectorAll("[data-jump-fn]").forEach((b) =>
       b.addEventListener("click", () => {
         switchTab("flight");
-        renderFlight(b.dataset.jumpFn);
+        renderFlight(b.dataset.jumpFn, true);
       })
     );
   }
@@ -1061,15 +1035,24 @@
   // ==================== Navigation & Init ====================
   function switchTab(tab) {
     state.activeTab = tab;
+    if (tab === "liveries") AeroLibrary.open();
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab}`));
     if (tab === "route") renderRouteCompare();
-    if (tab === "aircraft" && !state.currentReg) renderReg("B-2001");
+    if (tab === "aircraft" && !state.currentReg) renderReg("B-2002");
     if (tab === "cloud") renderCloudOverview();
     setTimeout(resizeCharts, 40);
   }
 
   function init() {
+    AeroLibrary.init(fn => renderFlight(fn, true), reg => {
+      state.currentReg = reg; switchTab("aircraft"); renderReg(reg);
+      window.scrollTo(0, 0);
+    });
+    document.getElementById("openArchive").onclick = () => {
+      switchTab("liveries");
+      window.scrollTo(0, 0);
+    };
     applyTheme(localStorage.getItem("aeropattern_pages_theme") || "dark");
     loadMobileAiUI();
 
@@ -1088,23 +1071,14 @@
     );
 
     document.getElementById("btnSearchFlight").addEventListener("click", () =>
-      renderFlight(document.getElementById("flightInput").value)
+      renderFlight(document.getElementById("flightInput").value, true)
     );
     document.getElementById("flightInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") renderFlight(e.target.value);
+      if (e.key === "Enter") renderFlight(e.target.value, true);
     });
     document.getElementById("flightDays").addEventListener("change", () => {
       if (state.currentFlight) renderFlight(state.currentFlight);
     });
-    document.querySelectorAll("[data-flight-filter]").forEach((b) =>
-      b.addEventListener("click", () => {
-        document.querySelectorAll("[data-flight-filter]").forEach((x) => x.classList.remove("active"));
-        b.classList.add("active");
-        state.flightFilter = b.dataset.flightFilter;
-        renderHotFlights();
-      })
-    );
-
     document.getElementById("btnCompareRoute").addEventListener("click", renderRouteCompare);
     document.getElementById("btnSwapRoute").addEventListener("click", () => {
       const o = document.getElementById("routeOrigin");

@@ -145,7 +145,7 @@ body {
 /* Navigation: Desktop top bar, Mobile sticky bottom bar */
 .nav-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
   margin: 12px 0;
 }
@@ -305,7 +305,7 @@ input:focus, select:focus { border-color: var(--accent); }
   gap: 3px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 0.73rem;
+  font-size: clamp(10px, 3vw, 0.73rem);
   font-weight: 700;
   background: var(--surface-2);
   color: var(--text-2);

@@ -18,6 +18,9 @@ on:
     branches: ["main"]
     paths:
       - "pages_src/**"
+      - "frontend/js/library.js"
+      - "frontend/css/library.css"
+      - "frontend/liveries.json"
       - "frontend/js/route-ranking.js"
       - "build_pages.py"
       - "cloud_collect.py"

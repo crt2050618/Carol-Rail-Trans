@@ -6,7 +6,7 @@
     activeTab: "flight",
     includeDemo: false,
     currentFlight: "",
-    currentReg: "B-2001",
+    currentReg: "B-2002",
     pendingImportRecords: [],
     pendingImportSource: "manual_import",
     selectedImageFile: null,
@@ -15,6 +15,14 @@
 
   // ==================== Boot ====================
   async function init() {
+    AeroLibrary.init(fn => searchFlight(fn, true), reg => {
+      jumpToRegistration(reg);
+      window.scrollTo(0, 0);
+    });
+    document.getElementById("openArchive").onclick = () => {
+      switchTab("liveries");
+      window.scrollTo(0, 0);
+    };
     window.AeroUI.initTheme();
     document.getElementById("globalIncludeDemo").checked = state.includeDemo;
     bindEvents();
@@ -28,7 +36,7 @@
       loadSpecialLiveries(),
       loadWatchlist(),
     ]);
-    const firstFlight = flightsData?.flights?.[0]?.flight_no || "";
+    const firstFlight = state.currentFlight || AeroLibrary.latest() || flightsData?.flights?.[0]?.flight_no || "";
     if (firstFlight) {
       await searchFlight(firstFlight);
     } else {
@@ -188,10 +196,10 @@
 
     // Tab 1: Flight search
     document.getElementById("btnSearchFlight").addEventListener("click", () => {
-      searchFlight(document.getElementById("flightInput").value);
+      searchFlight(document.getElementById("flightInput").value, true);
     });
     document.getElementById("flightInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") searchFlight(e.target.value);
+      if (e.key === "Enter") searchFlight(e.target.value, true);
     });
     document.getElementById("flightDays").addEventListener("change", () => {
       searchFlight(document.getElementById("flightInput").value);
@@ -360,6 +368,7 @@
 
   async function switchTab(tabName) {
     state.activeTab = tabName;
+    if (tabName === "liveries") AeroLibrary.open();
     document.querySelectorAll(".nav-tab").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tabName);
     });
@@ -502,33 +511,16 @@
   async function loadPopularFlights() {
     try {
       const data = await window.AeroAPI.getPopularFlights(state.includeDemo);
-      const wrap = document.getElementById("popularFlightPills");
-      if (!data.flights.length) {
-        wrap.innerHTML = `<span class="muted text-sm">暂无本地真实记录，点击右上角「🌐 实时扫频抓真数据」立即抓取</span>`;
-        return data;
-      }
-      wrap.innerHTML = data.flights
-        .slice(0, 14)
-        .map(
-          (f) => `
-        <button class="pill-btn mono" data-quick-flight="${esc(f.flight_no)}" type="button">
-          ${esc(f.flight_no)} ${f.origin && f.destination ? `<span class="muted">${esc(f.origin)}-${esc(f.destination)}</span>` : ""}
-          ${f.widebody_rate >= 70 ? `<span style="color:var(--emerald)">宽${Math.round(f.widebody_rate)}%</span>` : ""}
-        </button>`
-        )
-        .join("");
-      wrap.querySelectorAll("[data-quick-flight]").forEach((btn) => {
-        btn.addEventListener("click", () => searchFlight(btn.dataset.quickFlight));
-      });
       return data;
     } catch {
       return { flights: [] };
     }
   }
 
-  async function searchFlight(rawFlightNo) {
+  async function searchFlight(rawFlightNo, record = false) {
     const fn = (rawFlightNo || "").trim().toUpperCase();
     if (!fn) return showToast("请输入航班号", "error");
+    if (record) AeroLibrary.remember(fn);
     state.currentFlight = fn;
     document.getElementById("flightInput").value = fn;
     document.getElementById("flightLiveProbeBox").classList.add("hidden");
@@ -981,7 +973,7 @@
       container.querySelectorAll("[data-jump-flight]").forEach((btn) => {
         btn.addEventListener("click", () => {
           switchTab("flight");
-          searchFlight(btn.dataset.jumpFlight);
+          searchFlight(btn.dataset.jumpFlight, true);
         });
       });
 
@@ -1167,7 +1159,7 @@
       container.querySelectorAll("[data-jump-flight]").forEach((btn) => {
         btn.addEventListener("click", () => {
           switchTab("flight");
-          searchFlight(btn.dataset.jumpFlight);
+          searchFlight(btn.dataset.jumpFlight, true);
         });
       });
     } catch (err) {

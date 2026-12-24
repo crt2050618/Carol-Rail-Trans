@@ -128,9 +128,18 @@ FLEET_REFERENCE: list[dict[str, Any]] = [
         "cabin_layout": "F6 C52 Y258 (1-2-1 反鱼骨平躺)",
         "has_wifi": 1,
         "age_years": 12.1,
-        "livery_name": "进博号彩绘 (CIIE 主题)",
+        "livery_name": "",
+        "is_special_livery": 0,
+        "notes": "中国东方航空 777-300ER。",
+    },
+    {
+        "registration": "B-2002",
+        "aircraft_icao": "B77W",
+        "aircraft_name": "波音 777-300ER",
+        "airline_iata": "MU",
+        "livery_name": "中国国际进口博览会 · 进博号",
         "is_special_livery": 1,
-        "notes": "东航明星彩绘机“进博号”，涂装以蓝白主色配熊猫进宝，常飞京沪与欧美远程线。",
+        "notes": "进博号彩绘首航照片 https://www.jetphotos.com/photo/9770910",
     },
     {
         "registration": "B-5976",
@@ -273,9 +282,9 @@ FLEET_REFERENCE: list[dict[str, Any]] = [
         "cabin_layout": "C30 Y262 (1-2-1 反鱼骨平躺)",
         "has_wifi": 1,
         "age_years": 8.9,
-        "livery_name": "海航功夫熊猫彩绘 (红色)",
+        "livery_name": "海南自由贸易港 · 曾绘功夫熊猫",
         "is_special_livery": 1,
-        "notes": "海航标志性功夫熊猫系列 787-9 彩绘。",
+        "notes": "历史涂装对照 https://www.jetphotos.com/photo/9932342",
     },
     {
         "registration": "B-308T",
@@ -377,7 +386,7 @@ DEFAULT_WATCHLIST: list[dict[str, Any]] = [
     {"watch_type": "flight", "target_value": "CA1501", "callsign_override": "CCA1501", "label": "国航京沪 747-8/A350 旗舰"},
     {"watch_type": "registration", "target_value": "B-919A", "callsign_override": "", "label": "全球首架 C919 (B-919A)"},
     {"watch_type": "registration", "target_value": "B-301D", "callsign_override": "", "label": "川航大熊猫彩绘 A350"},
-    {"watch_type": "registration", "target_value": "B-2001", "callsign_override": "", "label": "东航进博号彩绘 777-300ER"},
+    {"watch_type": "registration", "target_value": "B-2002", "callsign_override": "", "label": "东航进博号彩绘 777-300ER"},
 ]
 
 
@@ -391,9 +400,9 @@ def _generate_demo_flights(days: int = 45) -> list[dict[str, Any]]:
         ds = d.isoformat()
         wd = d.weekday()  # 0=Mon ... 6=Sun
 
-        # 1. MU5101 SHA -> PEK: Super steady A359 widebody shuttle + occasional B-2001 CIIE 77W livery
+        # 1. MU5101 SHA -> PEK: Super steady A359 widebody shuttle + occasional B-2002 CIIE 77W livery
         if offset % 9 == 0:
-            ac, reg = "B77W", "B-2001"
+            ac, reg = "B77W", "B-2002"
         else:
             ac = "A359"
             reg = ["B-304D", "B-305X", "B-323H"][offset % 3]
@@ -566,6 +575,11 @@ def seed_initial_data(
     watch_count = 0
 
     with get_conn(db_path) as conn:
+        # Retire only the old built-in label. Do not rewrite observed flights or watch targets.
+        conn.execute("UPDATE aircraft_fleet SET livery_name='' WHERE registration='B-2001' "
+                     "AND livery_name='进博号彩绘 (CIIE 主题)'")
+        conn.execute("UPDATE watchlist SET label='东航 777-300ER' WHERE target_value='B-2001' "
+                     "AND watch_type='registration' AND label='东航进博号彩绘 777-300ER'")
         for item in FLEET_REFERENCE:
             upsert_aircraft_fleet(conn, item)
             fleet_count += 1

@@ -6,6 +6,7 @@
   <title>AeroPattern · 航班执飞规律雷达</title>
   <link rel="stylesheet" href="/static/css/styles.css" />
   <script src="/static/vendor/echarts.min.js"></script>
+  <link rel="stylesheet" href="/static/css/library.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -59,7 +60,8 @@
     <nav class="nav-tabs" role="tablist">
       <button class="nav-tab active" data-tab="flight" role="tab">✈️ 航班规律查询</button>
       <button class="nav-tab" data-tab="route" role="tab">🗺️ 航线宽体比选</button>
-      <button class="nav-tab" data-tab="aircraft" role="tab">🎨 机号与彩绘追踪</button>
+      <button class="nav-tab" data-tab="aircraft" role="tab">🔎 机号追踪</button>
+      <button class="nav-tab" data-tab="liveries" role="tab">🎨 彩绘机档案</button>
       <button class="nav-tab" data-tab="collect" role="tab">📡 自动攒数据与导入</button>
       <button class="nav-tab" data-tab="ai" role="tab">🤖 AI 顾问与设置</button>
     </nav>
@@ -89,10 +91,7 @@
               <button class="btn btn-outline" id="btnWatchFlight" type="button" title="加入每日自动蹲守关注清单">⭐ 每日蹲守</button>
             </div>
           </div>
-          <div class="quick-pills-row">
-            <span class="pills-label">热门航班快查：</span>
-            <div class="pills-wrap" id="popularFlightPills"></div>
-          </div>
+          <div id="flightHistory"></div>
         </div>
 
         <!-- Live radar probe feedback banner -->
@@ -177,6 +176,7 @@
             <h3>🎨 热门彩绘机与明星机图鉴（点击即查轨迹与实时定位）</h3>
             <span class="muted text-sm">内置国内/国际高频打卡彩绘与 C919 档案</span>
           </div>
+          <button type="button" id="openArchive" class="btn btn-secondary">按航空公司查看全球彩绘机 →</button>
           <div id="liveryGallery" class="livery-grid"></div>
         </div>
       </section>
@@ -474,6 +474,7 @@
           </div>
         </div>
       </section>
+      <section class="tab-panel" id="panel-liveries"></section>
     </main>
   </div>
 
@@ -534,8 +535,9 @@
   <script src="/static/js/api.js"></script>
   <script src="/static/js/ui.js"></script>
   <!-- Keep the ranking helper and its chart caller on the same cache version. -->
+  <script src="/static/js/library.js"></script>
   <script src="/static/js/route-ranking.js?v=8486a25"></script>
   <script src="/static/js/charts.js?v=8486a25"></script>
-  <script src="/static/js/app.js?v=auto-sync1"></script>
+  <script src="/static/js/app.js?v=library1"></script>
 </body>
 </html>

@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-24 — Flight history and livery archive
+
+- Both clients use frontend/js/library.js and frontend/css/library.css, copied by build_pages.py. Explicit flight queries only, 25 distinct recent entries per origin in localStorage (aeropattern.flightHistory.v1). No account sync. Automatic initial results and background refresh do not write history.
+- frontend/liveries.json is a curated snapshot of https://airportwebcams.net/special-liveries/ (18 Dec 2026), supplemented with historical aircraft from registration-specific JetPhotos pages. Each plane tuple is [model, registration, theme]. Excluded cargo types, fleet-wide and invalid records. 327 airline groups / 1,885 unique registrations, including 714 marked stickers. These are recorded liveries, not proof of current paint. Preserve source links and historical tags during updates.
+- Photos load on visibility via Planespotters or ADSBdb / Airport-Data, with registration checks and JetPhotos gallery links. Specific JetPhotos photo IDs live in photos. Kiwi logos use airline codes where known, otherwise initials. External availability varies. B-2002 is the CIIE livery (JetPhotos 9770910). Corrected the old B-2001 seed label without changing flight records or existing watch targets.
+- 39 pytest passed. Isolated Chrome tested 390px Pages and 1366px local views, eviction, duplicate promotion, deletion, persistence, model filtering, B-5976 photo fallback and aircraft jump.
+
 ## 2026-12-24 — Buffer, archive recovery and monitoring
 
 - Empty successful 24h scans switch to current + preceding hour probes. A sample or failed probe expands immediately, with a full pass at least every two hours when sweeps run normally. No Worker or watchdog cron changes.

@@ -12,6 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./css/mobile.css" />
   <script src="./vendor/echarts.min.js"></script>
+  <link rel="stylesheet" href="./css/library.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -41,8 +42,9 @@
         <span class="nav-ico">🗺️</span><span>比航线</span>
       </button>
       <button class="nav-item" data-tab="aircraft" type="button">
-        <span class="nav-ico">🎨</span><span>机号彩绘</span>
+        <span class="nav-ico">🔎</span><span>机号追踪</span>
       </button>
+      <button class="nav-item" data-tab="liveries" type="button"><span class="nav-ico">🎨</span><span>彩绘档案</span></button>
       <button class="nav-item" data-tab="cloud" type="button">
         <span class="nav-ico">☁️</span><span>云端概览</span>
       </button>
@@ -62,13 +64,7 @@
             <button class="btn btn-primary" id="btnSearchFlight" type="button">查询</button>
           </div>
 
-          <div class="filter-row">
-            <button class="chip-filter active" data-flight-filter="all" type="button">全部热门</button>
-            <button class="chip-filter" data-flight-filter="cn" type="button">🇨🇳 国内/港澳航司</button>
-            <button class="chip-filter" data-flight-filter="widebody" type="button">🛫 仅看宽体机</button>
-            <button class="chip-filter" data-flight-filter="with_route" type="button">🧭 已知航线</button>
-          </div>
-          <div class="pills-scroll" id="hotFlightsWrap"></div>
+          <div id="flightHistory"></div>
         </div>
 
         <div id="flightResultArea" class="mt-12">
@@ -120,6 +116,7 @@
             <h3>🎨 热门彩绘机与明星机图鉴</h3>
             <span class="muted text-xs">点击查看档案与近期云端捕获</span>
           </div>
+          <button type="button" id="openArchive" class="btn btn-secondary">按航空公司查看全球彩绘机 →</button>
           <div id="liveryGallery" class="livery-grid"></div>
         </div>
       </section>
@@ -173,6 +170,7 @@
           </div>
         </div>
       </section>
+      <section class="panel" id="panel-liveries"></section>
     </main>
   </div>
 
@@ -218,7 +216,8 @@
   <datalist id="regDatalist"></datalist>
   <div id="toastBox" class="toast-box"></div>
 
+  <script src="./js/library.js"></script>
   <script src="./js/route-ranking.js"></script>
-  <script src="./js/pages_app.js"></script>
+  <script src="./js/pages_app.js?v=library1"></script>
 </body>
 </html>
