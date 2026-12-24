@@ -185,7 +185,9 @@ window.AeroLibrary = (() => {
     jump.title = "查看 " + reg + " 的执飞记录";
     const aircraft = el("strong", "", model(code));
     aircraft.title = code;
-    details.append(jump, aircraft, el("small", "", "同机实拍 · 非当日现场图"));
+    details.append(jump, aircraft);
+    if (code) details.append(el("small", "today-type", [aircraftRef[code]?.series, code].filter(Boolean).join(" · ")));
+    details.append(el("small", "", "同机实拍 · 非当日现场图"));
     const photo = el("div", "lib-photo today-photo", "加载实拍…");
     photo.dataset.reg = reg;
     photo.dataset.endpoint = base + "/api/aircraft/" + encodeURIComponent(reg) + "/photo";
@@ -217,7 +219,7 @@ window.AeroLibrary = (() => {
   function archiveModel(raw) {
     return raw.replace(/^Airbus (A319|A320|A321)(?:-[12]\d\d)?$/, "Airbus $1ceo")
       .replace(/^Airbus (A319|A320|A321)-[12]\d\dN[XY]?$/, "Airbus $1neo")
-      .replace(/^Boeing 737 MAX (\d+)$/, "Boeing 737-$1")
+      .replace(/^Boeing 737-(7|8|9|10)$/, "Boeing 737 MAX $1")
       .replace(/^Boeing 737-([78])\d[A-Z]$/, "Boeing 737-$100");
   }
   function card([model, reg, paint], airline) {

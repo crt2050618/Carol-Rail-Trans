@@ -142,6 +142,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         code: {
             "name": meta["name"],
             "short": meta["short"],
+            "series": meta.get("series", ""),
             "is_widebody": bool(meta["is_widebody"]),
             "tier": meta["tier"],
         }

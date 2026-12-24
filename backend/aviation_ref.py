@@ -161,7 +161,6 @@ AIRCRAFT_TYPES: dict[str, dict[str, Any]] = {
     "A20N": {"name": "空客 A320neo", "short": "A320neo", "manufacturer": "Airbus", "is_widebody": False, "tier": "新一代主力窄体"},
     "A320": {"name": "空客 A320ceo", "short": "A320ceo", "manufacturer": "Airbus", "is_widebody": False, "tier": "主力窄体"},
     "A319": {"name": "空客 A319ceo", "short": "A319ceo", "manufacturer": "Airbus", "is_widebody": False, "tier": "高原/短程窄体"},
-    "B38M": {"name": "波音 737-8", "short": "737-8", "manufacturer": "Boeing", "is_widebody": False, "tier": "新一代主力窄体"},
     "B738": {"name": "波音 737-800", "short": "737-800", "manufacturer": "Boeing", "is_widebody": False, "tier": "主力窄体"},
     "B737": {"name": "波音 737-700", "short": "737-700", "manufacturer": "Boeing", "is_widebody": False, "tier": "紧凑窄体"},
     "B739": {"name": "波音 737-900", "short": "737-900", "manufacturer": "Boeing", "is_widebody": False, "tier": "加长窄体"},
@@ -180,7 +179,7 @@ for _maker, _zh, _models in (
     }),
     ("Boeing", "波音", {
         "B732": "737-200", "B733": "737-300", "B734": "737-400", "B735": "737-500",
-        "B736": "737-600", "B37M": "737-7", "B39M": "737-9", "B3XM": "737-10",
+        "B736": "737-600",
         "B742": "747-200", "B743": "747-300", "B753": "757-300", "B762": "767-200",
         "B764": "767-400ER", "B773": "777-300", "B77L": "777-200LR / 777F",
     }),
@@ -200,7 +199,20 @@ for _maker, _zh, _models in (
             "manufacturer": _maker, "is_widebody": _wide, "tier": "宽体" if _wide else "窄体/支线",
         }
 
+# Boeing lists -700/-800/-900 under 737 NG and -7/-8/-9/-10 under MAX.
+# B38M covers the high-density -8200 too, so show the series, not seat count.
+for _code in ("B736", "B737", "B738", "B739"):
+    AIRCRAFT_TYPES[_code]["series"] = "737 NG"
+for _code, _suffix in (("B37M", "7"), ("B38M", "8"), ("B39M", "9"), ("B3XM", "10")):
+    AIRCRAFT_TYPES[_code] = {
+        "name": f"波音 737 MAX {_suffix}（737-{_suffix} 系列）",
+        "short": f"737 MAX {_suffix}", "series": f"737-{_suffix} 系列",
+        "manufacturer": "Boeing", "is_widebody": False, "tier": "新一代窄体",
+    }
+
 AIRCRAFT_ALIASES: dict[str, str] = {
+    "737-8200": "B38M", "737-8-200": "B38M", "737MAX8200": "B38M",
+    "737 MAX 7": "B37M", "737 MAX 9": "B39M", "737 MAX 10": "B3XM",
     "A319NEO": "A19N", "A319-NEO": "A19N", "A319CEO": "A319", "A319-CEO": "A319",
     "A320-NEO": "A20N", "A320CEO": "A320", "A320-CEO": "A320",
     "A321-NEO": "A21N", "A321CEO": "A321", "A321-CEO": "A321",
@@ -522,13 +534,17 @@ def normalize_aircraft_code(raw: str | None) -> str:
     if no_space in AIRCRAFT_ALIASES:
         return AIRCRAFT_ALIASES[no_space]
 
+    # Manufacturer numbers, e.g. 737-8AS (NG) vs 737-8 (MAX).
+    boeing = re.search(r"737-([6-9])[A-Z0-9]{2}(?:WL|W|ER)?(?![A-Z0-9])", compact)
+    if boeing:
+        return "B73" + boeing[1]
+    max_model = re.search(r"737-?MAX-?(10|[789])(?:-?200)?(?!\d)", no_space)
+    if max_model:
+        return AIRCRAFT_ALIASES["737MAX" + max_model[1]]
     # Recognise engine variants before the four-character family prefix.
     variant = re.search(r"A3(19|20|21)-?(?:[12]\d{2}N(?:X|Y)?|NEO|[12]\d{2}|CEO)(?![A-Z0-9])", no_space)
     if variant:
         return "A" + variant[1] + "N" if "N" in variant[0] else "A3" + variant[1]
-    boeing = re.search(r"737-([6-9])[A-Z0-9]{2}(?![A-Z0-9])", no_space)
-    if boeing:
-        return "B73" + boeing[1]
     # Avoid reinterpreting an unspecified family as a particular variant.
     if no_space in {"A330", "A330NEO", "A350", "737", "787", "350"}:
         return no_space

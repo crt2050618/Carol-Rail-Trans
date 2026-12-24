@@ -80,6 +80,11 @@ def _extract_date(text: str) -> str:
 
 def _extract_aircraft(text: str) -> str:
     upper = text.upper()
+    variant = re.search(
+        r"(?<![A-Z0-9])(?:B?737(?:-8-?200|-[6-9][A-Z0-9]{2}(?:WL|W|ER)?|[- ]?MAX[- ]?(?:10|[789]))"
+        r"|A3(?:19|20|21)-[12]\d{2}N?[XY]?)(?![A-Z0-9])", upper)
+    if variant:
+        return normalize_aircraft_code(variant[0])
     # Try longest known aliases / codes first with boundary awareness
     candidates = sorted(set(list(AIRCRAFT_TYPES.keys()) + list(AIRCRAFT_ALIASES.keys())), key=len, reverse=True)
     for token in candidates:

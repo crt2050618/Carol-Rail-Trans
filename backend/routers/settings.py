@@ -30,7 +30,8 @@ def api_get_settings() -> dict[str, Any]:
         "settings": get_public_settings(),
         "stats": get_db_stats(),
         "providers": get_provider_status_list(),
-        "aircraft_ref": {code: {"short": meta["short"]} for code, meta in AIRCRAFT_TYPES.items()},
+        "aircraft_ref": {code: {"short": meta["short"], "series": meta.get("series", "")}
+                         for code, meta in AIRCRAFT_TYPES.items()},
         "airports": [
             {"iata": code, "icao": val[0], "name": val[1], "city": val[2]}
             for code, val in AIRPORTS.items()

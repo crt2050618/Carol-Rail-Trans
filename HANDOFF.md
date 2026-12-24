@@ -7,7 +7,8 @@
 - Both flight summaries use AeroLibrary.renderToday. Match the displayed leg and Beijing calendar day, excluding demo rows. Ambiguous registrations suppress the picture. Thumbnails show the aircraft, with no guarantee of photo date or current paint. Click registration for history, photo for original. The browser lazy loads and keeps at most 32 metadata entries for ten minutes.
 - FastAPI and the deployed auth Worker expose GET /api/aircraft/{registration}/photo for public Planespotters metadata only. Worker uses manual redirect handling. No D1/KV access, image storage or additional background process. ADSBdb and a JetPhotos gallery link provide fallback. Restarted AeroPattern_WebServer.
 - backend/aviation_ref.py provides 67 designators to settings and Pages. Keep the original ICAO keys for analytics, show manufacturer model names throughout. A19N and B773 are distinct. No historical database rewrite. Archive label grouping retains source designations in tooltips and search.
-- 57 pytest and 11 Node tests passed. Verified two Chrome layouts (1366 and 390 px), both themes, registration navigation and a real B-8331 photo for 3U6352 HAK to TSN on 2026-12-24.
+- Use 737 MAX 8 as the visible label for B38M, with Boeing's 737-8 series designation alongside. B738 is 737-800 (NG), including customer designations such as 737-8AS. B38M also covers 737-8200. See https://www.boeing.com/commercial/737max and https://www.boeing.com/Commercial/737ng.
+- 68 pytest and 11 Node tests passed. Verified two Chrome layouts (1366 and 390 px), both themes, registration navigation and a real B-8331 photo for 3U6352 HAK to TSN on 2026-12-24. Checked CA1109 (737-700), CA103 (737-800), CA107 (737 MAX 8) and CA1145 (A320neo) on both clients.
 
 ## 2026-12-24 — Automatic livery refresh and desktop sync
 
