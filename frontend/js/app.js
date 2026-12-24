@@ -987,7 +987,8 @@
         });
       });
 
-      window.AeroCharts.renderRouteComparison("chartRouteCompare", d);
+      const decorate = AeroLibrary.addFlightLogos(container, d.flights);
+      window.AeroCharts.renderRouteComparison("chartRouteCompare", d, decorate);
     } catch (err) {
       container.innerHTML = `<div class="card alert-box danger">${esc(err.message)}</div>`;
     }
@@ -1166,6 +1167,7 @@
         </div>
       `;
 
+      AeroLibrary.addFlightLogos(container, d.records);
       container.querySelectorAll("[data-jump-flight]").forEach((btn) => {
         btn.addEventListener("click", () => {
           switchTab("flight");

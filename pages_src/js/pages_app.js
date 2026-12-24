@@ -713,7 +713,8 @@
     );
 
     const rows = list.map(f => [f.flight_no, f.dominant.short, f.wbRate, f.score]);
-    mountChart("mChartRoute", (t, chart) => window.routeRankingOption(chart, t, rows));
+    const decorate = AeroLibrary.addFlightLogos(area, list, state.bundle.airline_icao);
+    mountChart("mChartRoute", (t, chart) => window.routeRankingOption(chart, t, rows, decorate));
   }
 
   // ==================== Tab 3: Aircraft & Liveries ====================
@@ -809,6 +810,7 @@
         }
       </div>
     `;
+    AeroLibrary.addFlightLogos(area, rows, state.bundle.airline_icao);
     area.querySelectorAll("[data-jump-fn]").forEach((b) =>
       b.addEventListener("click", () => {
         switchTab("flight");

@@ -275,10 +275,10 @@ window.AeroCharts = (() => {
     }));
   }
 
-  function renderRouteComparison(containerId, routeData) {
+  function renderRouteComparison(containerId, routeData, decorate) {
     const flights = routeData.flights || [];
     const rows = flights.map(f => [f.flight_no, AeroLibrary.model(f.dominant_aircraft), f.widebody_rate, f.stability_score]);
-    mount(containerId, (t, chart) => window.routeRankingOption(chart, t, rows));
+    mount(containerId, (t, chart) => window.routeRankingOption(chart, t, rows, decorate));
   }
 
   return {

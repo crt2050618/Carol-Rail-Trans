@@ -299,7 +299,23 @@ window.AeroLibrary = (() => {
     if (!code && !operator) return;
     const icon = logo({code, icao: operator}, true);
     icon.setAttribute("aria-hidden", "true");
+    number.classList.add("flight-with-logo");
     number.prepend(icon);
+  }
+  function addFlightLogos(root, flights, icaoByCode = {}) {
+    const carriers = new Map();
+    for (const flight of flights) {
+      const iata = flight.airline?.iata || flight.airline_iata;
+      const icao = flight.airline?.icao || icaoByCode[iata] ||
+        flight.callsign?.match(/^([A-Z]{3})\d/)?.[1];
+      if (iata || icao) carriers.set(flight.flight_no, {iata, icao});
+    }
+    function decorate(number) {
+      const carrier = carriers.get(number.textContent.trim());
+      if (carrier) addFlightLogo(number, carrier.iata, carrier.icao);
+    }
+    root.querySelectorAll("[data-jump-flight], [data-jump-fn], .award-grid .kpi-value").forEach(decorate);
+    return decorate;
   }
   function draw() {
     const root = byId("panel-liveries");
@@ -432,5 +448,5 @@ window.AeroLibrary = (() => {
       loading = false;
     }
   }
-  return {init, remember, open, latest: () => recent[0], setModels, model, renderToday, todayRecord, addFlightLogo};
+  return {init, remember, open, latest: () => recent[0], setModels, model, renderToday, todayRecord, addFlightLogo, addFlightLogos};
 })();

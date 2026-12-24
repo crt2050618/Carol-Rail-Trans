@@ -1,10 +1,12 @@
 // Shared by the desktop and Pages editions. Keep each pair of bars and its label together.
-window.routeRankingOption = function (chart, t, rows) {
+window.routeRankingOption = function (chart, t, rows, decorate) {
   const dom = chart.getDom();
   const width = dom.clientWidth;
   const count = rows.length;
   const slot = rows.reduce((w, [, model]) => Math.max(w, 24 + String(model).length * 8), 84);
-  const size = Math.min(count, Math.max(1, Math.floor((width - 66) / slot)));
+  const grid = { top: 38, right: 16, bottom: 46, left: 50 };
+  const plotWidth = width - grid.left - grid.right;
+  const size = Math.min(count, Math.max(1, Math.floor(plotWidth / slot)));
   const scroll = count > size;
   dom.style.touchAction = scroll ? "pan-y" : "auto";
   const css = getComputedStyle(dom);
@@ -13,6 +15,30 @@ window.routeRankingOption = function (chart, t, rows) {
   const line = t.splitLine || t.split;
   const start = Math.min(chart.getOption()?.dataZoom?.[0]?.startValue ?? 0, count - size);
   const zoom = { xAxisIndex: 0, startValue: start, endValue: start + size - 1, zoomLock: true };
+
+  // Keep the same lazy images and fallback behavior as the flight links.
+  // Only create labels for the visible part of the category axis.
+  dom.style.position = "relative";
+  let labels = dom.querySelector(".rank-labels");
+  if (!labels) {
+    labels = document.createElement("div");
+    labels.className = "rank-labels";
+    dom.append(labels);
+  }
+  labels.style.left = grid.left + "px";
+  labels.style.right = grid.right + "px";
+  labels.style.color = t.text;
+  function flightLabel([flight, model]) {
+    const cell = document.createElement("div");
+    const number = document.createElement("span");
+    number.textContent = flight;
+    decorate(number);
+    cell.append(number, document.createElement("br"), "(" + model + ")");
+    return cell;
+  }
+  function showLabels(index) {
+    labels.replaceChildren(...rows.slice(index, index + size).map(flightLabel));
+  }
 
   let nav = dom.nextElementSibling;
   if (!nav?.classList.contains("rank-nav")) {
@@ -36,6 +62,7 @@ window.routeRankingOption = function (chart, t, rows) {
     let first = start;
     function update(index) {
       first = index;
+      showLabels(index);
       label.textContent = `${first + 1}–${first + size} / ${count} 班`;
       slider.value = first;
       slider.setAttribute("aria-valuetext", label.textContent);
@@ -55,7 +82,7 @@ window.routeRankingOption = function (chart, t, rows) {
       if (!swipe || e.touches.length) return;
       const dx = swipe.x - e.changedTouches[0].clientX;
       if (Math.abs(dx) >= 24) {
-        const steps = Math.max(1, Math.round(Math.abs(dx) * size / (width - 66)));
+        const steps = Math.max(1, Math.round(Math.abs(dx) * size / plotWidth));
         move(swipe.first + Math.sign(dx) * steps - first);
       }
       swipe = null;
@@ -64,25 +91,34 @@ window.routeRankingOption = function (chart, t, rows) {
     next.onclick = () => move(size);
     chart.on("datazoom", () => update(chart.getOption().dataZoom[0].startValue));
     update(start);
-  }
+  } else showLabels(0);
 
   return {
     backgroundColor: "transparent",
     animationDurationUpdate: 120,
     tooltip: {
       trigger: "axis", confine: true, axisPointer: { type: "shadow" },
+      formatter(items) {
+        const box = flightLabel(rows[items[0].dataIndex]);
+        for (const item of items) {
+          const line = document.createElement("div");
+          line.textContent = item.seriesName + "  " + item.value;
+          box.append(line);
+        }
+        return box;
+      },
       backgroundColor: t.tooltipBg || t.tipBg, borderColor: t.tooltipBorder || t.tipBorder,
       textStyle: { color: t.text },
     },
     legend: { top: 0, textStyle: { color: t.text, fontSize: width < 420 ? 11 : 12 } },
-    grid: { top: 38, right: 16, bottom: 46, left: 50 },
+    grid,
     dataZoom: scroll ? [
       { ...zoom, type: "inside", zoomOnMouseWheel: false, moveOnMouseWheel: false,
         moveOnMouseMove: true, preventDefaultMouseMove: false },
     ] : [],
     xAxis: {
       type: "category", data: rows.map(([flight, model]) => `${flight}\n(${model})`),
-      axisLabel: { color: t.text, fontSize: 12, lineHeight: 16, interval: 0, fontWeight: 600 },
+      axisLabel: { show: false },
       axisLine: { lineStyle: { color: line } },
     },
     yAxis: { type: "value", min: 0, max: 100, splitNumber: 5,
