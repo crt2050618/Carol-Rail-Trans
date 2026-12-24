@@ -38,6 +38,7 @@ window.AeroUI = (() => {
   }
 
   function gradeBadge(grade, label) {
+    if (!grade) return '<span class="badge badge-gold">样本不足</span>';
     const cls =
       grade === "S"
         ? "badge-wide"
@@ -114,7 +115,7 @@ window.AeroUI = (() => {
     localStorage.setItem("aeropattern_theme", t);
     const icon = document.getElementById("themeToggleIcon");
     const label = document.getElementById("themeToggleLabel");
-    if (icon) icon.textContent = t === "dark" ? "☀️" : "🌙";
+    if (icon) icon.innerHTML = t === "dark" ? '<ap-icon name="sun"></ap-icon>' : '<ap-icon name="moon"></ap-icon>';
     if (label) label.textContent = t === "dark" ? "浅色模式" : "雷达深色";
   }
 

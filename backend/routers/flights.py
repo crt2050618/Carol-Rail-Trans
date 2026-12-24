@@ -74,8 +74,10 @@ def api_flight_pattern(
     flight_no: str,
     days: int = Query(60, ge=7, le=365),
     include_demo: bool = Query(True),
+    origin: str | None = None,
+    destination: str | None = None,
 ) -> dict[str, Any]:
-    return analyze_flight_pattern(flight_no, days=days, include_demo=include_demo)
+    return analyze_flight_pattern(flight_no, days=days, include_demo=include_demo, origin=origin, destination=destination)
 
 
 @router.post("/{flight_no}/probe-live")

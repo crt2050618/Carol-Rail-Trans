@@ -20,6 +20,8 @@ router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 class AnalyzeFlightRequest(BaseModel):
     flight_no: str
+    origin: str | None = None
+    destination: str | None = None
     days: int = 60
     include_demo: bool = True
     provider: str | None = None
@@ -30,6 +32,7 @@ class AnalyzeRouteRequest(BaseModel):
     destination: str
     days: int = 60
     bidirectional: bool = False
+    same_city: bool = False
     include_demo: bool = True
     provider: str | None = None
 
@@ -43,7 +46,7 @@ class ChatRequest(BaseModel):
 @router.post("/analyze-flight")
 async def api_analyze_flight(body: AnalyzeFlightRequest) -> dict[str, Any]:
     return await analyze_flight_with_ai(
-        flight_no=body.flight_no,
+        flight_no=body.flight_no, origin=body.origin, destination=body.destination,
         days=body.days,
         include_demo=body.include_demo,
         provider_override=body.provider,
@@ -57,6 +60,7 @@ async def api_analyze_route(body: AnalyzeRouteRequest) -> dict[str, Any]:
         destination=body.destination,
         days=body.days,
         bidirectional=body.bidirectional,
+        same_city=body.same_city,
         include_demo=body.include_demo,
         provider_override=body.provider,
     )

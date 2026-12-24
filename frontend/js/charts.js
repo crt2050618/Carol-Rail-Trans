@@ -105,7 +105,7 @@ window.AeroCharts = (() => {
           const cnt = p.value[2];
           const wdRow = data.weekday_matrix[p.value[0]];
           const pct = wdRow.total ? ((cnt * 100) / wdRow.total).toFixed(0) : 0;
-          return `<strong>${wd} · ${ac}</strong><br/>统计区间内所有${wd}合计 ${wdRow.total} 班（每天仅1班）<br/>其中 ${ac} 累计执飞 <strong>${cnt} 次</strong>（占 ${pct}%）`;
+          return `<strong>${wd} · ${ac}</strong><br/>统计区间内所有${wd}合计 ${wdRow.total} 班<br/>其中 ${ac} 累计执飞 <strong>${cnt} 次</strong>（占 ${pct}%）`;
         },
       },
       grid: { top: 20, right: 20, bottom: 42, left: 14, containLabel: true },
@@ -205,7 +205,7 @@ window.AeroCharts = (() => {
 
     const dates = records.map((r) => r.flight_date.slice(5)); // MM-DD
     const barData = records.map((r) => {
-      const swapped = r.scheduled_aircraft && r.scheduled_aircraft !== r.actual_aircraft;
+      const swapped = r.scheduled_aircraft && r.scheduled_aircraft !== "UNKNOWN" && r.actual_aircraft !== "UNKNOWN" && r.scheduled_aircraft !== r.actual_aircraft;
       return {
         value: r.is_widebody ? 2 : 1,
         raw: r,
@@ -229,10 +229,10 @@ window.AeroCharts = (() => {
         formatter: (params) => {
           const item = params[0]?.data?.raw;
           if (!item) return "";
-          const swapped = item.scheduled_aircraft && item.scheduled_aircraft !== item.actual_aircraft;
+          const swapped = item.scheduled_aircraft && item.scheduled_aircraft !== "UNKNOWN" && item.actual_aircraft !== "UNKNOWN" && item.scheduled_aircraft !== item.actual_aircraft;
           return [
             `<strong>${item.flight_date} (${window.AeroUI.weekdayFromIso(item.flight_date)}) · 当日执飞 1 班</strong>`,
-            `实际机型：<strong>${AeroLibrary.model(item.actual_aircraft)}</strong> ${item.is_widebody ? "(宽体客机)" : "(窄体/支线)"}`,
+            `实际机型：<strong>${AeroLibrary.model(item.actual_aircraft)}</strong> ${item.actual_aircraft === "UNKNOWN" ? "(待核)" : item.is_widebody ? "(宽体客机)" : "(窄体/支线)"}`,
             item.scheduled_aircraft ? `计划机型：${AeroLibrary.model(item.scheduled_aircraft)}${swapped ? " ⚠️ 发生换机" : ""}` : "",
             item.registration ? `注册号：${item.registration}${item.livery_name ? " · 🎨 " + item.livery_name : ""}` : "",
           ]
@@ -277,7 +277,7 @@ window.AeroCharts = (() => {
 
   function renderRouteComparison(containerId, routeData, decorate) {
     const flights = routeData.flights || [];
-    const rows = flights.map(f => [f.flight_no, AeroLibrary.model(f.dominant_aircraft), f.widebody_rate, f.stability_score]);
+    const rows = flights.map(f => [f.flight_no, AeroLibrary.model(f.dominant_aircraft), f.widebody_rate, f.stability_score, f.origin+" → "+f.destination]);
     mount(containerId, (t, chart) => window.routeRankingOption(chart, t, rows, decorate));
   }
 

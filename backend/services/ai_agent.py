@@ -56,7 +56,7 @@ SYSTEM_PROMPT_AVIATION = """你是 AeroPattern 的资深民航数据分析师与
 1. 【绝对忠于真实统计数据】只基于提供的结构化统计数据作答，绝不编造未出现的执飞记录、注册号或百分比。
 2. 【明确区分数据来源】如果统计数据里包含示例数据（demo_flights > 0），要在文末简短提醒用户该部分含内置演示数据，建议通过雷达蹲守或导入更新最新实飞记录。
 3. 【专业且通俗】善用航空常识解释现象（例如：周一至周五公商务宽体、周末换小机；3月底/10月底民航换季运力调整；不同注册号的 1-2-1 反鱼骨 vs 2-2-2 客舱区别），给出可执行的购票/选座/打卡建议。
-4. 【给出置信度】对未来执飞趋势的推测，必须注明置信度（高/中/低）以及最关键的风险点（如起飞前 24~48 小时需复查排班）。
+4. 有效日期不足 7 天或稳定度评分为空时，仅描述已采集样本，不推测未来班次或评级。稳定度不等于预测概率。提醒旅客临行前复查航司排班。
 请使用结构清晰、易读的中文 Markdown 输出。"""
 
 
@@ -252,8 +252,10 @@ async def analyze_flight_with_ai(
     days: int = 60,
     include_demo: bool = True,
     provider_override: str | None = None,
+    origin: str | None = None,
+    destination: str | None = None,
 ) -> dict[str, Any]:
-    stats = analyze_flight_pattern(flight_no, days=days, include_demo=include_demo)
+    stats = analyze_flight_pattern(flight_no, days=days, include_demo=include_demo, origin=origin, destination=destination)
     if not stats.get("found"):
         return {"ok": False, "error": stats.get("message", "暂无该航班数据，无法分析。")}
 
@@ -273,6 +275,8 @@ async def analyze_flight_with_ai(
         "swap_rate_pct": stats["swap_rate"],
         "stability_score": stats["stability_score"],
         "stability_grade": stats["stability_grade"],
+        "sample_days": stats["sample_days"],
+        "stability_label": stats["stability_label"],
         "current_streak": stats["current_streak"],
         "aircraft_distribution": stats["aircraft_distribution"],
         "weekday_matrix": stats["weekday_matrix"],
@@ -295,8 +299,9 @@ async def analyze_flight_with_ai(
 
     user_prompt = (
         f"请基于以下 {stats['flight_no']} 的真实确定性统计数据，生成一份面向飞友和旅客的《执飞规律与选座研判报告》。\n"
+        "仅分析所选航段，少于7个有效日期不得评级或推算置信概率，未采集不代表停飞。\n"
         "请包含以下 4 个小节：\n"
-        "1. **核心预测与置信度**（近期最可能由什么机型执飞，预测置信度及理由）\n"
+        "1. **主要机型与样本量**（仅当样本足够时讨论趋势及局限）\n"
         "2. **周期与换型规律拆解**（星期分布特征、是否存在近期换型/换季拐点、换机风险评估）\n"
         "3. **机队注册号与彩绘/客舱亮点**（具体常飞机号、客舱硬件布局、Wi-Fi、机龄与彩绘偶遇概率）\n"
         "4. **飞友打卡 & 旅客购票建议**（哪几天最推荐买、起飞前多久需二次核对）\n\n"
@@ -330,15 +335,17 @@ async def analyze_route_with_ai(
     bidirectional: bool = False,
     include_demo: bool = True,
     provider_override: str | None = None,
+    same_city: bool = False,
 ) -> dict[str, Any]:
-    comp = compare_route(origin, destination, days=days, bidirectional=bidirectional, include_demo=include_demo)
+    comp = compare_route(origin, destination, days=days, bidirectional=bidirectional,
+                         same_city=same_city, include_demo=include_demo)
     if comp["flight_count"] == 0:
         return {"ok": False, "error": f"本地数据库暂无 {origin}->{destination} 航线的执飞统计数据。"}
 
     user_prompt = (
         f"请基于以下航线 {comp['origin']['name_zh']}({comp['origin']['iata']}) → {comp['destination']['name_zh']}({comp['destination']['iata']}) "
         f"近 {days} 天的各航班执飞统计排行，给出专业且易懂的《航线宽体机与稳妥选班指南》：\n"
-        "1. **最稳宽体首选**（防“大改小”最放心的航班）\n"
+        "1. **宽体机执飞记录**（仅推荐已有评分的航段，无评分则不推荐）\n"
         "2. **飞友打卡彩绘/明星机推荐**（如 C919 / 747-8 / A380 / 彩绘机）\n"
         "3. **需要避坑或重点留意的换机风险航班**\n\n"
         f"航线对比 JSON：\n```json\n{json.dumps(comp, ensure_ascii=False, indent=2)}\n```"
@@ -383,6 +390,8 @@ def _extract_grounding_context_for_chat(query: str, include_demo: bool = True) -
                 "widebody_rate": st["widebody_rate"],
                 "swap_rate": st["swap_rate"],
                 "stability_score": st["stability_score"],
+                "sample_days": st["sample_days"],
+                "available_legs": st["legs"],
                 "weekday_summary": st["weekday_summary"],
                 "change_point": st["change_point"],
                 "special_liveries": [x["livery_name"] for x in st["special_liveries"]],

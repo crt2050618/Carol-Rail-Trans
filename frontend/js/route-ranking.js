@@ -99,10 +99,13 @@ window.routeRankingOption = function (chart, t, rows, decorate) {
     tooltip: {
       trigger: "axis", confine: true, axisPointer: { type: "shadow" },
       formatter(items) {
-        const box = flightLabel(rows[items[0].dataIndex]);
+        const row = rows[items[0].dataIndex];
+        const box = flightLabel(row);
+        box.append(document.createElement("br"), row[4]);
         for (const item of items) {
           const line = document.createElement("div");
-          line.textContent = item.seriesName + "  " + item.value;
+          const metric = item.seriesIndex === 0 ? row[2] ?? "机型待核" : row[3] ?? "样本不足";
+          line.textContent = item.seriesName + "  " + metric;
           box.append(line);
         }
         return box;

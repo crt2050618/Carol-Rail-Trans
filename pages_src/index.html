@@ -12,7 +12,8 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./css/mobile.css" />
   <script src="./vendor/echarts.min.js"></script>
-  <link rel="stylesheet" href="./css/library.css?v=logos6" />
+  <link rel="stylesheet" href="./css/library.css?v=legs1" />
+  <link rel="stylesheet" href="./css/flight-view.css?v=legs1" />
 </head>
 <body>
   <div class="app-shell">
@@ -27,26 +28,26 @@
       </div>
 
       <div class="topbar-right">
-        <button class="icon-btn" id="btnMobileAuth" type="button" title="登录账号以与电脑共享 API Key">👤</button>
-        <button class="icon-btn" id="btnReloadBundle" type="button" title="刷新最新云端数据">🔄</button>
-        <button class="icon-btn" id="btnThemeToggle" type="button" title="切换深色/浅色">☀️</button>
+        <button class="icon-btn" id="btnMobileAuth" type="button" title="登录账号以与电脑共享 API Key"><ap-icon name="user"></ap-icon></button>
+        <button class="icon-btn" id="btnReloadBundle" type="button" title="刷新最新云端数据"><ap-icon name="sync"></ap-icon></button>
+        <button class="icon-btn" id="btnThemeToggle" type="button" title="切换深色/浅色"><ap-icon name="sun"></ap-icon></button>
       </div>
     </header>
 
     <!-- Desktop / Mobile Responsive Navigation -->
     <nav class="nav-bar" role="tablist">
       <button class="nav-item active" data-tab="flight" type="button">
-        <span class="nav-ico">✈️</span><span>查航班</span>
+        <span class="nav-ico"><ap-icon name="plane"></ap-icon></span><span>查航班</span>
       </button>
       <button class="nav-item" data-tab="route" type="button">
-        <span class="nav-ico">🗺️</span><span>比航线</span>
+        <span class="nav-ico"><ap-icon name="route"></ap-icon></span><span>比航线</span>
       </button>
       <button class="nav-item" data-tab="aircraft" type="button">
-        <span class="nav-ico">🔎</span><span>机号追踪</span>
+        <span class="nav-ico"><ap-icon name="search"></ap-icon></span><span>机号追踪</span>
       </button>
-      <button class="nav-item" data-tab="liveries" type="button"><span class="nav-ico">🎨</span><span>彩绘档案</span></button>
+      <button class="nav-item" data-tab="liveries" type="button"><span class="nav-ico"><ap-icon name="paint"></ap-icon></span><span>彩绘档案</span></button>
       <button class="nav-item" data-tab="cloud" type="button">
-        <span class="nav-ico">☁️</span><span>云端概览</span>
+        <span class="nav-ico"><ap-icon name="cloud"></ap-icon></span><span>云端概览</span>
       </button>
     </nav>
 
@@ -88,7 +89,7 @@
             </label>
             <label class="inline-check" style="margin-left:10px;">
               <input type="checkbox" id="routeSameCity" checked />
-              <span>🏙️ 同城多机场合并 (如北京PEK+PKX)</span>
+              <span><ap-icon name="route"></ap-icon> 同城多机场合并 (如北京PEK+PKX)</span>
             </label>
           </div>
           <div class="pills-scroll" id="hotRoutesWrap"></div>
@@ -113,7 +114,7 @@
 
         <div class="card mt-12">
           <div class="card-head">
-            <h3>🎨 热门彩绘机与明星机图鉴</h3>
+            <h3><ap-icon name="paint"></ap-icon> 热门彩绘机与明星机图鉴</h3>
             <span class="muted text-xs">点击查看档案与近期云端捕获</span>
           </div>
           <button type="button" id="openArchive" class="btn btn-secondary">按航空公司查看全球彩绘机 →</button>
@@ -125,7 +126,7 @@
       <section class="panel" id="panel-cloud">
         <div class="card">
           <div class="card-head">
-            <h3>☁️ GitHub 24 小时云端抓拍实况</h3>
+            <h3><ap-icon name="cloud"></ap-icon> GitHub 24 小时云端抓拍实况</h3>
             <span class="badge badge-real">100% 真实数据 · 0 元运行</span>
           </div>
           <div id="cloudKpiGrid" class="kpi-grid mt-8"></div>
@@ -137,7 +138,7 @@
 
         <div class="card mt-12">
           <div class="card-head">
-            <h3>📱 添加到手机主屏幕（像原生 App 一样使用）</h3>
+            <h3><ap-icon name="box"></ap-icon> 添加到手机主屏幕（像原生 App 一样使用）</h3>
           </div>
           <div class="text-sm muted guide-lines">
             <p><strong>iPhone (Safari)</strong>：点击底部「分享 ⬆️」图标 → 选择「添加到主屏幕」→ 右上角「添加」。</p>
@@ -149,7 +150,7 @@
 
         <div class="card mt-12">
           <div class="card-head">
-            <h3>🤖 手机端可选 AI 深度研判设置（纯本机存储）</h3>
+            <h3><ap-icon name="dots"></ap-icon> 手机端可选 AI 深度研判设置（纯本机存储）</h3>
             <span class="badge">选填 · 不填也能看全部图表</span>
           </div>
           <p class="text-xs muted mt-4">
@@ -178,7 +179,7 @@
   <div id="mAuthBackdrop" class="m-modal-backdrop" style="display:none;">
     <div class="card m-modal-card">
       <div class="card-head">
-        <h3>👤 云端账号（手机↔电脑共享 API Key）</h3>
+        <h3><ap-icon name="user"></ap-icon> 云端账号（手机↔电脑共享 API Key）</h3>
         <button class="icon-btn" id="btnCloseMAuth" type="button">✕</button>
       </div>
       <div id="mAuthModeNote" class="callout text-xs"></div>
@@ -188,7 +189,7 @@
           已登录：<strong id="mAuthUserLabel" class="mono"></strong>
         </div>
         <p class="text-xs muted mt-6">
-          当前账号已与电脑端共享 DeepSeek / 千问 / Gemini 加密 API Key，在下方「☁️ 云端概览」保存的 Key 会自动同步到电脑端。
+          当前账号已与电脑端共享 DeepSeek / 千问 / Gemini 加密 API Key，在下方「<ap-icon name="cloud"></ap-icon> 云端概览」保存的 Key 会自动同步到电脑端。
         </p>
         <button class="btn btn-ghost btn-sm mt-10" id="btnMAuthLogout" type="button">退出登录</button>
       </div>
@@ -216,8 +217,9 @@
   <datalist id="regDatalist"></datalist>
   <div id="toastBox" class="toast-box"></div>
 
-  <script src="./js/library.js?v=logos6"></script>
-  <script src="./js/route-ranking.js?v=logos6"></script>
-  <script src="./js/pages_app.js?v=logos6"></script>
+  <script src="./js/library.js?v=legs1"></script>
+  <script src="./js/flight-view.js?v=legs1"></script>
+  <script src="./js/route-ranking.js?v=legs1"></script>
+  <script src="./js/pages_app.js?v=legs1"></script>
 </body>
 </html>

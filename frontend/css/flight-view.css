@@ -1,0 +1,123 @@
+:root {
+  --av-ink: var(--text-main, var(--text));
+  --av-sub: var(--text-secondary, var(--text-2));
+  --av-panel: var(--bg-surface, var(--surface));
+  --av-fill: var(--bg-surface-2, var(--surface-2));
+  --av-blue: #67caff;
+  --av-good: #4ee2bc;
+  --av-warn: #ffcb79;
+  --av-wash: color-mix(in srgb, var(--av-blue) 10%, transparent);
+}
+[data-theme="light"] {
+  --av-blue: #0065ac;
+  --av-good: #00765c;
+  --av-warn: #955000;
+}
+ap-icon { display:inline-flex; width:1.17em; height:1.17em; vertical-align:-.21em; flex:none; }
+ap-icon svg { width:100%; height:100%; }
+h3 ap-icon { margin-right:3px; color:var(--av-blue); }
+.topbar .brand, .topbar .brand > div { min-width:0; }
+.topbar .brand-sub { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.topbar-right { flex:none; }
+.topbar-actions { gap:8px; }
+.topbar-actions .btn { padding-inline:9px; }
+.topbar .db-pill { padding:5px 8px; font-size:12px; }
+@media (min-width:1200px) and (max-width:1450px) {
+  .topbar .brand-tagline { max-width:245px; }
+}
+@media (max-width:480px) {
+  .topbar:has(.topbar-right) { padding:10px; gap:6px; margin-bottom:10px; }
+  .topbar-right { gap:5px; }
+  .topbar .brand { gap:7px; }
+  .topbar .brand-title { font-size:15px; }
+  .topbar .brand-badge { padding-inline:4px; }
+}
+.card { box-shadow:0 6px 22px #020d2010; }
+.card.av-hero {
+  --carrier: var(--av-blue);
+  padding:clamp(14px,2.1vw,26px); margin-bottom:16px;
+  background:linear-gradient(125deg,color-mix(in srgb,var(--carrier) 9%,transparent),transparent 36%),
+             linear-gradient(300deg,var(--av-wash),transparent 42%),var(--av-panel);
+  color:var(--av-ink); border-radius:20px; border:1px solid var(--border);
+}
+.av-head, .av-legs, .av-meta, .av-calendar-head, .av-takeaway { display:flex; align-items:center; }
+.av-head { flex-wrap:wrap; gap:12px 18px; }
+.av-head .flight-big {
+  font:800 clamp(26px,3vw,38px)/1.1 "Cascadia Mono",Consolas,monospace;
+  color:var(--av-ink); letter-spacing:.01em;
+}
+.av-airline { color:var(--av-sub); font-size:15px; }
+.av-legs { position:relative; min-width:0; max-width:100%; overflow-x:auto; gap:6px; margin-left:auto; scrollbar-width:thin; }
+.av-hero button:not(.today-reg) {
+  color:var(--av-sub); background:transparent; border:1px solid var(--border);
+  border-radius:10px; font:inherit; font-size:13px; font-weight:600; line-height:1.35; cursor:pointer; padding:7px 12px;
+}
+.av-legs button { flex:none; white-space:nowrap; }
+.av-hero button:not(.today-reg):enabled:hover { color:var(--av-ink); border-color:var(--av-blue); }
+.av-hero button[aria-pressed="true"]:enabled { background:var(--av-wash); border-color:var(--av-blue); color:var(--av-blue); }
+.av-hero button:disabled { opacity:.4; cursor:default; }
+.av-hero button:focus-visible { outline:2px solid var(--av-blue); outline-offset:-3px; }
+.av-hero .flight-summary { padding:20px 0; gap:18px 5%; }
+.av-hero .av-flight { flex:1.4 1 370px; }
+.av-route { display:grid; grid-template-columns:1fr minmax(82px,1.65fr) 1fr; align-items:center; gap:10px; }
+.av-route > :last-child { text-align:right; }
+.av-route b { display:block; font-size:clamp(31px,4vw,49px); letter-spacing:.04em; line-height:1.1; }
+.av-route span { font-size:15px; }
+.av-arc { color:var(--av-blue); }
+.av-arc svg { width:100%; max-height:72px; }
+.av-meta { margin-top:16px; gap:6px 12px; flex-wrap:wrap; font-size:12px; color:var(--av-sub); }
+.av-meta span:first-child { font-weight:600; border-left:3px solid var(--carrier); padding-left:8px; }
+.av-hero .today-plane { border:0; background:color-mix(in srgb,var(--av-fill) 75%,transparent); padding:12px; gap:14px; }
+.today-plane:not(:has(.today-photo)) { min-height:102px; background:radial-gradient(circle at 92% 50%, var(--av-wash), transparent 38%),var(--av-fill); }
+.av-hero .today-photo { max-width:222px; }
+.today-plane > ap-icon { font-size:36px; color:var(--av-blue); opacity:.55; margin-right:10px; }
+.av-calendar { padding:14px 0; border-block:1px dashed var(--border-strong); }
+.av-calendar-head { gap:7px; margin-bottom:12px; }
+.av-calendar-head b { font-size:16px; margin-right:4px; }
+.av-calendar-head strong { margin-right:auto; color:var(--av-sub); font:500 13px/1.35 Consolas,monospace; }
+.av-calendar-head button[type="button"] { padding:0 10px; min-width:34px; height:34px; }
+.av-calendar-head button:is(:last-child,:first-of-type) { font-size:21px; }
+.av-strip { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px; }
+.av-strip button[type="button"] {
+  display:flex; flex-direction:column; gap:4px; align-items:center; padding:9px 1px;
+  font-size:12px; background:var(--av-fill); border:1px solid transparent;
+}
+.av-strip button.absent { background:transparent; border:1px dashed var(--border); }
+.av-strip i { width:20px; height:3px; border-radius:3px; background:var(--border); }
+.av-strip .wide i { background:var(--av-good); }
+.av-strip .narrow i { background:var(--av-blue); }
+.av-strip .demo i { background:var(--av-warn); }
+.av-strip strong { font-size:16px; color:var(--av-ink); }
+.av-strip small { font-size:11px; overflow:hidden; width:100%; white-space:nowrap; text-overflow:ellipsis; }
+.av-takeaway { flex-wrap:wrap; font-size:15px; line-height:1.6; gap:6px 14px; padding-top:15px; }
+.av-takeaway strong { color:var(--av-good); font-size:14px; }
+.av-takeaway strong.limited { color:var(--av-warn); }
+.av-note { color:var(--av-sub); font-size:12px; margin-top:6px; }
+@media(max-width:700px) {
+  .av-head { gap:10px; }
+  .av-airline { font-size:14px; }
+  .av-legs { width:100%; }
+  .av-legs button[type="button"] { font-size:12px; padding:7px 9px; }
+  .av-hero .flight-summary { gap:12px; padding:14px 0; }
+  .av-route { gap:4px; }
+  .av-route span { font-size:13px; }
+  .av-meta { font-size:11px; gap:4px 8px; margin-top:8px; }
+  .av-hero .today-plane { padding:10px; gap:8px; }
+  .av-hero .today-info { flex-basis:164px; }
+  .today-plane:not(:has(.today-photo)) { min-height:68px; }
+  .av-calendar-head { gap:4px; }
+  .av-calendar-head b { font-size:14px; }
+  .av-calendar-head strong { font-size:11px; }
+  .av-calendar-head button[type="button"] { padding:0 7px; min-width:31px; }
+  .av-strip { gap:4px; }
+  .av-strip button[type="button"] { font-size:10px; border-radius:7px; gap:6px; }
+  .av-strip strong { font-size:clamp(10px,3.1vw,14px); }
+  .av-strip small { display:none; }
+  .av-takeaway { font-size:14px; }
+}
+@media(max-width:365px) {
+  .av-calendar-head { flex-wrap:wrap; }
+  .av-calendar-head strong { order:5; width:100%; }
+  .av-calendar-head b { margin-right:auto; }
+  .topbar .brand-badge { display:none; }
+}

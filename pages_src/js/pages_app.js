@@ -64,7 +64,7 @@
     const mode = t === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", mode);
     localStorage.setItem("aeropattern_pages_theme", mode);
-    document.getElementById("btnThemeToggle").textContent = mode === "dark" ? "☀️" : "🌙";
+    document.getElementById("btnThemeToggle").innerHTML = mode === "dark" ? '<ap-icon name="sun"></ap-icon>' : '<ap-icon name="moon"></ap-icon>';
     rethemeCharts();
   }
 
@@ -270,25 +270,28 @@
     return arr;
   }
 
-  function analyzeFlightLocal(flightNo, days) {
+  function analyzeFlightLocal(flightNo, days, leg = null, records = state.records) {
     const fn = (flightNo || "").trim().toUpperCase().replace(/\s+/g, "");
-    const today = new Date();
-    const cutoff = new Date(today.getTime() - days * 86400000).toISOString().slice(0, 10);
-    const rows = state.records
-      .filter((r) => r.flight_no === fn && r.flight_date >= cutoff)
-      .sort((a, b) => b.flight_date.localeCompare(a.flight_date));
+    const today = AeroView.dayAt(0), cutoff = AeroView.dayAt(1-days);
+    const all = records
+      .filter(r => r.flight_no === fn && r.flight_date >= cutoff && r.flight_date <= today)
+      .sort((a,b) => b.flight_date.localeCompare(a.flight_date));
+    const {legs,rows} = AeroView.choose(all,leg);
 
-    if (!rows.length) return { found: false, flight_no: fn };
+    if (!rows.length) return { found:false, flight_no:fn, legs };
 
     const total = rows.length;
+    let known = 0;
     const acCounts = new Map();
     const regCounts = new Map();
     const wdMatrix = WEEKDAYS.map((label, i) => ({ weekday: i, label, total: 0, counts: {} }));
     let wbCount = 0;
 
     for (const r of rows) {
-      acCounts.set(r.actual_aircraft, (acCounts.get(r.actual_aircraft) || 0) + 1);
       if (r.registration) regCounts.set(r.registration, (regCounts.get(r.registration) || 0) + 1);
+      if (!r.actual_aircraft || r.actual_aircraft === "UNKNOWN") continue;
+      known++;
+      acCounts.set(r.actual_aircraft, (acCounts.get(r.actual_aircraft) || 0) + 1);
       if (r.is_widebody) wbCount++;
       const wd = weekdayIndex(r.flight_date);
       wdMatrix[wd].total++;
@@ -301,10 +304,10 @@
         code,
         ...acInfo(code),
         count,
-        pct: Math.round((count * 1000) / total) / 10,
+        pct: Math.round((count * 1000) / known) / 10,
       }));
-    const dominant = dist[0];
-    const wbRate = Math.round((wbCount * 1000) / total) / 10;
+    const dominant = dist[0] || {code:"UNKNOWN",name:"待核",short:"待核",pct:null};
+    const wbRate = known ? Math.round((wbCount * 1000) / known) / 10 : null;
 
     let streakDays = 0;
     const streakAc = rows[0].actual_aircraft;
@@ -313,11 +316,12 @@
       else break;
     }
 
-    const score = Math.min(100, Math.round(dominant.pct * 0.88 + Math.min(12, total * 1.5)));
-    const grade = score >= 88 ? ["S", "极稳"] : score >= 74 ? ["A", "较稳"] : score >= 55 ? ["B", "偶有串飞"] : ["C", "波动较高"];
-
-    const route = rows.find(r => r.origin && r.destination) || rows[0];
-    const origin = route.origin, dest = route.destination;
+    const origin = rows[0].origin, dest = rows[0].destination;
+    const sample = new Set(rows.filter(r => r.actual_aircraft && r.actual_aircraft !== "UNKNOWN").map(r => r.flight_date)).size;
+    const rating = state.bundle.ratings?.[fn+"|"+origin+"|"+dest]?.[sample];
+    const [score,grade,recommend] = rating || [null,"",null];
+    const gradeLabel = grade ? {S:"高度一致", A:"较稳定", B:"有变化", C:"波动较大"}[grade] :
+      sample < 7 ? "样本不足" : "评分待更新";
     const regs = [...regCounts.entries()]
       .sort((a, b) => b[1] - a[1])
       .map(([reg, count]) => ({
@@ -328,7 +332,7 @@
       }));
 
     const liveries = regs.filter((x) => x.fleet?.is_special_livery);
-    const verdict = `近 ${days} 天云端共捕获 ${fn} 真实执飞 ${total} 班：主力机型 ${dominant.name} (${dominant.code}，占 ${dominant.pct}%)，宽体率 ${wbRate}%，当前连续 ${streakDays} 班由 ${AeroLibrary.model(streakAc)} 执飞${
+    const verdict = !known ? "机型待核，暂无宽体率。" : `近 ${days} 天云端共捕获 ${fn} 真实执飞 ${total} 班，其中 ${known} 条机型已知。主力机型 ${dominant.name} (${dominant.code}，占 ${dominant.pct}%)，宽体率 ${wbRate}%，最近连续 ${streakDays} 条记录由 ${AeroLibrary.model(streakAc)} 执飞${
       liveries.length ? `；🎨 出现彩绘/明星机：${liveries.map((l) => `${l.reg}(${l.fleet.livery_name})`).join("、")}` : ""
     }。`;
 
@@ -346,8 +350,7 @@
       streakAc,
       streakDays,
       score,
-      grade: grade[0],
-      gradeLabel: grade[1],
+      grade, gradeLabel, sample, legs, recommend,
       dist,
       topCodes: dist.slice(0, 6).map((d) => d.code),
       wdMatrix,
@@ -358,14 +361,20 @@
     };
   }
 
-  function renderFlight(flightNo, record = false) {
+  function renderFlight(flightNo, record = false, leg = null) {
     const fn = (flightNo || "").trim().toUpperCase();
     if (!fn) return;
     if (record) AeroLibrary.remember(fn);
+    if (!leg && !record && fn === state.currentFlight) leg = state.currentLeg;
     state.currentFlight = fn;
     document.getElementById("flightInput").value = fn;
     const days = Number(document.getElementById("flightDays").value || 30);
-    const d = analyzeFlightLocal(fn, days);
+    const d = analyzeFlightLocal(fn, days, leg);
+    if (!d.found && d.legs?.length) {
+      toast("该航段在当前窗口无记录，已切换到有记录的航段");
+      return renderFlight(fn, false, AeroView.leg(d.legs[0]));
+    }
+    state.currentLeg = d.found ? {origin:d.origin, destination:d.dest} : null;
     const area = document.getElementById("flightResultArea");
 
     if (!d.found) {
@@ -374,63 +383,55 @@
           <h3>云端近 ${days} 天暂未捕获 ${esc(fn)}</h3>
           <p class="text-sm">可能是采集时段或接收站覆盖有限。可调整统计窗口，或去外部雷达查看。</p>
           <div class="btn-row" style="justify-content:center; margin-top:10px;">
-            <a class="ext-link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(fn.toLowerCase())}" target="_blank" rel="noopener">🌐 FR24 查 ${esc(fn)}</a>
-            <a class="ext-link" href="https://www.flightera.net/en/flight/${encodeURIComponent(fn)}" target="_blank" rel="noopener">📊 Flightera 历史</a>
+            <a class="ext-link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(fn.toLowerCase())}" target="_blank" rel="noopener"><ap-icon name="radar"></ap-icon> FR24 查 ${esc(fn)}</a>
+            <a class="ext-link" href="https://www.flightera.net/en/flight/${encodeURIComponent(fn)}" target="_blank" rel="noopener"><ap-icon name="chart"></ap-icon> Flightera 历史</a>
           </div>
         </div>`;
       return;
     }
 
-    const rtText = d.origin && d.dest ? `${d.origin} ${apName(d.origin)} → ${d.dest} ${apName(d.dest)}` : "航线待补充";
     area.innerHTML = `
-      <div class="card">
+      <section class="card av-hero">
         <div class="flight-summary">
-          <div>
-            <div class="hero-route">
-              <div>
-                <span class="flight-big mono">${esc(d.flight_no)}</span>
-                <span class="badge" style="margin-left:6px;">${esc(d.airline_name)}</span>
-              </div>
-              <span class="badge badge-real">100% 真实云端捕获</span>
-            </div>
-            <div class="route-big mt-6">${esc(rtText)}</div>
-            <div class="btn-row mt-8">
-              <a class="ext-link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(d.flight_no.toLowerCase())}" target="_blank" rel="noopener">FR24 详情 ↗</a>
-              <a class="ext-link" href="https://www.flightera.net/en/flight/${encodeURIComponent(d.flight_no)}" target="_blank" rel="noopener">Flightera ↗</a>
-            </div>
-          </div>
+          <div class="av-flight"></div>
           <aside class="today-plane"></aside>
         </div>
-
+      </section>
+      <div class="card mt-12">
         <div class="kpi-grid mt-12">
           <div class="kpi-box">
             <div class="kpi-label">主力机型</div>
             <div class="kpi-val mono" style="color:var(--accent)">${esc(d.dominant.short)}</div>
-            <div class="kpi-sub">${esc(d.dominant.code)} · 占 ${d.dominant.pct}%</div>
+            <div class="kpi-sub">${esc(d.dominant.code)} · ${d.sample ? "占 "+d.dominant.pct+"%" : "待核"}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">宽体机率</div>
-            <div class="kpi-val mono" style="color:${d.wbRate >= 70 ? "var(--emerald)" : "var(--text)"}">${d.wbRate}%</div>
-            <div class="kpi-sub">${d.dominant.is_widebody ? "宽体主力" : "窄体主力"}</div>
+            <div class="kpi-val mono" style="color:${d.wbRate >= 70 ? "var(--emerald)" : "var(--text)"}">${d.wbRate == null ? "—" : d.wbRate+"%"}</div>
+            <div class="kpi-sub">${!d.sample ? "待核" : d.dominant.is_widebody ? "宽体主力" : "窄体主力"}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">稳定度</div>
-            <div class="kpi-val mono">${d.score}</div>
-            <div class="kpi-sub">${esc(d.grade)} 级 · ${esc(d.gradeLabel)}</div>
+            <div class="kpi-val mono">${d.score ?? "—"}</div>
+            <div class="kpi-sub">${d.grade ? esc(d.grade)+" 级 · " : ""}${esc(d.gradeLabel)}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">真实样本</div>
             <div class="kpi-val mono">${d.total} 班</div>
-            <div class="kpi-sub">连续 ${d.streakDays} 班 ${esc(AeroLibrary.model(d.streakAc))}</div>
+            <div class="kpi-sub">连续 ${d.streakDays} 条记录 ${esc(AeroLibrary.model(d.streakAc))}</div>
           </div>
         </div>
 
-        ${d.liveries.length ? `<div class="callout gold mt-12">🎨 <strong>彩绘/明星机出没：</strong>${d.liveries.map((l) => `${esc(l.reg)} (${esc(l.fleet.livery_name)})`).join(" · ")}</div>` : ""}
+        ${d.liveries.length ? `<div class="callout gold mt-12"><ap-icon name="paint"></ap-icon> <strong>彩绘/明星机出没：</strong>${d.liveries.map((l) => `${esc(l.reg)} (${esc(l.fleet.livery_name)})`).join(" · ")}</div>` : ""}
 
         <div class="callout mt-12">${esc(d.verdict)}</div>
+            <div class="btn-row mt-8">
+              <a class="ext-link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(d.flight_no.toLowerCase())}" target="_blank" rel="noopener">FR24 详情 ↗</a>
+              <a class="ext-link" href="https://www.flightera.net/en/flight/${encodeURIComponent(d.flight_no)}" target="_blank" rel="noopener">Flightera ↗</a>
+            </div>
+
 
         <div class="btn-row mt-10">
-          <button class="btn btn-accent btn-sm" id="btnMobileAiFlight" type="button">✨ AI 深度研判（使用本机 Key）</button>
+          <button class="btn btn-accent btn-sm" id="btnMobileAiFlight" type="button"><ap-icon name="dots"></ap-icon> AI 深度研判（使用本机 Key）</button>
         </div>
         <div id="mobileAiOut" class="md-box mt-10"></div>
       </div>
@@ -438,27 +439,27 @@
       <div class="charts-two mt-12">
         <div class="card">
           <div class="card-head">
-            <h3>📅 星期执飞热力图</h3>
-            <span class="text-xs muted">近 ${d.days} 天各星期几累计次数 · 每天仅 1 班</span>
+            <h3><ap-icon name="calendar"></ap-icon> 星期执飞热力图</h3>
+            <span class="text-xs muted">近 ${d.days} 天各星期几累计次数</span>
           </div>
           <div id="mChartHeatmap" class="chart-box"></div>
         </div>
         <div class="card">
-          <div class="card-head"><h3>🍩 机型占比分布</h3></div>
+          <div class="card-head"><h3><ap-icon name="ring"></ap-icon> 机型占比分布</h3></div>
           <div id="mChartDonut" class="chart-box"></div>
         </div>
       </div>
 
       <div class="card mt-12">
         <div class="card-head">
-          <h3>📈 每日执飞时间线</h3>
-          <span class="text-xs muted">每日 1 班 · 高柱=宽体 / 低柱=窄体</span>
+          <h3><ap-icon name="chart"></ap-icon> 每日执飞时间线</h3>
+          <span class="text-xs muted">高柱=宽体 / 低柱=窄体</span>
         </div>
         <div id="mChartTimeline" class="chart-box-sm"></div>
       </div>
 
       <div class="card mt-12">
-        <div class="card-head"><h3>🛩️ 执飞机号与真实台账</h3></div>
+        <div class="card-head"><h3><ap-icon name="plane"></ap-icon> 执飞机号与真实台账</h3></div>
         <div class="table-scroll">
           <table class="data-table">
             <thead>
@@ -483,8 +484,12 @@
       </div>
     `;
 
-    AeroLibrary.addFlightLogo(area.querySelector(".flight-big"), d.airline_iata, state.bundle.airline_icao?.[d.airline_iata]);
-    AeroLibrary.renderToday(area.querySelector(".today-plane"), d.rows, d.origin, d.dest, state.authApiBase);
+    AeroView.mount(area, {
+      fn:d.flight_no, iata:d.airline_iata, icao:state.bundle.airline_icao?.[d.airline_iata], name:d.airline_name,
+      legs:d.legs, origin:d.origin, destination:d.dest, from:apName(d.origin), to:apName(d.dest),
+      rows:d.rows, days, sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
+      source:"云端记录 · "+d.total+" 条", base:state.authApiBase
+    }, selected => renderFlight(fn, false, selected));
     area.querySelectorAll("[data-jump-reg]").forEach((b) =>
       b.addEventListener("click", () => {
         switchTab("aircraft");
@@ -515,7 +520,7 @@
           const ac = esc(AeroLibrary.model(d.topCodes[p.value[1]]));
           const cnt = p.value[2];
           const pct = w.total ? Math.round((cnt * 100) / w.total) : 0;
-          return `<strong>${w.label} · ${ac}</strong><br/>所有${w.label}累计 ${w.total} 班（每天仅1班）<br/>其中 ${ac} 执飞 <strong>${cnt} 次</strong> (${pct}%)`;
+          return `<strong>${w.label} · ${ac}</strong><br/>所有${w.label}累计 ${w.total} 班<br/>其中 ${ac} 执飞 <strong>${cnt} 次</strong> (${pct}%)`;
         },
       },
       grid: { top: 16, right: 12, bottom: 26, left: 4, containLabel: true },
@@ -555,7 +560,7 @@
         textStyle: { color: t.text },
         formatter: (ps) => {
           const r = ps[0]?.data?.raw;
-          return r ? `<strong>${r.flight_date} (${WEEKDAYS[weekdayIndex(r.flight_date)]}) · 当日 1 班</strong><br/>机型：${esc(AeroLibrary.model(r.actual_aircraft))} ${r.is_widebody ? "(宽体)" : "(窄体)"}<br/>机号：${r.registration || "-"}` : "";
+          return r ? `<strong>${r.flight_date} (${WEEKDAYS[weekdayIndex(r.flight_date)]})</strong><br/>机型：${esc(AeroLibrary.model(r.actual_aircraft))} ${r.actual_aircraft === "UNKNOWN" ? "(待核)" : r.is_widebody ? "(宽体)" : "(窄体)"}<br/>机号：${r.registration || "-"}` : "";
         },
       },
       grid: { top: 20, right: 12, bottom: 28, left: 46 },
@@ -650,10 +655,11 @@
     const oriSet = new Set(expandCityAirports(ori, sameCity));
     const dstSet = new Set(expandCityAirports(dst, sameCity));
 
-    const matched = state.records.filter((r) =>
+    const start = AeroView.dayAt(-29), end = AeroView.dayAt(0);
+    const matched = state.records.filter((r) => r.flight_date >= start && r.flight_date <= end && (
       bidir
         ? (oriSet.has(r.origin) && dstSet.has(r.destination)) || (dstSet.has(r.origin) && oriSet.has(r.destination))
-        : oriSet.has(r.origin) && dstSet.has(r.destination)
+        : oriSet.has(r.origin) && dstSet.has(r.destination))
     );
     const area = document.getElementById("routeResultArea");
     if (!matched.length) {
@@ -661,19 +667,24 @@
       return;
     }
 
-    const fns = [...new Set(matched.map((r) => r.flight_no))];
-    const list = fns
-      .map((fn) => analyzeFlightLocal(fn, 30))
-      .filter((x) => x.found)
-      .sort((a, b) => b.wbRate - a.wbRate || b.score - a.score || b.total - a.total);
-
+    const legs = new Map();
+    for (const row of matched) {
+      const key = row.flight_no+"|"+AeroView.legKey(row);
+      if (!legs.has(key)) legs.set(key, []);
+      legs.get(key).push(row);
+    }
+    const list = [...legs.values()]
+      .map(group => analyzeFlightLocal(group[0].flight_no, 30, null, group))
+      .filter(x => x.found)
+      .sort((a,b) => (b.recommend ?? 0)-(a.recommend ?? 0) || (b.wbRate ?? -1)-(a.wbRate ?? -1) || b.total-a.total
+        || a.flight_no.localeCompare(b.flight_no) || a.origin.localeCompare(b.origin) || a.dest.localeCompare(b.dest));
     const oriLabel = oriSet.size > 1 ? [...oriSet].join("/") : `${apName(ori)}(${ori})`;
     const dstLabel = dstSet.size > 1 ? [...dstSet].join("/") : `${apName(dst)}(${dst})`;
 
     area.innerHTML = `
       <div class="card">
         <div class="card-head">
-          <h3>📊 ${esc(oriLabel)} ${bidir ? "⇄" : "→"} ${esc(dstLabel)}</h3>
+          <h3><ap-icon name="chart"></ap-icon> ${esc(oriLabel)} ${bidir ? "⇄" : "→"} ${esc(dstLabel)}</h3>
           <span class="badge badge-info">共 ${list.length} 个航班</span>
         </div>
         <div id="mChartRoute" class="chart-box"></div>
@@ -683,18 +694,19 @@
         <div class="table-scroll">
           <table class="data-table">
             <thead>
-              <tr><th>航班</th><th>航司</th><th>方向</th><th>主力机型</th><th>宽体率</th><th>样本</th></tr>
+              <tr><th>航班</th><th>航司</th><th>方向</th><th>主力机型</th><th>宽体率</th><th>稳定度</th><th>样本</th></tr>
             </thead>
             <tbody>
               ${list
                 .map(
                   (f) => `
                 <tr>
-                  <td><button class="link-btn mono" data-jump-fn="${esc(f.flight_no)}">${esc(f.flight_no)}</button></td>
+                  <td><button class="link-btn mono" data-origin="${esc(f.origin)}" data-dest="${esc(f.dest)}" data-jump-fn="${esc(f.flight_no)}">${esc(f.flight_no)}</button></td>
                   <td>${esc(f.airline_name)}</td>
                   <td class="mono">${esc(f.origin)}→${esc(f.dest)}</td>
                   <td class="mono"><strong>${esc(f.dominant.short)}</strong></td>
-                  <td class="mono" style="color:${f.wbRate >= 70 ? "var(--emerald)" : "var(--text)"}"><strong>${f.wbRate}%</strong></td>
+                  <td class="mono" style="color:${f.wbRate >= 70 ? "var(--emerald)" : "var(--text)"}"><strong>${f.wbRate == null ? "—" : f.wbRate+"%"}</strong></td>
+                  <td>${f.score == null ? esc(f.gradeLabel) : f.score+" 分"}</td>
                   <td class="mono">${f.total} 班</td>
                 </tr>`
                 )
@@ -708,11 +720,11 @@
     area.querySelectorAll("[data-jump-fn]").forEach((b) =>
       b.addEventListener("click", () => {
         switchTab("flight");
-        renderFlight(b.dataset.jumpFn, true);
+        renderFlight(b.dataset.jumpFn, true, {origin:b.dataset.origin, destination:b.dataset.dest});
       })
     );
 
-    const rows = list.map(f => [f.flight_no, f.dominant.short, f.wbRate, f.score]);
+    const rows = list.map(f => [f.flight_no, f.dominant.short, f.wbRate, f.score, f.origin+" → "+f.dest]);
     const decorate = AeroLibrary.addFlightLogos(area, list, state.bundle.airline_icao);
     mountChart("mChartRoute", (t, chart) => window.routeRankingOption(chart, t, rows, decorate));
   }
@@ -741,7 +753,7 @@
               <strong class="mono" style="color:var(--accent)">${esc(f.registration)}</strong>
               <span class="badge badge-info">${esc(f.aircraft_icao)}</span>
             </div>
-            <div class="mt-6"><span class="badge badge-gold">🎨 ${esc(f.livery_name)}</span></div>
+            <div class="mt-6"><span class="badge badge-gold"><ap-icon name="paint"></ap-icon> ${esc(f.livery_name)}</span></div>
             <div class="text-xs mt-6"><strong>${esc(f.airline_name)}</strong> · ${esc(f.aircraft_name)}</div>
             <div class="text-xs muted mt-4">${esc(f.cabin_layout || "")}</div>
             <div class="text-xs muted mt-4">云端已捕获 ${cnt} 班</div>
@@ -774,7 +786,7 @@
           <div>
             <span class="flight-big mono">${esc(reg)}</span>
             ${acCode ? `<span class="badge badge-info" style="margin-left:6px;">${esc(AeroLibrary.model(acCode))}</span>` : ""}
-            ${fl?.is_special_livery ? `<span class="badge badge-gold" style="margin-left:4px;">🎨 ${esc(fl.livery_name)}</span>` : ""}
+            ${fl?.is_special_livery ? `<span class="badge badge-gold" style="margin-left:4px;"><ap-icon name="paint"></ap-icon> ${esc(fl.livery_name)}</span>` : ""}
           </div>
           <span class="badge badge-real">云端捕获 ${rows.length} 班</span>
         </div>
@@ -797,7 +809,7 @@
                         (r) => `
                       <tr>
                         <td class="mono">${esc(r.flight_date)}</td>
-                        <td><button class="link-btn mono" data-jump-fn="${esc(r.flight_no)}">${esc(r.flight_no)}</button></td>
+                        <td><button class="link-btn mono" data-origin="${esc(r.origin)}" data-dest="${esc(r.destination)}" data-jump-fn="${esc(r.flight_no)}">${esc(r.flight_no)}</button></td>
                         <td class="mono">${esc(r.origin || "-")}→${esc(r.destination || "-")}</td>
                         <td class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</td>
                       </tr>`
@@ -814,7 +826,7 @@
     area.querySelectorAll("[data-jump-fn]").forEach((b) =>
       b.addEventListener("click", () => {
         switchTab("flight");
-        renderFlight(b.dataset.jumpFn, true);
+        renderFlight(b.dataset.jumpFn, true, {origin:b.dataset.origin, destination:b.dataset.dest});
       })
     );
   }
@@ -956,9 +968,9 @@
   async function runMobileAiForFlight(d) {
     const out = document.getElementById("mobileAiOut");
     const btn = document.getElementById("btnMobileAiFlight");
-    const prompt = `你是专业民航飞友顾问。请仅根据以下真实统计数据，用简洁中文 Markdown 输出 ${d.flight_no} (${d.origin || "?"}->${d.dest || "?"}) 的执飞规律研判（包含主力机型、宽体率、周期规律和购票建议，不要编造数据）：\n${JSON.stringify({
+    const prompt = `你是专业民航飞友顾问。有效日期少于 7 天或无稳定度评分时，只描述已采集记录，不评级、不预测。未采集不代表停飞。请仅根据以下真实统计数据，用简洁中文 Markdown 输出 ${d.flight_no} (${d.origin || "?"}->${d.dest || "?"}) 的执飞规律研判（包含主力机型、宽体率、周期规律和购票建议，不要编造数据）：\n${JSON.stringify({
       flight_no: d.flight_no,
-      total_flights: d.total,
+      total_flights: d.total, sample_days:d.sample, stability_score:d.score, stability_label:d.gradeLabel,
       dominant: d.dominant,
       widebody_rate: d.wbRate,
       distribution: d.dist,
@@ -982,12 +994,12 @@
         });
         const j = await resp.json();
         if (!resp.ok || !j.ok) throw new Error(j.error || `HTTP ${resp.status}`);
-        out.innerHTML = `<div class="text-xs muted mb-4">☁️ 账号共享模型：${esc(j.provider)} (${esc(j.model)}) · ${j.latency_ms} ms</div>` + renderMd(j.content);
+        out.innerHTML = `<div class="text-xs muted mb-4"><ap-icon name="cloud"></ap-icon> 账号共享模型：${esc(j.provider)} (${esc(j.model)}) · ${j.latency_ms} ms</div>` + renderMd(j.content);
       } catch (err) {
         out.innerHTML = `<div class="callout gold">调用失败：${esc(err.message)}</div>`;
       } finally {
         btn.disabled = false;
-        btn.textContent = "✨ AI 深度研判";
+        btn.innerHTML = "<ap-icon name='dots'></ap-icon> AI 深度研判";
       }
       return;
     }
@@ -1038,7 +1050,7 @@
       out.innerHTML = `<div class="callout gold">调用失败：${esc(err.message)}（提示：登录 Cloudflare 云端账号后可自动转发解决跨域限制）</div>`;
     } finally {
       btn.disabled = false;
-      btn.textContent = "✨ AI 深度研判";
+      btn.innerHTML = "<ap-icon name='dots'></ap-icon> AI 深度研判";
     }
   }
 

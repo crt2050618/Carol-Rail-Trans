@@ -34,3 +34,17 @@ test("photo proxy forwards only a validated registration without credentials", a
   await worker.fetch(new Request(url + "invalid%2Fpath/photo"), {});
   assert.equal(lookup.mock.callCount(), 1);
 });
+
+test("default leg favors complete, recent, frequent routes and keeps both airports on switch", () => {
+  const view = {window: {}, HTMLElement: class {}, customElements: {define() {}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {choose} = view.window.AeroView;
+  const second = {...row, destination:"TFU"};
+  const rows = [{...row, destination:"", flight_date:"2026-12-25"}, second, row,
+    {...row, flight_date:"2026-12-23"}, {...row, origin:"INC", flight_date:"2026-12-22"}];
+  assert.equal(choose(rows).legs.length, 4);
+  assert.equal(choose(rows).rows[0], row);
+  assert.equal(choose(rows, second).rows.length, 1);
+  assert.equal(choose(rows, second).rows[0], second);
+  assert.equal(choose(rows, {origin:"INC", destination:"TFU"}).rows.length, 0);
+});

@@ -6,7 +6,8 @@
   <title>AeroPattern · 航班执飞规律雷达</title>
   <link rel="stylesheet" href="/static/css/styles.css" />
   <script src="/static/vendor/echarts.min.js"></script>
-  <link rel="stylesheet" href="/static/css/library.css?v=logos6" />
+  <link rel="stylesheet" href="/static/css/library.css?v=legs1" />
+  <link rel="stylesheet" href="/static/css/flight-view.css?v=legs1" />
 </head>
 <body>
   <div class="app-shell">
@@ -33,11 +34,11 @@
         </div>
 
         <button class="btn btn-secondary btn-sm" id="topSyncCloudBtn" type="button" title="双向合并电脑本地与手机云端近30天真实数据，让电脑版与手机版完全一致">
-          ☁️ 电脑↔手机双向同步
+          <ap-icon name="cloud"></ap-icon> 电脑↔手机双向同步
         </button>
 
         <button class="btn btn-secondary btn-sm" id="topSweepBtn" type="button" title="扫描免费 ADS-B 雷达，一键抓取当前中国及亚太真实在飞航班入库">
-          🌐 实时扫频抓真数据
+          <ap-icon name="radar"></ap-icon> 实时扫频抓真数据
         </button>
 
         <label class="toggle-chip" title="默认仅显示真实采集与导入的数据；勾选后才显示内置演示样本">
@@ -46,11 +47,11 @@
         </label>
 
         <button class="btn btn-secondary btn-sm" id="btnOpenAuth" type="button" title="登录账号以在电脑与手机间共享 AI API Key">
-          👤 <span id="authBtnLabel">登录 / 注册</span>
+          <ap-icon name="user"></ap-icon> <span id="authBtnLabel">登录 / 注册</span>
         </button>
 
         <button class="btn btn-ghost btn-sm" id="themeToggleBtn" type="button" title="切换深色/浅色主题">
-          <span id="themeToggleIcon">☀️</span>
+          <span id="themeToggleIcon"><ap-icon name="sun"></ap-icon></span>
           <span id="themeToggleLabel">浅色模式</span>
         </button>
       </div>
@@ -58,12 +59,12 @@
 
     <!-- Primary Navigation -->
     <nav class="nav-tabs" role="tablist">
-      <button class="nav-tab active" data-tab="flight" role="tab">✈️ 航班规律查询</button>
-      <button class="nav-tab" data-tab="route" role="tab">🗺️ 航线宽体比选</button>
-      <button class="nav-tab" data-tab="aircraft" role="tab">🔎 机号追踪</button>
-      <button class="nav-tab" data-tab="liveries" role="tab">🎨 彩绘机档案</button>
-      <button class="nav-tab" data-tab="collect" role="tab">📡 自动攒数据与导入</button>
-      <button class="nav-tab" data-tab="ai" role="tab">🤖 AI 顾问与设置</button>
+      <button class="nav-tab active" data-tab="flight" role="tab"><ap-icon name="plane"></ap-icon> 航班规律查询</button>
+      <button class="nav-tab" data-tab="route" role="tab"><ap-icon name="route"></ap-icon> 航线宽体比选</button>
+      <button class="nav-tab" data-tab="aircraft" role="tab"><ap-icon name="search"></ap-icon> 机号追踪</button>
+      <button class="nav-tab" data-tab="liveries" role="tab"><ap-icon name="paint"></ap-icon> 彩绘机档案</button>
+      <button class="nav-tab" data-tab="collect" role="tab"><ap-icon name="radar"></ap-icon> 自动攒数据与导入</button>
+      <button class="nav-tab" data-tab="ai" role="tab"><ap-icon name="dots"></ap-icon> AI 顾问与设置</button>
     </nav>
 
     <!-- Main Views -->
@@ -79,6 +80,7 @@
             <div class="input-group w-140">
               <label for="flightDays">统计窗口</label>
               <select id="flightDays">
+                <option value="7">近 7 天</option>
                 <option value="14">近 14 天</option>
                 <option value="30" selected>近 30 天</option>
                 <option value="60">近 60 天</option>
@@ -87,8 +89,8 @@
             </div>
             <div class="btn-group align-end">
               <button class="btn btn-primary" id="btnSearchFlight" type="button">查询执飞规律</button>
-              <button class="btn btn-secondary" id="btnProbeFlightLive" type="button" title="使用免费 adsb.lol + adsbdb 探测该航班此刻是否在飞">📡 实时雷达探测</button>
-              <button class="btn btn-outline" id="btnWatchFlight" type="button" title="加入每日自动蹲守关注清单">⭐ 每日蹲守</button>
+              <button class="btn btn-secondary" id="btnProbeFlightLive" type="button" title="使用免费 adsb.lol + adsbdb 探测该航班此刻是否在飞"><ap-icon name="radar"></ap-icon> 实时雷达探测</button>
+              <button class="btn btn-outline" id="btnWatchFlight" type="button" title="加入每日自动蹲守关注清单"><ap-icon name="star"></ap-icon> 每日蹲守</button>
             </div>
           </div>
           <div id="flightHistory"></div>
@@ -98,7 +100,6 @@
         <div id="flightLiveProbeBox" class="live-banner hidden"></div>
 
         <!-- Dynamic alerts (Change-point / Special Livery / Season) -->
-        <div id="flightAlertsArea" class="alerts-stack"></div>
 
         <!-- Flight analysis main container -->
         <div id="flightResultContainer">
@@ -122,8 +123,8 @@
             <div class="input-group w-140">
               <label for="routeDays">统计窗口</label>
               <select id="routeDays">
-                <option value="30">近 30 天</option>
-                <option value="60" selected>近 60 天</option>
+                <option value="30" selected>近 30 天</option>
+                <option value="60">近 60 天</option>
                 <option value="90">近 90 天</option>
               </select>
             </div>
@@ -137,7 +138,7 @@
             </label>
             <div class="btn-group align-end">
               <button class="btn btn-primary" id="btnCompareRoute" type="button">对比航线宽体率</button>
-              <button class="btn btn-accent" id="btnAiRoute" type="button">✨ AI 选班推荐</button>
+              <button class="btn btn-accent" id="btnAiRoute" type="button"><ap-icon name="dots"></ap-icon> AI 选班推荐</button>
             </div>
           </div>
           <div class="quick-pills-row">
@@ -162,8 +163,8 @@
             </div>
             <div class="btn-group align-end">
               <button class="btn btn-primary" id="btnSearchReg" type="button">查询机号档案</button>
-              <button class="btn btn-secondary" id="btnProbeRegLive" type="button">📡 实时雷达定位</button>
-              <button class="btn btn-outline" id="btnWatchReg" type="button">⭐ 蹲守此飞机</button>
+              <button class="btn btn-secondary" id="btnProbeRegLive" type="button"><ap-icon name="radar"></ap-icon> 实时雷达定位</button>
+              <button class="btn btn-outline" id="btnWatchReg" type="button"><ap-icon name="star"></ap-icon> 蹲守此飞机</button>
             </div>
           </div>
         </div>
@@ -173,7 +174,7 @@
 
         <div class="card mt-16">
           <div class="card-header">
-            <h3>🎨 热门彩绘机与明星机图鉴（点击即查轨迹与实时定位）</h3>
+            <h3><ap-icon name="paint"></ap-icon> 热门彩绘机与明星机图鉴（点击即查轨迹与实时定位）</h3>
             <span class="muted text-sm">内置国内/国际高频打卡彩绘与 C919 档案</span>
           </div>
           <button type="button" id="openArchive" class="btn btn-secondary">按航空公司查看全球彩绘机 →</button>
@@ -188,22 +189,22 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h3>📡 免费雷达真实数据采集（定点蹲守 + 区域全网扫频）</h3>
+                <h3><ap-icon name="radar"></ap-icon> 免费雷达真实数据采集（定点蹲守 + 区域全网扫频）</h3>
                 <p class="muted text-sm">直连免费 adsb.lol + adsbdb，实时抓取真实在飞航班、机型、机号与航线入库。</p>
               </div>
               <div class="btn-group wrap">
-                <button class="btn btn-primary" id="btnSweepRegional" type="button">🌐 区域雷达扫频抓真数据</button>
-                <button class="btn btn-secondary" id="btnCollectNow" type="button">⚡ 定点抓拍关注清单</button>
+                <button class="btn btn-primary" id="btnSweepRegional" type="button"><ap-icon name="radar"></ap-icon> 区域雷达扫频抓真数据</button>
+                <button class="btn btn-secondary" id="btnCollectNow" type="button"><ap-icon name="dots"></ap-icon> 定点抓拍关注清单</button>
               </div>
             </div>
 
             <div class="info-callout">
-              <strong>☁️ GitHub 0 元 24 小时云端抓拍 + 本机定时双保险：</strong>
+              <strong><ap-icon name="cloud"></ap-icon> GitHub 0 元 24 小时云端抓拍 + 本机定时双保险：</strong>
               已内置 <code>.github/workflows/cloud_collect.yml</code>，推送至你的 GitHub 仓库后，即使电脑关机，云端每 2 小时也会自动抓拍并仅保留近 <strong>30 天</strong>数据。
               <div id="cloudStatusBanner" class="mt-6 text-sm">正在读取云端同步状态...</div>
               <div class="btn-group wrap mt-8">
-                <button class="btn btn-secondary btn-sm" id="btnSyncCloud" type="button">☁️ 立即同步云端 24h 数据</button>
-                <button class="btn btn-ghost btn-sm" id="btnExportCloudWatch" type="button">📤 导出当前关注清单到 cloud_data/watchlist.json</button>
+                <button class="btn btn-secondary btn-sm" id="btnSyncCloud" type="button"><ap-icon name="cloud"></ap-icon> 立即同步云端 24h 数据</button>
+                <button class="btn btn-ghost btn-sm" id="btnExportCloudWatch" type="button"><ap-icon name="arrow"></ap-icon> 导出当前关注清单到 cloud_data/watchlist.json</button>
               </div>
             </div>
 
@@ -244,15 +245,15 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h3>📥 零成本历史数据导入与本地库管理</h3>
+                <h3><ap-icon name="box"></ap-icon> 零成本历史数据导入与本地库管理</h3>
                 <p class="muted text-sm">把 FR24、Flightera、航旅纵横或飞常准看到的近 30 天记录一键喂给本地库。</p>
               </div>
             </div>
 
             <div class="subtabs">
-              <button class="subtab active" data-subtab="text" type="button">📝 文本 / CSV 粘贴导入</button>
-              <button class="subtab" data-subtab="image" type="button">🖼️ 截图 AI 识图导入 (Gemini)</button>
-              <button class="subtab" data-subtab="db" type="button">💾 数据库管理与备份</button>
+              <button class="subtab active" data-subtab="text" type="button"><ap-icon name="box"></ap-icon> 文本 / CSV 粘贴导入</button>
+              <button class="subtab" data-subtab="image" type="button"><ap-icon name="box"></ap-icon> 截图 AI 识图导入 (Gemini)</button>
+              <button class="subtab" data-subtab="db" type="button"><ap-icon name="save"></ap-icon> 数据库管理与备份</button>
             </div>
 
             <!-- Text/CSV Import -->
@@ -267,7 +268,7 @@
 17 Dec 2026 | SHA -> PEK | A350-900 (B-305X)
 12月16日 MU5101 777-300ER B-2001"></textarea>
               <div class="btn-group mt-10">
-                <button class="btn btn-primary" id="btnParseText" type="button">🔍 解析并预览</button>
+                <button class="btn btn-primary" id="btnParseText" type="button"><ap-icon name="search"></ap-icon> 解析并预览</button>
                 <button class="btn btn-ghost" id="btnFillImportSample" type="button">填入测试样例</button>
               </div>
             </div>
@@ -286,7 +287,7 @@
                 点击选择截图，拖拽图片到此处，或直接按 <strong>Ctrl + V</strong> 粘贴截图
               </div>
               <div class="btn-group mt-10">
-                <button class="btn btn-accent" id="btnParseImage" type="button">✨ Gemini 识图解析</button>
+                <button class="btn btn-accent" id="btnParseImage" type="button"><ap-icon name="dots"></ap-icon> Gemini 识图解析</button>
               </div>
             </div>
 
@@ -296,9 +297,9 @@
               <div class="btn-group mt-16 wrap">
                 <a class="btn btn-secondary" href="/api/flights/export/csv?include_demo=true" download>⬇️ 导出全部数据 (CSV)</a>
                 <a class="btn btn-outline" href="/api/flights/export/csv?include_demo=false" download>⬇️ 仅导出真实数据 (CSV)</a>
-                <button class="btn btn-outline" id="btnPruneOld" type="button">🗓️ 立即清理超期旧数据</button>
-                <button class="btn btn-danger-outline" id="btnClearDemo" type="button">🧹 一键清空示例演示数据</button>
-                <button class="btn btn-ghost" id="btnRestoreDemo" type="button">♻️ 恢复示例演示数据</button>
+                <button class="btn btn-outline" id="btnPruneOld" type="button"><ap-icon name="calendar"></ap-icon> 立即清理超期旧数据</button>
+                <button class="btn btn-danger-outline" id="btnClearDemo" type="button"><ap-icon name="box"></ap-icon> 一键清空示例演示数据</button>
+                <button class="btn btn-ghost" id="btnRestoreDemo" type="button"><ap-icon name="sync"></ap-icon> 恢复示例演示数据</button>
               </div>
               <p class="muted text-sm mt-12">
                 数据库文件保存在 <code>data/aeropattern.db</code>。1 万条真实航班记录仅占约 2~3 MB 硬盘空间。
@@ -309,7 +310,7 @@
             <div id="importPreviewArea" class="hidden mt-16">
               <div class="card-header">
                 <h4 id="importPreviewTitle">解析预览</h4>
-                <button class="btn btn-primary btn-sm" id="btnCommitImport" type="button">✅ 确认写入本地数据库</button>
+                <button class="btn btn-primary btn-sm" id="btnCommitImport" type="button"><ap-icon name="save"></ap-icon> 确认写入本地数据库</button>
               </div>
               <div id="importWarnings" class="alerts-stack"></div>
               <div class="table-wrap mt-8">
@@ -338,7 +339,7 @@
           <div class="card chat-card">
             <div class="card-header">
               <div>
-                <h3>🤖 AI 飞友规律顾问</h3>
+                <h3><ap-icon name="dots"></ap-icon> AI 飞友规律顾问</h3>
                 <p class="muted text-sm">自动检索本地航班统计事实，支持 DeepSeek / 通义千问 / Gemini 无幻觉研判。</p>
               </div>
               <div class="btn-group">
@@ -365,7 +366,7 @@
             <div id="chatMessages" class="chat-messages">
               <div class="chat-bubble assistant">
                 <div class="chat-meta">AeroPattern AI 顾问</div>
-                <div>你好，同好！✈️ 我已接入你本地数据库里的航班统计引擎。直接问我某个航班号、某条航线宽体率，或者某架彩绘机，我会结合真实统计为你分析（需先在右侧填入任意一家免费/低价模型 API Key）。</div>
+                <div>你好，同好！<ap-icon name="plane"></ap-icon> 我已接入你本地数据库里的航班统计引擎。直接问我某个航班号、某条航线宽体率，或者某架彩绘机，我会结合真实统计为你分析（需先在右侧填入任意一家免费/低价模型 API Key）。</div>
               </div>
             </div>
 
@@ -379,10 +380,10 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h3>⚙️ 大模型 API 与数据源设置</h3>
+                <h3><ap-icon name="settings"></ap-icon> 大模型 API 与数据源设置</h3>
                 <p class="muted text-sm">所有 Key 仅保存在本机 <code>data/settings.json</code>，绝不上传第三方。</p>
               </div>
-              <button class="btn btn-primary" id="btnSaveSettings" type="button">💾 保存设置</button>
+              <button class="btn btn-primary" id="btnSaveSettings" type="button"><ap-icon name="save"></ap-icon> 保存设置</button>
             </div>
 
             <div class="settings-section">
@@ -482,7 +483,7 @@
   <div id="authModalBackdrop" class="modal-backdrop hidden">
     <div class="card modal-card">
       <div class="card-header">
-        <h3 id="authModalTitle">👤 账号登录与共享 API Key</h3>
+        <h3 id="authModalTitle"><ap-icon name="user"></ap-icon> 账号登录与共享 API Key</h3>
         <button class="btn btn-ghost btn-sm" id="btnCloseAuthModal" type="button">✕</button>
       </div>
       <div id="authModeBanner" class="info-callout text-sm"></div>
@@ -492,10 +493,10 @@
           已登录账号：<strong id="authCurrentUsername" class="mono"></strong>
         </div>
         <p class="muted text-sm mt-8">
-          在「🤖 AI 顾问与设置」中保存的 DeepSeek / 千问 / Gemini API Key 会自动加密同步到你的账号中，手机与电脑登录同一账号即可共享使用。
+          在「<ap-icon name="dots"></ap-icon> AI 顾问与设置」中保存的 DeepSeek / 千问 / Gemini API Key 会自动加密同步到你的账号中，手机与电脑登录同一账号即可共享使用。
         </p>
         <div class="btn-group wrap mt-12">
-          <button class="btn btn-primary" id="btnSyncAccountVault" type="button">🔄 同步账号共享 API Key</button>
+          <button class="btn btn-primary" id="btnSyncAccountVault" type="button"><ap-icon name="sync"></ap-icon> 同步账号共享 API Key</button>
           <button class="btn btn-danger-outline" id="btnLogoutAccount" type="button">退出登录</button>
         </div>
       </div>
@@ -532,12 +533,13 @@
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="/static/js/api.js"></script>
-  <script src="/static/js/ui.js"></script>
+  <script src="/static/js/api.js?v=legs1"></script>
+  <script src="/static/js/ui.js?v=legs1"></script>
   <!-- Keep the ranking helper and its chart caller on the same cache version. -->
-  <script src="/static/js/library.js?v=logos6"></script>
-  <script src="/static/js/route-ranking.js?v=logos6"></script>
-  <script src="/static/js/charts.js?v=logos6"></script>
-  <script src="/static/js/app.js?v=logos6"></script>
+  <script src="/static/js/library.js?v=legs1"></script>
+  <script src="/static/js/flight-view.js?v=legs1"></script>
+  <script src="/static/js/route-ranking.js?v=legs1"></script>
+  <script src="/static/js/charts.js?v=legs1"></script>
+  <script src="/static/js/app.js?v=legs1"></script>
 </body>
 </html>

@@ -169,15 +169,20 @@ window.AeroLibrary = (() => {
     return {day, row: ids.size === 1 ? valid[0] : null, message, code: types.size === 1 ? [...types][0] : ""};
   }
   let flightObserver;
-  function renderToday(box, rows, origin, destination, base = "") {
+  function renderToday(box, rows, origin, destination, base = "", selected) {
     flightObserver?.disconnect();
-    const {day, row, message, code} = todayRecord(rows, origin, destination);
+    const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
+    const {day, row, message, code} = todayRecord(rows, origin, destination,
+      selected ? Date.parse(selected) : Date.now());
     const details = el("div", "today-info");
-    details.append(el("small", "", "今日执飞 · " + day.slice(5).replace("-", "/") + " 北京时间"));
+    details.append(el("small", "", (day === today ? "今日执飞" : "历史执飞") + " · " + day.slice(5).replace("-", "/") + " 北京时间"));
     box.replaceChildren(details);
     if (!row) {
+      const radar = document.createElement("ap-icon");
+      radar.setAttribute("name", "radar");
+      box.append(radar);
       if (code) details.append(el("strong", "", model(code)));
-      details.append(el("span", "", message));
+      details.append(el("span", "", day === today ? message : message.replace("今日暂未","当日未")));
       return;
     }
     const reg = row.registration;
@@ -187,7 +192,7 @@ window.AeroLibrary = (() => {
     aircraft.title = code;
     details.append(jump, aircraft);
     if (code) details.append(el("small", "today-type", [aircraftRef[code]?.series, code].filter(Boolean).join(" · ")));
-    details.append(el("small", "", "同机实拍 · 非当日现场图"));
+    details.append(el("small", "", "同机照片，拍摄日期可能不同"));
     const photo = el("div", "lib-photo today-photo", "加载实拍…");
     photo.dataset.reg = reg;
     photo.dataset.endpoint = base + "/api/aircraft/" + encodeURIComponent(reg) + "/photo";

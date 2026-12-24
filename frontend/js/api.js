@@ -36,8 +36,8 @@ window.AeroAPI = (() => {
     // Flights
     getPopularFlights: (includeDemo) =>
       request(`/api/flights/popular?include_demo=${includeDemo}`),
-    getFlightPattern: (flightNo, days, includeDemo) =>
-      request(`/api/flights/${encodeURIComponent(flightNo)}?days=${days}&include_demo=${includeDemo}`),
+    getFlightPattern: (flightNo, days, includeDemo, leg) =>
+      request(`/api/flights/${encodeURIComponent(flightNo)}?${new URLSearchParams({days, include_demo: includeDemo, ...leg})}`),
     probeFlightLive: (flightNo) =>
       request(`/api/flights/${encodeURIComponent(flightNo)}/probe-live?save_if_hit=true`, {
         method: "POST",

@@ -11,7 +11,8 @@ import json
 from backend.flight_dedupe import deduplicate
 import re
 import shutil
-from collections import Counter
+from collections import Counter, defaultdict
+from backend.services.analytics import MIN_RATING_DAYS, percentage, recommendation_score, score_leg
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -63,7 +64,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
 
     shutil.copy2(BASE_DIR / "frontend/js/route-ranking.js", out_dir / "js/route-ranking.js")
 
-    for asset in ("js/library.js", "css/library.css"):
+    for asset in ("js/library.js", "css/library.css", "js/flight-view.js", "css/flight-view.css"):
         shutil.copy2(BASE_DIR / "frontend" / asset, out_dir / asset)
     shutil.copy2(CLOUD_DIR / "liveries.json", out_dir / "liveries.json")
 
@@ -84,6 +85,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
 
     daily_files = sorted(flights_dir.glob("*.json")) if flights_dir.exists() else []
     records_compact: list[list[Any]] = []
+    samples = defaultdict(list)
     dates_included: list[str] = []
     unique_flights: set[str] = set()
     unique_routes: set[str] = set()
@@ -104,7 +106,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
             if r.get("source") == "demo":
                 continue
             ac = (r.get("actual_aircraft") or "").strip().upper()
-            if not fn or not ac:
+            if not fn or not ac or fdate > now_bjt.date().isoformat() or fdate < cutoff_str:
                 continue
             ori = (r.get("origin") or "").strip().upper()
             dst = (r.get("destination") or "").strip().upper()
@@ -117,6 +119,12 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
 
             # Compact tuple: [flight_no, flight_date, origin, dest, aircraft, reg, airline_iata, is_widebody]
             records_compact.append([fn, fdate, ori, dst, ac, reg, airline, wb])
+            if ac != "UNKNOWN":
+                plan = r.get("scheduled_aircraft")
+                samples[f"{fn}|{ori}|{dst}"].append({
+                    "actual_aircraft": ac, "flight_date": fdate, "wb": wb, "reg": reg,
+                    "scheduled_aircraft": get_aircraft_info(plan)["code"] if plan else "",
+                })
             unique_flights.add(fn)
             if ori and dst:
                 unique_routes.add(f"{ori}-{dst}")
@@ -167,7 +175,27 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
 
     cloud_status = _load_json(STATUS_PATH, {})
     auth_cfg = _load_json(CLOUD_DIR / "auth_config.json", {})
+    # Score once per distinct sample, never ship a second scoring formula.
+    # Each leg has at most one observation per day in the deduplicated snapshot.
+    ratings = {}
+    starts = [(now_bjt.date() - timedelta(days=n - 1)).isoformat() for n in (7, 14, 30)]
+    for key, group in samples.items():
+        if len(group) < MIN_RATING_DAYS:
+            continue
+        group.sort(key=lambda r: r["flight_date"], reverse=True)
+        for start in starts:
+            window = [r for r in group if r["flight_date"] >= start]
+            if len(window) < MIN_RATING_DAYS or len(window) in ratings.get(key, {}):
+                continue
+            result = score_leg(window)
+            if result["score"] is not None:
+                rate = percentage(sum(row["wb"] for row in window), len(window))
+                livery = any(fleet_map.get(row["reg"], {}).get("is_special_livery") for row in window)
+                ratings.setdefault(key, {})[len(window)] = [
+                    result["score"], result["grade"], recommendation_score(rate, result["score"], livery)
+                ]
     bundle = {
+        "ratings": ratings,
         "schema_version": 1,
         "generated_at_bjt": now_bjt.isoformat(timespec="seconds"),
         "retention_days": retention_days,

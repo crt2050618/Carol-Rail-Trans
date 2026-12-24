@@ -1,0 +1,152 @@
+// Flight result header and calendar shared by the local and static clients.
+window.AeroView = (() => {
+  const paths = {
+    plane: "M2 13l8-4 1-6q1-2 2 0l1 6 8 4v2l-8-2-1 6 3 2v1l-4-1-4 1v-1l3-2-1-6-8 2z",
+    route: "M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M7 5h10a3.5 3.5 0 0 1 0 7H7a3.5 3.5 0 0 0 0 7h14m-3-3 3 3-3 3",
+    search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
+    paint: "M16 3l5 5-10 10-5-5zM7 14C2 14 5 20 2 21c7 0 8-1 8-4",
+    radar: "M21 12a9 9 0 1 1-9-9M17 12a5 5 0 1 1-5-5M12 12l8-8",
+    star: "M12 2l3 7 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
+    dots: "M10 3v3a5 5 0 0 0 5 5h3-3a5 5 0 0 0-5 5v4-4a5 5 0 0 0-5-5H2h3a5 5 0 0 0 5-5zM19 2v6m-3-3h6M19 16v5m-2.5-2.5h5",
+    cloud: "M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8z",
+    sync: "M4 10a8 8 0 0 1 14-3l2 2V4m0 5h-5M20 14a8 8 0 0 1-14 3l-2-2v5m0-5h5",
+    user: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2a8 6 0 0 1 16 0v2",
+    sun: "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2",
+    moon: "M20 15A9 9 0 0 1 9 3a9.5 9.5 0 1 0 11 12Z",
+    calendar: "M3 5h18v16H3zM7 2v6m10-6v6M3 11h18M7 16h2m5 0h3",
+    chart: "M3 3v18h18M8 16v-5m5 5V6m5 10V9",
+    ring: "M10 3a9 9 0 1 0 11 11H10zM14 2v8h8a9 9 0 0 0-8-8",
+    save: "M4 3h13l4 4v14H3V3zM7 3v6h9V3M7 21v-8h10v8",
+    settings: "M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11M9 4v4h4V4zM14 10v4h4v-4zM6 16v4h4v-4z",
+    arrow: "M4 12h16m-6-6 6 6-6 6",
+    cup: "M7 3h10v6a5 5 0 1 1-10 0zM7 5H3v2q0 5 5 5m9-7h4v2q0 5-5 5M12 14v6m-4 1h8",
+    alert: "M12 3 2 21h20zM12 9v5m0 3v.2",
+    box: "M3 4h18v16H3zM7 8h9M7 12h6M7 16h8"
+  };
+  customElements.define("ap-icon", class extends HTMLElement {
+    connectedCallback() {
+      if (this.firstChild) return;
+      this.setAttribute("aria-hidden", "true");
+      this.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="' + (paths[this.getAttribute("name")] || paths.box) + '"/></svg>';
+    }
+  });
+  const dayAt = offset => new Date(Date.now() + 28800000 + offset * 86400000).toISOString().slice(0, 10);
+  const legKey = r => [r.origin || "", r.destination || ""].join("|");
+  const leg = r => ({origin:r.origin || "", destination:r.destination || ""});
+  function choose(rows, requested) {
+    const groups = new Map();
+    for (const row of rows) {
+      const key = legKey(row);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    const legs = Array.from(groups.values(), group => ({
+      ...leg(group[0]), latest:group[0].flight_date, count:group.length
+    })).sort((a,b) => Number(!!(b.origin && b.destination)) - Number(!!(a.origin && a.destination))
+      || b.latest.localeCompare(a.latest) || b.count-a.count || legKey(a).localeCompare(legKey(b)));
+    return {legs, rows:legs.length ? groups.get(legKey(requested || legs[0])) || [] : []};
+  }
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function control(text, label, fn) {
+    const b = el("button", "", text);
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.onclick = fn;
+    return b;
+  }
+  const airlineColors = {"3U":"#df384b", CA:"#e33841", MU:"#2466d0", CZ:"#008ec9", MF:"#2679d2",
+    HU:"#d63142", HO:"#a05e39", ZH:"#e25137", SC:"#2866be", "9C":"#4a981f", CX:"#008379"};
+  function mount(root, d, onLeg) {
+    const hero = root.querySelector(".av-hero");
+    const color = airlineColors[d.iata];
+    if (color) hero.style.setProperty("--carrier", color);
+    const head = el("div", "av-head");
+    const number = el("span", "flight-code-big flight-big mono", d.fn);
+    AeroLibrary.addFlightLogo(number,d.iata,d.icao);
+    head.append(number, el("strong","av-airline",d.name));
+    if (d.legs.length > 1) {
+      const tabs = el("div", "av-legs");
+      tabs.setAttribute("aria-label","切换航段");
+      for (const option of d.legs) {
+        const name = (option.origin || "?") + " → " + (option.destination || "?");
+        const b = control(name, name + " · " + option.count + " 条记录", () => onLeg(leg(option)));
+        b.setAttribute("aria-pressed",String(legKey(option) === legKey(d)));
+        tabs.append(b);
+      }
+      head.append(tabs);
+    }
+    const route = el("div","av-route");
+    function airport(code,name) {
+      const item = el("div","");
+      item.append(el("b","mono",code || "—"),el("span","",code && name !== code ? name : code ? "机场" : "待补充"));
+      return item;
+    }
+    const arc = el("div","av-arc");
+    arc.innerHTML = '<svg viewBox="0 0 200 54" aria-hidden="true" fill="currentColor"><path d="M6 44Q100 -16 194 44" stroke="currentColor" stroke-width="1.8" stroke-dasharray="4 5" fill="none"/><circle cx="6" cy="44" r="3.5"/><circle cx="194" cy="44" r="3.5"/><path d="M82 9L86 9 91 12 100 12 93 1 97 1 109 12Q123 12 123 15Q123 18 109 18L97 29 93 29 100 18 91 18 86 21 82 21 86 15Z"/></svg>';
+    route.append(airport(d.origin,d.from),arc,airport(d.destination,d.to));
+    const info = hero.querySelector(".av-flight");
+    info.prepend(route);
+    const meta = el("div","av-meta");
+    meta.append(el("span","",d.source),el("span","mono",d.rows.at(-1).flight_date+" — "+d.rows[0].flight_date));
+    info.append(meta);
+    hero.prepend(head);
+    const active = head.querySelector('[aria-pressed="true"]');
+    if (active) active.parentNode.scrollLeft = active.offsetLeft - 10;
+    const calendar = el("div","av-calendar");
+    const strip = el("div","av-strip");
+    const title = el("div","av-calendar-head");
+    const period = el("strong","");
+    let offset = 0, selected = dayAt(0);
+    const prev = control("‹","前七天",()=>{offset+=7; draw();});
+    const next = control("›","后七天",()=>{offset-=7; draw();});
+    const today = control("今天","回到今天",()=>{offset=0; selected=dayAt(0); draw(); photo();});
+    title.append(el("b","","执飞日历"),period,prev,today,next);
+    const box = hero.querySelector(".today-plane");
+    function photo() {
+      AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected);
+    }
+    const records = new Map(d.rows.map(r=>[r.flight_date,r]));
+    function draw() {
+      prev.disabled = offset+7 >= d.days;
+      next.disabled = !offset;
+      const start = Math.min(d.days-1,offset+6);
+      period.textContent = dayAt(-start).slice(5).replace("-","/")+" – "+dayAt(-offset).slice(5).replace("-","/");
+      strip.replaceChildren();
+      for (let i=start;i>=offset;i--) {
+        const date = dayAt(-i), r = records.get(date);
+        const type = r ? AeroLibrary.model(r.actual_aircraft) : "未采集";
+        const b = control("", date+" · "+type+(r?.registration ? " · "+r.registration : ""), ()=>{
+          selected=date;
+          strip.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed","false");
+          b.setAttribute("aria-pressed","true");
+          photo();
+        });
+        b.className = !r ? "absent" : r.source === "demo" ? "demo" : r.actual_aircraft === "UNKNOWN" ? "unknown" : r.is_widebody ? "wide" : "narrow";
+        b.dataset.day = date;
+        b.setAttribute("aria-pressed", String(date===selected));
+        const weekday = "日一二三四五六"[new Date(date).getUTCDay()];
+        b.append(el("span","",i ? date.slice(8)+" 周"+weekday : "今天"),el("i",""),
+          el("strong","mono",r ? r.actual_aircraft === "UNKNOWN" ? "待核" : r.actual_aircraft : "—"),
+          el("small","",r?.source==="demo" ? "示例" : type));
+        strip.append(b);
+      }
+    }
+    calendar.append(title,strip);
+    const takeaway = el("div","av-takeaway");
+    box.setAttribute("aria-live","polite");
+    const level = d.sample<7 ? "样本不足" : d.sample<14 ? "初步参考" : "样本较多";
+    takeaway.append(el("strong",d.sample<14 ? "limited" : "",level+" · "+d.sample+" 天"),
+      el("span","",d.sample ? "近 "+d.days+" 天，"+d.model+" 占已知机型的 "+d.ratio+"%，宽体率 "+d.wb+"%。" : "本航段暂无可核实机型。"));
+    const note = el("div","av-note","空白表示未采集，不代表停飞。"+(d.sample<7 ? "至少 7 个有效日期才评分。" : "稳定度描述已记录的机型一致性。"));
+    hero.append(calendar,takeaway,note);
+    draw();
+    photo();
+  }
+  return {mount,choose,dayAt,leg,legKey};
+})();

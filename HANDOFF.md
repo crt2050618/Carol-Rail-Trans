@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-25 — Flight dashboard and segment-level accuracy
+
+- Both editions use shared zero-build `frontend/js/flight-view.js` and `frontend/css/flight-view.css`. Keep the order of flight and airports, dated aircraft and registration photo, interactive weekly calendar, summary, then details. Missing days do not establish cancellations. Existing navigation, history, import, AI, and management controls remain available.
+- Flight and AI requests accept origin and destination. Compare exact airport pairs even in same-city or bidirectional results. The default favors real, complete, most recently observed segments, then sample count. A source can still associate the same flight/registration with multiple segments on a date. These are observations, not confirmation that the inferred route was flown.
+- `backend/services/analytics.py` owns score_leg and recommendation_score. Pages precomputes ratings for 7/14/30-day inclusive Beijing windows, keyed by flight|origin|destination and known sample count after daily deduplication. The tuple holds stability, grade and recommendation. For a new Pages window, extend the build window list too. Unknown aircraft do not dilute widebody rates. Fewer than 7 distinct known dates gives no rating or recommendation. 7–13 days are preliminary. Weekday evidence needs at least 14 days. Equal records are required for equal results, since local imports and sync lag can change samples.
+- 71 pytest and 12 Node tests passed. Verified stdlib-only Pages build with python -S. Restarted AeroPattern_WebServer. Chrome desktop 1366px and Pages preview 390px passed dark/light, photo and date navigation, SHA–PEK navigation and B-8331 tracking. 3U6352 on Dec 20–24 yielded 5 HAK–TSN and 3 INC–TFU dates, both unrated. Dec 23 is missing on INC–TFU. No collection, Worker or storage changes.
+
 ## 2026-12-24 — Today's aircraft and consistent variant labels
 
 - Both flight-number headings prepend an airline logo sized to 1em. Pages includes the ICAO fallback map alongside airline names. Chrome verified 3U at 1366px and 390px, forced CA fallback and MU without any accessible icon. The heading keeps the flight number alone if all sources fail.
