@@ -267,8 +267,8 @@ window.AeroLibrary = (() => {
     item.append(actions);
     return item;
   }
-  function logo(a) {
-    const icon = el("span", "lib-logo", a.code || a.name.slice(0, 2).toUpperCase());
+  function logo(a, compact = false) {
+    const icon = el("span", "lib-logo", compact ? "" : a.code || a.name.slice(0, 2).toUpperCase());
     const urls = [];
     if (a.code) urls.push("https://images.kiwi.com/airlines/64x64/" + a.code + ".png");
     if (a.name === "COMAC Express") urls.push("https://www.comac.cc/favicon.ico");
@@ -283,11 +283,23 @@ window.AeroLibrary = (() => {
       img.loading = "lazy";
       img.alt = "";
       img.referrerPolicy = "no-referrer";
-      img.onerror = () => { if (urls.length) img.src = urls.shift(); else img.remove(); };
+      img.onerror = () => {
+        if (urls.length) img.src = urls.shift();
+        else if (compact) icon.remove();
+        else img.remove();
+      };
       img.src = urls.shift();
       icon.append(img);
     }
     return icon;
+  }
+  function addFlightLogo(number, iata, icao) {
+    const code = /^[A-Z0-9]{2}$/.test(iata) ? iata : "";
+    const operator = /^[A-Z]{3}$/.test(icao) ? icao : "";
+    if (!code && !operator) return;
+    const icon = logo({code, icao: operator}, true);
+    icon.setAttribute("aria-hidden", "true");
+    number.prepend(icon);
   }
   function draw() {
     const root = byId("panel-liveries");
@@ -420,5 +432,5 @@ window.AeroLibrary = (() => {
       loading = false;
     }
   }
-  return {init, remember, open, latest: () => recent[0], setModels, model, renderToday, todayRecord};
+  return {init, remember, open, latest: () => recent[0], setModels, model, renderToday, todayRecord, addFlightLogo};
 })();

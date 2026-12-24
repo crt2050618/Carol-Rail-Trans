@@ -58,6 +58,11 @@
   --lib-hover: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .card.flight-summary { margin-bottom: 14px; }
+.flight-summary :is(.flight-code-big, .flight-big) {
+  display: inline-flex; align-items: center; gap: .32em; vertical-align: middle; white-space: nowrap;
+}
+.flight-summary .lib-logo { width: 1em; height: 1em; flex: none; border-radius: .2em; }
+.flight-summary .lib-logo img { padding: 0; }
 .flight-summary > div { flex: 2 1 480px; min-width: 0; }
 .flight-summary .flight-hero { margin: 0; justify-content: flex-start; gap: 15px; }
 .today-plane {

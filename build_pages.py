@@ -187,6 +187,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         },
         "airports": airports_map,
         "airlines": airlines_map,
+        "airline_icao": {code: get_airline_info(code)["icao"] for code in airlines_map},
         "aircraft_ref": aircraft_ref,
         "fleet": fleet_map,
         "records": records_compact,

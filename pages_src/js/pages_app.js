@@ -483,6 +483,7 @@
       </div>
     `;
 
+    AeroLibrary.addFlightLogo(area.querySelector(".flight-big"), d.airline_iata, state.bundle.airline_icao?.[d.airline_iata]);
     AeroLibrary.renderToday(area.querySelector(".today-plane"), d.rows, d.origin, d.dest, state.authApiBase);
     area.querySelectorAll("[data-jump-reg]").forEach((b) =>
       b.addEventListener("click", () => {

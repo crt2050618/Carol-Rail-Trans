@@ -4,6 +4,7 @@
 
 ## 2026-12-24 — Today's aircraft and consistent variant labels
 
+- Both flight-number headings prepend an airline logo sized to 1em. Pages includes the ICAO fallback map alongside airline names. Chrome verified 3U at 1366px and 390px, forced CA fallback and MU without any accessible icon. The heading keeps the flight number alone if all sources fail.
 - Both flight summaries use AeroLibrary.renderToday. Match the displayed leg and Beijing calendar day, excluding demo rows. Ambiguous registrations suppress the picture. Thumbnails show the aircraft, with no guarantee of photo date or current paint. Click registration for history, photo for original. The browser lazy loads and keeps at most 32 metadata entries for ten minutes.
 - FastAPI and the deployed auth Worker expose GET /api/aircraft/{registration}/photo for public Planespotters metadata only. Worker uses manual redirect handling. No D1/KV access, image storage or additional background process. ADSBdb and a JetPhotos gallery link provide fallback. Restarted AeroPattern_WebServer.
 - backend/aviation_ref.py provides 67 designators to settings and Pages. Keep the original ICAO keys for analytics, show manufacturer model names throughout. A19N and B773 are distinct. No historical database rewrite. Archive label grouping retains source designations in tooltips and search.

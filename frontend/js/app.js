@@ -767,6 +767,7 @@
         </div>
       `;
 
+      AeroLibrary.addFlightLogo(container.querySelector(".flight-code-big"), d.airline.iata, d.airline.icao);
       AeroLibrary.renderToday(container.querySelector(".today-plane"), d.records, d.origin.iata, d.destination.iata);
       // Bind clicks inside rendered flight dashboard
       container.querySelectorAll("[data-jump-reg]").forEach((el) => {
