@@ -140,49 +140,86 @@ ICAO_TO_IATA_AIRLINE: dict[str, str] = {v[0]: k for k, v in AIRLINES.items()}
 
 # Standardized ICAO aircraft code -> metadata
 AIRCRAFT_TYPES: dict[str, dict[str, Any]] = {
-    "A388": {"name": "空客 A380-800", "short": "A380", "manufacturer": "Airbus", "is_widebody": True, "tier": "超大型宽体双层"},
-    "B748": {"name": "波音 747-8I", "short": "747-8", "manufacturer": "Boeing", "is_widebody": True, "tier": "旗舰宽体四发"},
+    "A388": {"name": "空客 A380-800", "short": "A380-800", "manufacturer": "Airbus", "is_widebody": True, "tier": "超大型宽体双层"},
+    "B748": {"name": "波音 747-8", "short": "747-8", "manufacturer": "Boeing", "is_widebody": True, "tier": "旗舰宽体四发"},
     "B744": {"name": "波音 747-400", "short": "747-400", "manufacturer": "Boeing", "is_widebody": True, "tier": "经典宽体四发"},
     "A35K": {"name": "空客 A350-1000", "short": "A350-1000", "manufacturer": "Airbus", "is_widebody": True, "tier": "新一代旗舰宽体"},
     "A359": {"name": "空客 A350-900", "short": "A350-900", "manufacturer": "Airbus", "is_widebody": True, "tier": "新一代宽体"},
     "B77W": {"name": "波音 777-300ER", "short": "777-300ER", "manufacturer": "Boeing", "is_widebody": True, "tier": "大型远程宽体"},
-    "B772": {"name": "波音 777-200ER", "short": "777-200", "manufacturer": "Boeing", "is_widebody": True, "tier": "远程宽体"},
+    "B772": {"name": "波音 777-200", "short": "777-200", "manufacturer": "Boeing", "is_widebody": True, "tier": "远程宽体"},
     "B78X": {"name": "波音 787-10", "short": "787-10", "manufacturer": "Boeing", "is_widebody": True, "tier": "新一代梦想宽体"},
     "B789": {"name": "波音 787-9", "short": "787-9", "manufacturer": "Boeing", "is_widebody": True, "tier": "新一代梦想宽体"},
     "B788": {"name": "波音 787-8", "short": "787-8", "manufacturer": "Boeing", "is_widebody": True, "tier": "中型梦想宽体"},
-    "A339": {"name": "空客 A330-900neo", "short": "A330neo", "manufacturer": "Airbus", "is_widebody": True, "tier": "新一代中型宽体"},
+    "A339": {"name": "空客 A330-900", "short": "A330-900", "manufacturer": "Airbus", "is_widebody": True, "tier": "新一代中型宽体"},
     "A333": {"name": "空客 A330-300", "short": "A330-300", "manufacturer": "Airbus", "is_widebody": True, "tier": "经典中型宽体"},
     "A332": {"name": "空客 A330-200", "short": "A330-200", "manufacturer": "Airbus", "is_widebody": True, "tier": "经典中型宽体"},
-    "B763": {"name": "波音 767-300ER", "short": "767-300", "manufacturer": "Boeing", "is_widebody": True, "tier": "中型宽体"},
+    "B763": {"name": "波音 767-300", "short": "767-300", "manufacturer": "Boeing", "is_widebody": True, "tier": "中型宽体"},
     "C919": {"name": "中国商飞 C919", "short": "C919", "manufacturer": "COMAC", "is_widebody": False, "tier": "国产干线窄体明星"},
     "C909": {"name": "中国商飞 C909 (ARJ21)", "short": "C909", "manufacturer": "COMAC", "is_widebody": False, "tier": "国产支线喷气"},
     "A21N": {"name": "空客 A321neo", "short": "A321neo", "manufacturer": "Airbus", "is_widebody": False, "tier": "新一代大型窄体"},
-    "A321": {"name": "空客 A321", "short": "A321", "manufacturer": "Airbus", "is_widebody": False, "tier": "大型窄体"},
+    "A321": {"name": "空客 A321ceo", "short": "A321ceo", "manufacturer": "Airbus", "is_widebody": False, "tier": "大型窄体"},
     "A20N": {"name": "空客 A320neo", "short": "A320neo", "manufacturer": "Airbus", "is_widebody": False, "tier": "新一代主力窄体"},
-    "A320": {"name": "空客 A320", "short": "A320", "manufacturer": "Airbus", "is_widebody": False, "tier": "主力窄体"},
-    "A319": {"name": "空客 A319", "short": "A319", "manufacturer": "Airbus", "is_widebody": False, "tier": "高原/短程窄体"},
-    "B38M": {"name": "波音 737 MAX 8", "short": "737 MAX 8", "manufacturer": "Boeing", "is_widebody": False, "tier": "新一代主力窄体"},
+    "A320": {"name": "空客 A320ceo", "short": "A320ceo", "manufacturer": "Airbus", "is_widebody": False, "tier": "主力窄体"},
+    "A319": {"name": "空客 A319ceo", "short": "A319ceo", "manufacturer": "Airbus", "is_widebody": False, "tier": "高原/短程窄体"},
+    "B38M": {"name": "波音 737-8", "short": "737-8", "manufacturer": "Boeing", "is_widebody": False, "tier": "新一代主力窄体"},
     "B738": {"name": "波音 737-800", "short": "737-800", "manufacturer": "Boeing", "is_widebody": False, "tier": "主力窄体"},
     "B737": {"name": "波音 737-700", "short": "737-700", "manufacturer": "Boeing", "is_widebody": False, "tier": "紧凑窄体"},
-    "B739": {"name": "波音 737-900ER", "short": "737-900", "manufacturer": "Boeing", "is_widebody": False, "tier": "加长窄体"},
+    "B739": {"name": "波音 737-900", "short": "737-900", "manufacturer": "Boeing", "is_widebody": False, "tier": "加长窄体"},
     "B752": {"name": "波音 757-200", "short": "757-200", "manufacturer": "Boeing", "is_widebody": False, "tier": "经典远程窄体"},
     "E190": {"name": "巴航工业 E190", "short": "E190", "manufacturer": "Embraer", "is_widebody": False, "tier": "支线喷气"},
     "CRJ9": {"name": "庞巴迪 CRJ-900", "short": "CRJ-900", "manufacturer": "Bombardier", "is_widebody": False, "tier": "支线喷气"},
 }
 
+# One ICAO designator sometimes covers more than one variant. Keep the
+# shared name unless the observation supports a more specific distinction.
+for _maker, _zh, _models in (
+    ("Airbus", "空客", {
+        "A318": "A318", "A19N": "A319neo", "BCS1": "A220-100", "BCS3": "A220-300",
+        "A338": "A330-800", "A342": "A340-200", "A343": "A340-300",
+        "A345": "A340-500", "A346": "A340-600",
+    }),
+    ("Boeing", "波音", {
+        "B732": "737-200", "B733": "737-300", "B734": "737-400", "B735": "737-500",
+        "B736": "737-600", "B37M": "737-7", "B39M": "737-9", "B3XM": "737-10",
+        "B742": "747-200", "B743": "747-300", "B753": "757-300", "B762": "767-200",
+        "B764": "767-400ER", "B773": "777-300", "B77L": "777-200LR / 777F",
+    }),
+    ("Embraer", "巴航工业", {
+        "E170": "E170", "E75L": "E175", "E75S": "E175", "E195": "E195",
+        "E290": "E190-E2", "E295": "E195-E2",
+    }),
+    ("ATR", "ATR", {"AT46": "42-600", "AT75": "72-500", "AT76": "72-600"}),
+    ("Bombardier", "庞巴迪", {"CRJ2": "CRJ-200", "CRJ7": "CRJ-700", "CRJX": "CRJ-1000"}),
+    ("De Havilland", "德哈维兰", {"DH8D": "Dash 8-400", "DH8C": "Dash 8-300"}),
+    ("McDonnell Douglas", "麦道", {"MD11": "MD-11"}),
+):
+    for _code, _model in _models.items():
+        _wide = _code.startswith(("A33", "A34", "B74", "B76", "B77", "MD1"))
+        AIRCRAFT_TYPES[_code] = {
+            "name": f"{_zh} {_model}", "short": f"ATR {_model}" if _maker == "ATR" else _model,
+            "manufacturer": _maker, "is_widebody": _wide, "tier": "宽体" if _wide else "窄体/支线",
+        }
+
 AIRCRAFT_ALIASES: dict[str, str] = {
+    "A319NEO": "A19N", "A319-NEO": "A19N", "A319CEO": "A319", "A319-CEO": "A319",
+    "A320-NEO": "A20N", "A320CEO": "A320", "A320-CEO": "A320",
+    "A321-NEO": "A21N", "A321CEO": "A321", "A321-CEO": "A321",
+    "737-7": "B37M", "737-8": "B38M", "737-9": "B39M", "737-10": "B3XM",
+    "737MAX7": "B37M", "737MAX9": "B39M", "737MAX10": "B3XM",
+    "7M7": "B37M", "7M9": "B39M", "7MJ": "B3XM", "338": "A338",
+    "777F": "B77L", "777-200LR": "B77L", "77L": "B77L", "77F": "B77L",
     "380": "A388", "A380": "A388", "A380-800": "A388", "388": "A388",
     "748": "B748", "747-8": "B748", "747-8I": "B748", "B747-8": "B748", "74H": "B748",
     "744": "B744", "747-400": "B744", "B747-400": "B744",
     "35K": "A35K", "A350-1000": "A35K", "351": "A35K",
-    "359": "A359", "350": "A359", "A350": "A359", "A350-900": "A359", "A350-941": "A359",
-    "77W": "B77W", "773": "B77W", "777-300ER": "B77W", "B777-300ER": "B77W", "B773": "B77W",
+    "359": "A359", "A350-900": "A359", "A350-941": "A359",
+    "77W": "B77W", "773": "B773", "777-300ER": "B77W", "B777-300ER": "B77W", "777-300": "B773",
     "772": "B772", "777-200": "B772", "777-200ER": "B772",
     "78J": "B78X", "78X": "B78X", "787-10": "B78X", "B787-10": "B78X",
-    "789": "B789", "787-9": "B789", "B787-9": "B789", "787": "B789",
+    "789": "B789", "787-9": "B789", "B787-9": "B789",
     "788": "B788", "787-8": "B788", "B787-8": "B788",
-    "339": "A339", "A330-900": "A339", "A330NEO": "A339",
-    "333": "A333", "A330-300": "A333", "A330": "A333", "33H": "A333", "33L": "A333", "33E": "A333",
+    "339": "A339", "A330-900": "A339",
+    "333": "A333", "A330-300": "A333", "33H": "A333", "33L": "A333", "33E": "A333",
     "332": "A332", "A330-200": "A332", "33G": "A332",
     "763": "B763", "767-300": "B763",
     "C919": "C919", "919": "C919", "COMAC C919": "C919", "COMACC919": "C919",
@@ -191,9 +228,9 @@ AIRCRAFT_ALIASES: dict[str, str] = {
     "321": "A321", "A321-200": "A321", "A321-231": "A321",
     "32N": "A20N", "A320NEO": "A20N", "320N": "A20N", "A320-251N": "A20N", "A320-271N": "A20N",
     "320": "A320", "A320-200": "A320", "A320-214": "A320", "A320-232": "A320",
-    "319": "A319", "A319-100": "A319", "A19N": "A319",
+    "319": "A319", "A319-100": "A319",
     "7M8": "B38M", "737MAX8": "B38M", "737 MAX 8": "B38M", "B737-8": "B38M", "B38M": "B38M",
-    "738": "B738", "73H": "B738", "737-800": "B738", "B737-800": "B738", "737": "B738",
+    "738": "B738", "73H": "B738", "737-800": "B738", "B737-800": "B738",
     "73G": "B737", "737-700": "B737", "B737-700": "B737",
     "739": "B739", "737-900": "B739",
     "752": "B752", "757-200": "B752",
@@ -485,9 +522,22 @@ def normalize_aircraft_code(raw: str | None) -> str:
     if no_space in AIRCRAFT_ALIASES:
         return AIRCRAFT_ALIASES[no_space]
 
-    # Substring fallback for longer descriptive labels like "Airbus A350-941" or "Boeing 787-9 Dreamliner"
+    # Recognise engine variants before the four-character family prefix.
+    variant = re.search(r"A3(19|20|21)-?(?:[12]\d{2}N(?:X|Y)?|NEO|[12]\d{2}|CEO)(?![A-Z0-9])", no_space)
+    if variant:
+        return "A" + variant[1] + "N" if "N" in variant[0] else "A3" + variant[1]
+    boeing = re.search(r"737-([6-9])[A-Z0-9]{2}(?![A-Z0-9])", no_space)
+    if boeing:
+        return "B73" + boeing[1]
+    # Avoid reinterpreting an unspecified family as a particular variant.
+    if no_space in {"A330", "A330NEO", "A350", "737", "787", "350"}:
+        return no_space
+    # Model names and aliases in longer descriptions.
+    for code, meta in AIRCRAFT_TYPES.items():
+        if meta["short"].upper() == compact and compact not in {"E175"}:
+            return code
     for alias in sorted(AIRCRAFT_ALIASES.keys(), key=len, reverse=True):
-        if len(alias) >= 4 and alias in compact:
+        if len(alias) >= 4 and (alias in compact or alias in no_space):
             return AIRCRAFT_ALIASES[alias]
     for code in AIRCRAFT_TYPES:
         if code in no_space:

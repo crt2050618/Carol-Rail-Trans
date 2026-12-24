@@ -52,6 +52,27 @@
 .lib-past { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 12px 12px; padding: 9px 0; color: var(--lib-dim); border-top: 1px dashed var(--border); font-size: 12px; }
 .lib-past span { flex-basis: 100%; }
 .lib-photo > a:not(:has(img)) { font-size: 13px; }
+.flight-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px;
+  --lib-dim: var(--text-secondary, var(--text-2));
+  --lib-hover: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.card.flight-summary { margin-bottom: 14px; }
+.flight-summary > div { flex: 2 1 480px; min-width: 0; }
+.flight-summary .flight-hero { margin: 0; justify-content: flex-start; gap: 15px; }
+.today-plane {
+  flex: 1 1 360px; min-width: 0; display: flex; align-items: center; gap: 10px;
+  background: var(--bg-surface-2, var(--surface-2)); border: 1px solid var(--border);
+  border-radius: 13px; padding: 10px; line-height: 1.4;
+}
+.today-info { display: grid; flex: 1 1 138px; min-width: 0; gap: 3px; overflow-wrap: anywhere; font-size: 14px; }
+.today-info small { color: var(--lib-dim); font-size: 11px; }
+.today-reg { justify-self: start; font-size: 22px; font-weight: 800; background: none; border: 0; color: var(--accent); padding: 0; cursor: pointer; }
+.today-reg:hover { text-decoration: underline; }
+.today-photo { flex: 1.3 1 190px; min-width: 0; max-width: 280px; border-radius: 8px; overflow: hidden; font-size: 12px; aspect-ratio: 3/2; }
+.today-photo a { color: var(--accent); text-align: center; overflow-wrap: anywhere; }
+.today-photo small { position: absolute; inset: auto 0 0; background: #060c17cc; color: white; font-size: 10px; padding: 3px; }
+#flightResultContainer .kpi-value.mono, #flightResultArea .kpi-val.mono { overflow-wrap: anywhere; }
 #panel-liveries a, #libFleet .lib-action, #libFleet .lib-reg { color: var(--accent); text-decoration: none; padding: 2px 0; }
 #panel-liveries a:hover { text-decoration: underline; }
 #libFleet .lib-reg { font: bold 18px monospace; }

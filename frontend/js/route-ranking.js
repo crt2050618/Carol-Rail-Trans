@@ -3,7 +3,8 @@ window.routeRankingOption = function (chart, t, rows) {
   const dom = chart.getDom();
   const width = dom.clientWidth;
   const count = rows.length;
-  const size = Math.min(count, Math.max(1, Math.floor((width - 66) / 78)));
+  const slot = rows.reduce((w, [, model]) => Math.max(w, 24 + String(model).length * 8), 84);
+  const size = Math.min(count, Math.max(1, Math.floor((width - 66) / slot)));
   const scroll = count > size;
   dom.style.touchAction = scroll ? "pan-y" : "auto";
   const css = getComputedStyle(dom);

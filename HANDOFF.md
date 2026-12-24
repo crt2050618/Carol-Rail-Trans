@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-24 — Today's aircraft and consistent variant labels
+
+- Both flight summaries use AeroLibrary.renderToday. Match the displayed leg and Beijing calendar day, excluding demo rows. Ambiguous registrations suppress the picture. Thumbnails show the aircraft, with no guarantee of photo date or current paint. Click registration for history, photo for original. The browser lazy loads and keeps at most 32 metadata entries for ten minutes.
+- FastAPI and the deployed auth Worker expose GET /api/aircraft/{registration}/photo for public Planespotters metadata only. Worker uses manual redirect handling. No D1/KV access, image storage or additional background process. ADSBdb and a JetPhotos gallery link provide fallback. Restarted AeroPattern_WebServer.
+- backend/aviation_ref.py provides 67 designators to settings and Pages. Keep the original ICAO keys for analytics, show manufacturer model names throughout. A19N and B773 are distinct. No historical database rewrite. Archive label grouping retains source designations in tooltips and search.
+- 57 pytest and 11 Node tests passed. Verified two Chrome layouts (1366 and 390 px), both themes, registration navigation and a real B-8331 photo for 3U6352 HAK to TSN on 2026-12-24.
+
 ## 2026-12-24 — Automatic livery refresh and desktop sync
 
 - cloud_data/liveries.json replaces frontend/liveries.json. build_pages.py copies it to the site root. FastAPI serves /static/liveries.json and prefers a newer checked date from the scheduled sync checkout in data/auto_sync/repo. The local server was restarted.

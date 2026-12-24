@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Query
 
 from backend.database import DB_PATH, get_conn, upsert_aircraft_fleet, upsert_flight_record
@@ -16,6 +18,24 @@ router = APIRouter(prefix="/api/aircraft", tags=["aircraft"])
 @router.get("/liveries")
 def api_special_liveries() -> dict[str, Any]:
     return {"liveries": list_special_liveries()}
+
+
+@router.get("/{registration}/photo")
+async def aircraft_photo(registration: str):
+    """Look up public photo metadata only. The browser retrieves the thumbnail."""
+    if not re.fullmatch(r"[A-Z0-9]{1,4}-?[A-Z0-9]{2,6}", registration):
+        return {"photos": []}
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            response = await client.get(
+                "https://api.planespotters.net/pub/photos/reg/" + registration,
+                headers={"User-Agent": "AeroPattern/1.0 (+https://github.com/crt2050618/Carol-Rail-Trans)"},
+            )
+            if response.is_success:
+                return response.json()
+    except (httpx.HTTPError, ValueError):
+        pass
+    return {"photos": []}
 
 
 @router.get("/{registration}")

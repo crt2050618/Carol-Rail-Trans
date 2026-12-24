@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from backend.aviation_ref import AIRPORTS
+from backend.aviation_ref import AIRCRAFT_TYPES, AIRPORTS
 from backend.config import get_public_settings, load_settings, save_settings
 from backend.database import clear_demo_records, get_db_stats, prune_old_records
 from backend.seed_data import seed_initial_data
@@ -30,6 +30,7 @@ def api_get_settings() -> dict[str, Any]:
         "settings": get_public_settings(),
         "stats": get_db_stats(),
         "providers": get_provider_status_list(),
+        "aircraft_ref": {code: {"short": meta["short"]} for code, meta in AIRCRAFT_TYPES.items()},
         "airports": [
             {"iata": code, "icao": val[0], "name": val[1], "city": val[2]}
             for code, val in AIRPORTS.items()

@@ -190,6 +190,7 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       state.bundle = data;
+      AeroLibrary.setModels(data.aircraft_ref);
       state.authApiBase = (data.auth_api_base || "").trim().replace(/\/+$/, "");
       // Decode compact tuple: [fn, date, ori, dst, ac, reg, airline, is_wb]
       state.records = (data.records || []).map((t) => ({
@@ -315,8 +316,8 @@
     const score = Math.min(100, Math.round(dominant.pct * 0.88 + Math.min(12, total * 1.5)));
     const grade = score >= 88 ? ["S", "极稳"] : score >= 74 ? ["A", "较稳"] : score >= 55 ? ["B", "偶有串飞"] : ["C", "波动较高"];
 
-    const origin = rows.find((r) => r.origin)?.origin || "";
-    const dest = rows.find((r) => r.destination)?.destination || "";
+    const route = rows.find(r => r.origin && r.destination) || rows[0];
+    const origin = route.origin, dest = route.destination;
     const regs = [...regCounts.entries()]
       .sort((a, b) => b[1] - a[1])
       .map(([reg, count]) => ({
@@ -327,7 +328,7 @@
       }));
 
     const liveries = regs.filter((x) => x.fleet?.is_special_livery);
-    const verdict = `近 ${days} 天云端共捕获 ${fn} 真实执飞 ${total} 班：主力机型 ${dominant.name} (${dominant.code}，占 ${dominant.pct}%)，宽体率 ${wbRate}%，当前连续 ${streakDays} 班由 ${streakAc} 执飞${
+    const verdict = `近 ${days} 天云端共捕获 ${fn} 真实执飞 ${total} 班：主力机型 ${dominant.name} (${dominant.code}，占 ${dominant.pct}%)，宽体率 ${wbRate}%，当前连续 ${streakDays} 班由 ${AeroLibrary.model(streakAc)} 执飞${
       liveries.length ? `；🎨 出现彩绘/明星机：${liveries.map((l) => `${l.reg}(${l.fleet.livery_name})`).join("、")}` : ""
     }。`;
 
@@ -383,24 +384,29 @@
     const rtText = d.origin && d.dest ? `${d.origin} ${apName(d.origin)} → ${d.dest} ${apName(d.dest)}` : "航线待补充";
     area.innerHTML = `
       <div class="card">
-        <div class="hero-route">
+        <div class="flight-summary">
           <div>
-            <span class="flight-big mono">${esc(d.flight_no)}</span>
-            <span class="badge" style="margin-left:6px;">${esc(d.airline_name)}</span>
+            <div class="hero-route">
+              <div>
+                <span class="flight-big mono">${esc(d.flight_no)}</span>
+                <span class="badge" style="margin-left:6px;">${esc(d.airline_name)}</span>
+              </div>
+              <span class="badge badge-real">100% 真实云端捕获</span>
+            </div>
+            <div class="route-big mt-6">${esc(rtText)}</div>
+            <div class="btn-row mt-8">
+              <a class="ext-link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(d.flight_no.toLowerCase())}" target="_blank" rel="noopener">FR24 详情 ↗</a>
+              <a class="ext-link" href="https://www.flightera.net/en/flight/${encodeURIComponent(d.flight_no)}" target="_blank" rel="noopener">Flightera ↗</a>
+            </div>
           </div>
-          <span class="badge badge-real">100% 真实云端捕获</span>
-        </div>
-        <div class="route-big mt-6">${esc(rtText)}</div>
-        <div class="btn-row mt-8">
-          <a class="ext-link" href="https://www.flightradar24.com/data/flights/${encodeURIComponent(d.flight_no.toLowerCase())}" target="_blank" rel="noopener">FR24 详情 ↗</a>
-          <a class="ext-link" href="https://www.flightera.net/en/flight/${encodeURIComponent(d.flight_no)}" target="_blank" rel="noopener">Flightera ↗</a>
+          <aside class="today-plane"></aside>
         </div>
 
         <div class="kpi-grid mt-12">
           <div class="kpi-box">
             <div class="kpi-label">主力机型</div>
-            <div class="kpi-val mono" style="color:var(--accent)">${esc(d.dominant.code)}</div>
-            <div class="kpi-sub">${esc(d.dominant.short)} · 占 ${d.dominant.pct}%</div>
+            <div class="kpi-val mono" style="color:var(--accent)">${esc(d.dominant.short)}</div>
+            <div class="kpi-sub">${esc(d.dominant.code)} · 占 ${d.dominant.pct}%</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">宽体机率</div>
@@ -415,7 +421,7 @@
           <div class="kpi-box">
             <div class="kpi-label">真实样本</div>
             <div class="kpi-val mono">${d.total} 班</div>
-            <div class="kpi-sub">连续 ${d.streakDays} 班 ${esc(d.streakAc)}</div>
+            <div class="kpi-sub">连续 ${d.streakDays} 班 ${esc(AeroLibrary.model(d.streakAc))}</div>
           </div>
         </div>
 
@@ -466,7 +472,7 @@
                   <td class="mono">${esc(r.flight_date)}</td>
                   <td>${WEEKDAYS[weekdayIndex(r.flight_date)]}</td>
                   <td class="mono">${esc(r.origin || "-")}→${esc(r.destination || "-")}</td>
-                  <td><strong class="mono">${esc(r.actual_aircraft)}</strong> ${r.is_widebody ? `<span class="badge badge-real">宽体</span>` : ""}</td>
+                  <td><strong class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</strong> ${r.is_widebody ? `<span class="badge badge-real">宽体</span>` : ""}</td>
                   <td>${r.registration ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}">${esc(r.registration)}</button>` : "-"}</td>
                 </tr>`
                 )
@@ -477,6 +483,7 @@
       </div>
     `;
 
+    AeroLibrary.renderToday(area.querySelector(".today-plane"), d.rows, d.origin, d.dest, state.authApiBase);
     area.querySelectorAll("[data-jump-reg]").forEach((b) =>
       b.addEventListener("click", () => {
         switchTab("aircraft");
@@ -504,15 +511,15 @@
         textStyle: { color: t.text },
         formatter: (p) => {
           const w = d.wdMatrix[p.value[0]];
-          const ac = d.topCodes[p.value[1]];
+          const ac = esc(AeroLibrary.model(d.topCodes[p.value[1]]));
           const cnt = p.value[2];
           const pct = w.total ? Math.round((cnt * 100) / w.total) : 0;
           return `<strong>${w.label} · ${ac}</strong><br/>所有${w.label}累计 ${w.total} 班（每天仅1班）<br/>其中 ${ac} 执飞 <strong>${cnt} 次</strong> (${pct}%)`;
         },
       },
-      grid: { top: 16, right: 12, bottom: 36, left: 56 },
+      grid: { top: 16, right: 12, bottom: 26, left: 4, containLabel: true },
       xAxis: { type: "category", data: WEEKDAYS, axisLabel: { color: t.text, fontSize: 11 }, axisLine: { lineStyle: { color: t.split } } },
-      yAxis: { type: "category", data: d.topCodes, axisLabel: { color: t.text, fontWeight: 700, fontSize: 11 }, axisLine: { lineStyle: { color: t.split } } },
+      yAxis: { type: "category", data: d.topCodes.map(AeroLibrary.model), axisLabel: { color: t.text, fontWeight: 700, fontSize: 11 }, axisLine: { lineStyle: { color: t.split } } },
       visualMap: { min: 0, max: maxV, show: false, inRange: { color: [t.heatZero, t.heatLow, t.heatMid, t.heatHigh] } },
       series: [{
         type: "heatmap",
@@ -531,7 +538,7 @@
         radius: ["45%", "72%"],
         center: ["50%", "42%"],
         label: { color: t.text, formatter: "{d}%", fontWeight: 700 },
-        data: d.dist.map((x, i) => ({ name: x.code, value: x.count, itemStyle: { color: PALETTE[i % PALETTE.length] } })),
+        data: d.dist.map((x, i) => ({ name: x.short, value: x.count, itemStyle: { color: PALETTE[i % PALETTE.length] } })),
       }],
     }));
 
@@ -547,7 +554,7 @@
         textStyle: { color: t.text },
         formatter: (ps) => {
           const r = ps[0]?.data?.raw;
-          return r ? `<strong>${r.flight_date} (${WEEKDAYS[weekdayIndex(r.flight_date)]}) · 当日 1 班</strong><br/>机型：${r.actual_aircraft} ${r.is_widebody ? "(宽体)" : "(窄体)"}<br/>机号：${r.registration || "-"}` : "";
+          return r ? `<strong>${r.flight_date} (${WEEKDAYS[weekdayIndex(r.flight_date)]}) · 当日 1 班</strong><br/>机型：${esc(AeroLibrary.model(r.actual_aircraft))} ${r.is_widebody ? "(宽体)" : "(窄体)"}<br/>机号：${r.registration || "-"}` : "";
         },
       },
       grid: { top: 20, right: 12, bottom: 28, left: 46 },
@@ -685,7 +692,7 @@
                   <td><button class="link-btn mono" data-jump-fn="${esc(f.flight_no)}">${esc(f.flight_no)}</button></td>
                   <td>${esc(f.airline_name)}</td>
                   <td class="mono">${esc(f.origin)}→${esc(f.dest)}</td>
-                  <td class="mono"><strong>${esc(f.dominant.code)}</strong></td>
+                  <td class="mono"><strong>${esc(f.dominant.short)}</strong></td>
                   <td class="mono" style="color:${f.wbRate >= 70 ? "var(--emerald)" : "var(--text)"}"><strong>${f.wbRate}%</strong></td>
                   <td class="mono">${f.total} 班</td>
                 </tr>`
@@ -704,7 +711,7 @@
       })
     );
 
-    const rows = list.map(f => [f.flight_no, f.dominant.code, f.wbRate, f.score]);
+    const rows = list.map(f => [f.flight_no, f.dominant.short, f.wbRate, f.score]);
     mountChart("mChartRoute", (t, chart) => window.routeRankingOption(chart, t, rows));
   }
 
@@ -764,7 +771,7 @@
         <div class="hero-route">
           <div>
             <span class="flight-big mono">${esc(reg)}</span>
-            ${acCode ? `<span class="badge badge-info" style="margin-left:6px;">${esc(acCode)}</span>` : ""}
+            ${acCode ? `<span class="badge badge-info" style="margin-left:6px;">${esc(AeroLibrary.model(acCode))}</span>` : ""}
             ${fl?.is_special_livery ? `<span class="badge badge-gold" style="margin-left:4px;">🎨 ${esc(fl.livery_name)}</span>` : ""}
           </div>
           <span class="badge badge-real">云端捕获 ${rows.length} 班</span>
@@ -790,7 +797,7 @@
                         <td class="mono">${esc(r.flight_date)}</td>
                         <td><button class="link-btn mono" data-jump-fn="${esc(r.flight_no)}">${esc(r.flight_no)}</button></td>
                         <td class="mono">${esc(r.origin || "-")}→${esc(r.destination || "-")}</td>
-                        <td class="mono">${esc(r.actual_aircraft)}</td>
+                        <td class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</td>
                       </tr>`
                       )
                       .join("")}
@@ -870,7 +877,7 @@
         title: { text: "近 30 天高频执飞机型 TOP", textStyle: { color: t.text, fontSize: 13 }, left: 0 },
         tooltip: { trigger: "axis", backgroundColor: t.tipBg, borderColor: t.tipBorder, textStyle: { color: t.text } },
         grid: { top: 36, right: 12, bottom: 28, left: 40 },
-        xAxis: { type: "category", data: topAc.map((x) => x.code), axisLabel: { color: t.text, fontSize: 10 } },
+        xAxis: { type: "category", data: topAc.map((x) => AeroLibrary.model(x.code)), axisLabel: { color: t.text, fontSize: 10 } },
         yAxis: { type: "value", axisLabel: { color: t.muted }, splitLine: { lineStyle: { color: t.split, type: "dashed" } } },
         series: [{ type: "bar", barMaxWidth: 26, data: topAc.map((x) => x.count), itemStyle: { color: "#10b981", borderRadius: [6, 6, 0, 0] } }],
       }));

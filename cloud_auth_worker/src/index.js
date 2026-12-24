@@ -265,6 +265,21 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // Anonymous, fixed upstream. Never forward client headers or access the vault.
+    const photo = path.match(/^\/api\/aircraft\/([A-Z0-9]{1,4}-?[A-Z0-9]{2,6})\/photo$/);
+    if (photo && request.method === "GET") {
+      try {
+        const response = await fetch("https://api.planespotters.net/pub/photos/reg/" + photo[1], {
+          headers: {"User-Agent": "AeroPattern/1.0 (+https://github.com/crt2050618/Carol-Rail-Trans)"},
+          redirect: "manual", signal: AbortSignal.timeout(6000),
+        });
+        if (response.ok) return jsonResp(request, await response.json());
+        return jsonResp(request, { photos: [], upstream: response.status }, 502);
+      } catch (err) {
+        return jsonResp(request, { photos: [], upstream: err.name }, 502);
+      }
+    }
+
     if (path === "/health" || path === "/") {
       return jsonResp(request, { ok: true, service: "AeroPattern Cloud Auth & Shared Vault" });
     }

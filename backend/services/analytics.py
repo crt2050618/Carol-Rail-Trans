@@ -65,7 +65,7 @@ def _build_weekday_summary(weekday_rows: list[dict[str, Any]]) -> str:
     if len(by_dom) == 1:
         ac = next(iter(by_dom.keys()))
         return f"全周规律一致：周一至周日均以 {ac} ({get_aircraft_info(ac)['short']}) 为主力执飞。"
-    parts = [f"{'、'.join(days)}主力为 {ac}" for ac, days in by_dom.items()]
+    parts = [f"{'、'.join(days)}主力为 {get_aircraft_info(ac)['short']}" for ac, days in by_dom.items()]
     return "存在明显星期排班分化：" + "；".join(parts) + "。"
 
 
@@ -110,8 +110,8 @@ def analyze_flight_pattern(
 
     # Basic route & airline inference from latest record
     latest = rows[0]
-    origin_code = next((r["origin"] for r in rows if r["origin"]), "")
-    dest_code = next((r["destination"] for r in rows if r["destination"]), "")
+    route = next((r for r in rows if r["origin"] and r["destination"] and r["source"] != "demo"), latest)
+    origin_code, dest_code = route["origin"], route["destination"]
     airline_info = get_airline_info(latest.get("airline_iata") or norm_fn[:2])
 
     # Aircraft distribution
@@ -208,8 +208,8 @@ def analyze_flight_pattern(
                 "recent_ratio": round(rec_ratio * 100, 1),
                 "is_downgrade_to_narrowbody": downgrade,
                 "message": (
-                    f"⚠️ 检测到明显机型切换拐点：此前主力为 {pri_dom} ({round(pri_ratio*100)}%)，"
-                    f"但最近 7 班已有 {rec_cnt} 班改由 {rec_dom} 执飞"
+                    f"⚠️ 检测到明显机型切换拐点：此前主力为 {get_aircraft_info(pri_dom)['short']} ({round(pri_ratio*100)}%)，"
+                    f"但最近 7 班已有 {rec_cnt} 班改由 {get_aircraft_info(rec_dom)['short']} 执飞"
                     + ("（宽体改窄体，冲宽体需高度警惕！）" if downgrade else "，疑似排班或航季运力调整。")
                 ),
             }
@@ -263,7 +263,7 @@ def analyze_flight_pattern(
     # Deterministic rule-based summary (works without any AI key)
     verdict_parts = [
         f"近 {days} 天共统计 {norm_fn} 执飞 {total} 班（真实 {real_count} / 示例 {demo_count}）。",
-        f"主力机型为 {dominant['aircraft_name']} ({dominant['aircraft_code']}，占比 {dominant['percentage']}%)，宽体率 {widebody_rate}%，当前连续 {streak_days} 班由 {streak_ac} 执飞。",
+        f"主力机型为 {dominant['aircraft_name']} ({dominant['aircraft_code']}，占比 {dominant['percentage']}%)，宽体率 {widebody_rate}%，当前连续 {streak_days} 班由 {get_aircraft_info(streak_ac)['short']} 执飞。",
     ]
     if swap_rate is not None:
         verdict_parts.append(f"计划与实际机型不一致（换机）率为 {swap_rate}%，综合稳定度 {raw_score} 分（{grade} 级 · {grade_label}）。")

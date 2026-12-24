@@ -75,21 +75,36 @@ window.AeroLibrary = (() => {
   // Query only cards in the viewport. The API returns a photo of the
   // registration, which may show a different paint scheme or previous owner.
   const photos = new Map();
+  function photoLookup(key, url) {
+    const hit = photos.get(key);
+    if (hit?.until > Date.now()) return hit.data;
+    if (photos.size >= 32) photos.delete(photos.keys().next().value);
+    const data = fetch(url, {signal: AbortSignal.timeout(7500), credentials: "omit",
+      referrerPolicy: "no-referrer"}).then(r => {
+        if (r.ok) return r.json();
+        photos.delete(key);
+        return null;
+      });
+    photos.set(key, {data, until: Date.now() + 10 * 60000});
+    return data;
+  }
   async function alternatePhoto(box) {
+    if (!box.isConnected) return;
     const reg = box.dataset.reg;
     const fallback = () => box.replaceChildren(link("在 JetPhotos 查看 " + reg + " ↗",
       "https://www.jetphotos.com/registration/" + encodeURIComponent(reg)));
     try {
       const key = "db:" + reg;
-      if (!photos.has(key)) photos.set(key, fetch("https://api.adsbdb.com/v0/aircraft/" +
-        encodeURIComponent(reg), {signal: AbortSignal.timeout(8000), credentials: "omit"})
-        .then(r => r.ok ? r.json() : null));
-      const aircraft = (await photos.get(key))?.response?.aircraft;
+      const data = await photoLookup(key, "https://api.adsbdb.com/v0/aircraft/" + encodeURIComponent(reg));
+      if (!box.isConnected) return;
+      const aircraft = data?.response?.aircraft;
       if (!aircraft || compact(aircraft.registration) !== compact(reg)) return fallback();
       const src = new URL(aircraft.url_photo);
       if (src.origin !== "https://image.airport-data.com" || !/^\/aircraft\/\d+\.jpg$/.test(src.pathname)) return fallback();
       const a = link("", src.href);
       const img = el("img");
+      img.decoding = "async";
+      img.referrerPolicy = "no-referrer";
       img.alt = reg + " 注册号照片";
       img.onerror = fallback;
       img.src = src.href;
@@ -102,12 +117,11 @@ window.AeroLibrary = (() => {
   }
   async function showPhoto(box) {
     const reg = box.dataset.reg;
+    const url = box.dataset.endpoint || "https://api.planespotters.net/pub/photos/reg/" + encodeURIComponent(reg);
     const fail = () => alternatePhoto(box);
     try {
-      if (!photos.has(reg)) photos.set(reg, fetch("https://api.planespotters.net/pub/photos/reg/" +
-        encodeURIComponent(reg), {signal: AbortSignal.timeout(10000), credentials: "omit"})
-        .then(r => r.ok ? r.json() : null));
-      const result = await photos.get(reg);
+      const result = await photoLookup(url, url);
+      if (!box.isConnected) return;
       const photo = result?.photos?.find(p => {
         const url = new URL(p.link);
         const slug = url.pathname.split("/")[3] || "";
@@ -118,13 +132,15 @@ window.AeroLibrary = (() => {
       if (!src || new URL(src).origin !== "https://t.plnspttrs.net") return fail();
       const a = link("", photo.link);
       const img = el("img");
+      img.decoding = "async";
+      img.referrerPolicy = "no-referrer";
       img.alt = reg + " 注册号照片";
       img.onerror = fail;
       img.src = src;
       a.append(img, el("small", "", "机号参考 · © " + photo.photographer + " / Planespotters.net"));
       box.replaceChildren(a);
     } catch {
-      photos.delete(reg);
+      photos.delete(url);
       fail();
     }
   }
@@ -135,6 +151,55 @@ window.AeroLibrary = (() => {
         showPhoto(entry.target);
       }
     });
+  let aircraftRef = {};
+  const model = code => aircraftRef[code]?.short || (code && code !== "UNKNOWN" ? code : "机型待核实");
+  const setModels = ref => { aircraftRef = ref || {}; };
+
+  // The flight number may cover several legs. Never substitute another
+  // leg, a demonstration row, an older aircraft or the statistical mode.
+  function todayRecord(rows, origin, destination, now = Date.now()) {
+    const day = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+    const matches = rows.filter(r => r.flight_date === day && r.source !== "demo" &&
+      (!origin || r.origin === origin) && (!destination || r.destination === destination));
+    const valid = matches.filter(r => /^[A-Z0-9]{1,4}-?[A-Z0-9]{2,6}$/.test(r.registration || "") &&
+      !/^(UNKNOWN|NONE|NULL|NIL|0+)$/.test(r.registration));
+    const ids = new Set(valid.map(r => compact(r.registration)));
+    const types = new Set(matches.map(r => r.actual_aircraft).filter(code => code && code !== "UNKNOWN"));
+    const message = ids.size > 1 ? "多个机号待核实" : !matches.length ? "今日暂未采集到" : "机号待补充";
+    return {day, row: ids.size === 1 ? valid[0] : null, message, code: types.size === 1 ? [...types][0] : ""};
+  }
+  let flightObserver;
+  function renderToday(box, rows, origin, destination, base = "") {
+    flightObserver?.disconnect();
+    const {day, row, message, code} = todayRecord(rows, origin, destination);
+    const details = el("div", "today-info");
+    details.append(el("small", "", "今日执飞 · " + day.slice(5).replace("-", "/") + " 北京时间"));
+    box.replaceChildren(details);
+    if (!row) {
+      if (code) details.append(el("strong", "", model(code)));
+      details.append(el("span", "", message));
+      return;
+    }
+    const reg = row.registration;
+    const jump = button(reg, () => onReg(reg), "today-reg mono");
+    jump.title = "查看 " + reg + " 的执飞记录";
+    const aircraft = el("strong", "", model(code));
+    aircraft.title = code;
+    details.append(jump, aircraft, el("small", "", "同机实拍 · 非当日现场图"));
+    const photo = el("div", "lib-photo today-photo", "加载实拍…");
+    photo.dataset.reg = reg;
+    photo.dataset.endpoint = base + "/api/aircraft/" + encodeURIComponent(reg) + "/photo";
+    box.append(photo);
+    if (typeof IntersectionObserver === "undefined") return showPhoto(photo);
+    flightObserver = new IntersectionObserver(entries => {
+      if (photo.isConnected && entries.some(entry => entry.isIntersecting)) {
+        flightObserver.unobserve(photo);
+        showPhoto(photo);
+      }
+    });
+    flightObserver.observe(photo);
+  }
+
   const states = {
     active: "现役 · 资料标注", paired: "推定现役", listed: "在册待核实", unknown: "待核实",
     changed: "已换装", retired: "已退役", history: "历史记录"
@@ -147,6 +212,13 @@ window.AeroLibrary = (() => {
     const value = catalog.status?.[reg] || "unknown";
     const age = Date.now() - Date.parse(catalog.checked);
     return !former(value) && (!Number.isFinite(age) || age > 7 * 86400000) ? "unknown" : value;
+  }
+  // Group equivalent variants without rewriting the source or losing its subtype.
+  function archiveModel(raw) {
+    return raw.replace(/^Airbus (A319|A320|A321)(?:-[12]\d\d)?$/, "Airbus $1ceo")
+      .replace(/^Airbus (A319|A320|A321)-[12]\d\dN[XY]?$/, "Airbus $1neo")
+      .replace(/^Boeing 737 MAX (\d+)$/, "Boeing 737-$1")
+      .replace(/^Boeing 737-([78])\d[A-Z]$/, "Boeing 737-$100");
   }
   function card([model, reg, paint], airline) {
     const item = el("article", "lib-plane");
@@ -164,7 +236,9 @@ window.AeroLibrary = (() => {
       else photo.append(button("加载照片", () => showPhoto(photo)));
     }
     const head = el("div", "lib-line");
-    head.append(button(reg, () => onReg(reg), "lib-reg mono"), el("small", "", model));
+    const type = el("small", "", archiveModel(model));
+    type.title = model;
+    head.append(button(reg, () => onReg(reg), "lib-reg mono"), type);
     const evidence = el("div", "lib-line lib-evidence");
     evidence.append(el("span", "lib-state " + state, states[state]));
     const wiki = chinaWiki[airline.code];
@@ -251,8 +325,9 @@ window.AeroLibrary = (() => {
       fleet.append(heading, el("small", "", [a.zh && a.name, a.code].filter(Boolean).join(" · ")));
       const types = new Map();
       for (const row of a.planes) {
-        if (!types.has(row[0])) types.set(row[0], []);
-        types.get(row[0]).push(row);
+        const name = archiveModel(row[0]);
+        if (!types.has(name)) types.set(name, []);
+        types.get(name).push(row);
       }
       const rail = el("div", "lib-rail");
       for (const type of ["", ...types.keys()]) {
@@ -289,7 +364,7 @@ window.AeroLibrary = (() => {
               !past.some(p => p.photo || p.file)) return false;
           if (scope.value === "paint" && row[2].includes("贴纸")) return false;
           if (scope.value === "history" && !former(state) && !past.length) return false;
-          const text = prefix + "/" + compact([...row, catalog.wiki?.[reg]?.[0], ...past.map(p => p.title)].join("/"));
+          const text = prefix + "/" + compact([...row, archiveModel(row[0]), catalog.wiki?.[reg]?.[0], ...past.map(p => p.title)].join("/"));
           return terms.every(t => text.includes(t));
         });
         if (planes.length) matches.push({...a, planes});
@@ -343,5 +418,5 @@ window.AeroLibrary = (() => {
       loading = false;
     }
   }
-  return {init, remember, open, latest: () => recent[0]};
+  return {init, remember, open, latest: () => recent[0], setModels, model, renderToday, todayRecord};
 })();

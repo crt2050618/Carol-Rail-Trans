@@ -101,6 +101,8 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         for r in deduplicate((r for r in rows if isinstance(r, dict)), p.stem):
             fn = (r.get("flight_no") or "").strip().upper()
             fdate = (r.get("flight_date") or p.stem).strip()[:10]
+            if r.get("source") == "demo":
+                continue
             ac = (r.get("actual_aircraft") or "").strip().upper()
             if not fn or not ac:
                 continue
@@ -108,7 +110,10 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
             dst = (r.get("destination") or "").strip().upper()
             reg = (r.get("registration") or "").strip().upper()
             airline = (r.get("airline_iata") or fn[:2]).strip().upper()
-            wb = 1 if get_aircraft_info(ac)["is_widebody"] else 0
+            info = get_aircraft_info(ac)
+            if info["code"] in AIRCRAFT_TYPES:
+                ac = info["code"]
+            wb = int(info["is_widebody"])
 
             # Compact tuple: [flight_no, flight_date, origin, dest, aircraft, reg, airline_iata, is_widebody]
             records_compact.append([fn, fdate, ori, dst, ac, reg, airline, wb])
