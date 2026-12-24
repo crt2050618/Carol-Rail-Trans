@@ -44,6 +44,14 @@
 .lib-plane .lib-line { margin: 9px 12px; font-size: 12px; justify-content: space-between; gap: 4px; }
 .lib-plane .lib-line:last-child { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
 .lib-paint { margin: 0 12px 14px; font-weight: 500; overflow-wrap: anywhere; }
+.lib-state { padding: 3px 8px; color: var(--lib-dim); border: 1px solid var(--border); border-radius: 7px; }
+.lib-state.active { color: var(--emerald); }
+.lib-state.paired { color: var(--accent); }
+.lib-state.changed, .lib-state.history, .lib-state.retired { color: var(--gold, var(--accent)); }
+.lib-plane .lib-evidence { margin-top: 0; }
+.lib-past { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 12px 12px; padding: 9px 0; color: var(--lib-dim); border-top: 1px dashed var(--border); font-size: 12px; }
+.lib-past span { flex-basis: 100%; }
+.lib-photo > a:not(:has(img)) { font-size: 13px; }
 #panel-liveries a, #libFleet .lib-action, #libFleet .lib-reg { color: var(--accent); text-decoration: none; padding: 2px 0; }
 #panel-liveries a:hover { text-decoration: underline; }
 #libFleet .lib-reg { font: bold 18px monospace; }

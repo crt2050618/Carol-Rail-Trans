@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-24 — Automatic livery refresh and desktop sync
+
+- cloud_data/liveries.json replaces frontend/liveries.json. build_pages.py copies it to the site root. FastAPI serves /static/liveries.json and prefers a newer checked date from the scheduled sync checkout in data/auto_sync/repo. The local server was restarted.
+- GitHub Actions uses the existing collector gate at 02, 08, 14 and 20 BJT (first ten minutes) until the daily check succeeds. A separate update_liveries job writes only the catalog, published on the next Pages build. No new Worker, KV or D1 calls. Run python update_liveries.py for a dry run, add --apply to write. Primary source https://airportwebcams.net/special-liveries/ has minimum count and date checks. Supplementary sources include https://spotterlog.ch/special and 11 Chinese Wikipedia airline pages. Check missing and conflicts for manual review.
+- Keep fixed, translations, captions, photos and past when refreshing. A disappearing registration is insufficient evidence of repaint. A conflicting theme remains pending. MU/CZ table status plus matching world data can mark active. Two matching catalogs plus a recent non-demo observation with the same carrier and registration can only mark paired. Unverified registration thumbnails are separate from paint-specific links. Historical records suppress current thumbnails.
+- Baseline 327 operators, 1,950 registrations, 197 JetPhotos IDs and 36 Commons file references. Including past themes, 206 registrations have specific photo links. 42 pytest passed. Chrome tested 390px Pages and 1366px desktop, historical filters, separate B-209R links, B-5976 and all 48 operators with B- registrations loading icons via primary or fallback sources. External availability varies.
+
 ## 2026-12-24 — Flight history and livery archive
 
 - Both clients use frontend/js/library.js and frontend/css/library.css, copied by build_pages.py. Explicit flight queries only, 25 distinct recent entries per origin in localStorage (aeropattern.flightHistory.v1). No account sync. Automatic initial results and background refresh do not write history.

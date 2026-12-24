@@ -63,8 +63,9 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
 
     shutil.copy2(BASE_DIR / "frontend/js/route-ranking.js", out_dir / "js/route-ranking.js")
 
-    for asset in ("js/library.js", "css/library.css", "liveries.json"):
+    for asset in ("js/library.js", "css/library.css"):
         shutil.copy2(BASE_DIR / "frontend" / asset, out_dir / asset)
+    shutil.copy2(CLOUD_DIR / "liveries.json", out_dir / "liveries.json")
 
     # Copy local ECharts so China mobile networks never fail on external CDN
     if FRONTEND_ECHARTS.exists():

@@ -6,7 +6,7 @@ window.AeroLibrary = (() => {
   const byId = id => document.getElementById(id);
   const compact = s => String(s).toUpperCase().replace(/[\s_-]/g, "");
   const valid = s => typeof s === "string" && /^[A-Z0-9]{2,3}\d{1,5}[A-Z]?$/.test(s);
-  let recent = [], onFlight, onReg, catalog, loading;
+  let recent = [], onFlight, onReg, catalog, loading, lastCheck = 0;
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -93,7 +93,7 @@ window.AeroLibrary = (() => {
       img.alt = reg + " 注册号照片";
       img.onerror = fallback;
       img.src = src.href;
-      a.append(img, el("small", "", "Airport-Data.com · ADSBdb"));
+      a.append(img, el("small", "", "机号参考 · Airport-Data.com / ADSBdb"));
       box.replaceChildren(a);
     } catch {
       photos.delete("db:" + reg);
@@ -121,7 +121,7 @@ window.AeroLibrary = (() => {
       img.alt = reg + " 注册号照片";
       img.onerror = fail;
       img.src = src;
-      a.append(img, el("small", "", "© " + photo.photographer + " / Planespotters.net"));
+      a.append(img, el("small", "", "机号参考 · © " + photo.photographer + " / Planespotters.net"));
       box.replaceChildren(a);
     } catch {
       photos.delete(reg);
@@ -135,31 +135,80 @@ window.AeroLibrary = (() => {
         showPhoto(entry.target);
       }
     });
-  function card([model, reg, paint]) {
+  const states = {
+    active: "现役 · 资料标注", paired: "推定现役", listed: "在册待核实", unknown: "待核实",
+    changed: "已换装", retired: "已退役", history: "历史记录"
+  };
+  const chinaWiki = {CA:"中国国际航空", MU:"中国东方航空", CZ:"中国南方航空"};
+  const former = s => ["history", "retired", "changed"].includes(s);
+  const jp = id => "https://www.jetphotos.com/photo/" + id;
+  const commons = file => "https://commons.wikimedia.org/wiki/File:" + encodeURIComponent(file);
+  function status(reg) {
+    const value = catalog.status?.[reg] || "unknown";
+    const age = Date.now() - Date.parse(catalog.checked);
+    return !former(value) && (!Number.isFinite(age) || age > 7 * 86400000) ? "unknown" : value;
+  }
+  function card([model, reg, paint], airline) {
     const item = el("article", "lib-plane");
-    const photo = el("div", "lib-photo", reg);
-    photo.dataset.reg = reg;
-    if (observer) observer.observe(photo);
-    else photo.replaceChildren(button("加载照片", () => showPhoto(photo)));
+    const state = status(reg);
+    const id = catalog.photos[reg], file = catalog.commons?.[reg];
+    const photo = el("div", "lib-photo");
+    if (former(state)) {
+      // A current registration thumbnail is unsafe for a retired or repainted plane.
+      photo.append(id || file ? link("查看历史彩绘实拍 ↗", id ? jp(id) : commons(file)) :
+        el("small", "", "历史涂装 · 暂缺对应实拍"));
+    } else {
+      photo.textContent = reg;
+      photo.dataset.reg = reg;
+      if (observer) observer.observe(photo);
+      else photo.append(button("加载照片", () => showPhoto(photo)));
+    }
     const head = el("div", "lib-line");
     head.append(button(reg, () => onReg(reg), "lib-reg mono"), el("small", "", model));
+    const evidence = el("div", "lib-line lib-evidence");
+    evidence.append(el("span", "lib-state " + state, states[state]));
+    const wiki = chinaWiki[airline.code];
+    if (wiki && (catalog.wiki?.[reg] || catalog.fixed?.[reg])) {
+      evidence.append(link("涂装资料 ↗", "https://zh.wikipedia.org/wiki/" + encodeURIComponent(wiki)));
+    } else if (state === "paired") {
+      evidence.append(link("第二名录 ↗", "https://spotterlog.ch/special"));
+    }
     const actions = el("div", "lib-line");
-    const id = catalog.photos[reg];
     actions.append(button("执飞记录", () => onReg(reg)),
       link("JetPhotos ↗", "https://www.jetphotos.com/registration/" + encodeURIComponent(reg)));
-    if (id) actions.append(link("彩绘实拍 ↗", "https://www.jetphotos.com/photo/" + id));
-    item.append(photo, head, el("strong", "lib-paint", paint), actions);
+    if (id) actions.append(link("彩绘实拍 ↗", jp(id)));
+    if (file) actions.append(link("共享资源 ↗", commons(file)));
+    item.append(photo, head, evidence, el("strong", "lib-paint", paint.replace(/ · 历史$/, "")));
+    const candidate = catalog.conflicts?.[reg];
+    if (candidate) item.append(el("small", "lib-paint", "名录变更待核对 · " + candidate.join(" / ")));
+    for (const past of catalog.past?.[reg] || []) {
+      const line = el("div", "lib-past");
+      line.append(el("span", "", "曾用 · " + past.title));
+      if (past.photo || past.file) line.append(link("旧装实拍 ↗", past.photo ? jp(past.photo) : commons(past.file)));
+      if (past.url.startsWith("https://")) line.append(link("依据 ↗", past.url));
+      item.append(line);
+    }
+    item.append(actions);
     return item;
   }
   function logo(a) {
     const icon = el("span", "lib-logo", a.code || a.name.slice(0, 2).toUpperCase());
-    if (a.code) {
+    const urls = [];
+    if (a.code) urls.push("https://images.kiwi.com/airlines/64x64/" + a.code + ".png");
+    if (a.name === "COMAC Express") urls.push("https://www.comac.cc/favicon.ico");
+    if (a.name === "KaiserAir") urls.push("https://www.kaiserair.com/favicon.ico");
+    if (a.icao) {
+      urls.push("https://raw.githubusercontent.com/Jxck-S/airline-logos/master/flightaware_logos/" + a.icao + ".png");
+      urls.push("https://www.flightaware.com/images/airline_logos/90p/" + a.icao + ".png");
+    }
+    if (a.code || a.icao) urls.push("https://soaringsymbols.org/api/airlines/" + (a.icao || a.code) + "/icon.png");
+    if (urls.length) {
       const img = el("img");
       img.loading = "lazy";
       img.alt = "";
       img.referrerPolicy = "no-referrer";
-      img.onerror = () => img.remove();
-      img.src = "https://images.kiwi.com/airlines/64x64/" + a.code + ".png";
+      img.onerror = () => { if (urls.length) img.src = urls.shift(); else img.remove(); };
+      img.src = urls.shift();
       icon.append(img);
     }
     return icon;
@@ -171,7 +220,11 @@ window.AeroLibrary = (() => {
         <div class="lib-line"><h2>彩绘机档案</h2><strong id="libCount" aria-live="polite"></strong></div>
         <div class="lib-filters">
           <input id="libQuery" type="search" autocomplete="off" aria-label="搜索彩绘机" placeholder="航司、机型、注册号或主题，如 东航 / B-5976"/>
-          <select id="libScope" aria-label="涂装范围"><option value="">全部主题</option><option value="paint">排除标注为贴纸的记录</option><option value="history">标注为历史的记录</option></select>
+          <select id="libScope" aria-label="涂装范围"><option value="">全部状态</option>
+            <option value="active">现役 · 资料标注</option><option value="paired">推定现役</option>
+            <option value="pending">待核实（含单一名录）</option><option value="history">全部历史（含曾用涂装）</option>
+            <option value="changed">已换装</option><option value="retired">已退役</option>
+            <option value="photo">有彩绘实拍</option><option value="paint">排除标注为贴纸的记录</option></select>
         </div>
         <small id="libSource"></small>
       </div>
@@ -180,7 +233,8 @@ window.AeroLibrary = (() => {
         <div id="libFleet" class="card"></div>
       </div>`;
     byId("libSource").append(link("Airport Webcams 名录 ↗", catalog.source),
-      " · " + catalog.updated + "，另含历史实拍。照片按注册号查询，拍摄时的涂装可能不同。");
+      " · " + catalog.updated + "　最近检查 " + (catalog.checked || "未知") +
+      "。现役以涂装资料和名录相符为准。推定现役需两份名录相符且近 30 天有同航司机号记录。机号参考图可能是其他时期的涂装。");
     const query = byId("libQuery"), scope = byId("libScope");
     const list = byId("libAirlines"), fleet = byId("libFleet");
     let selected, model = "";
@@ -216,7 +270,7 @@ window.AeroLibrary = (() => {
       for (const [type, rows] of types) {
         if (model && type !== model) continue;
         const grid = el("div", "lib-grid");
-        grid.append(...rows.map(card));
+        grid.append(...rows.map(row => card(row, a)));
         fleet.append(el("h4", "", type + " · " + rows.length + " 架"), grid);
       }
     }
@@ -225,11 +279,17 @@ window.AeroLibrary = (() => {
       const matches = [];
       let count = 0;
       for (const a of catalog.airlines) {
-        const prefix = compact([a.name, a.zh, a.code].join("/"));
+        const prefix = compact([a.name, a.zh, a.code, a.icao].join("/"));
         const planes = a.planes.filter(row => {
+          const reg = row[1], state = status(reg), past = catalog.past?.[reg] || [];
+          if (["active","paired","retired"].includes(scope.value) && scope.value !== state) return false;
+          if (scope.value === "changed" && state !== "changed" && !past.length) return false;
+          if (scope.value === "pending" && !["listed","unknown"].includes(state)) return false;
+          if (scope.value === "photo" && !catalog.photos[reg] && !catalog.commons?.[reg] &&
+              !past.some(p => p.photo || p.file)) return false;
           if (scope.value === "paint" && row[2].includes("贴纸")) return false;
-          if (scope.value === "history" && !row[2].includes("历史")) return false;
-          const text = prefix + "/" + compact(row.join("/"));
+          if (scope.value === "history" && !former(state) && !past.length) return false;
+          const text = prefix + "/" + compact([...row, catalog.wiki?.[reg]?.[0], ...past.map(p => p.title)].join("/"));
           return terms.every(t => text.includes(t));
         });
         if (planes.length) matches.push({...a, planes});
@@ -265,18 +325,20 @@ window.AeroLibrary = (() => {
     filter();
   }
   async function open() {
-    if (catalog || loading) return;
+    if (loading || (catalog && Date.now() - lastCheck < 600000)) return;
     loading = true;
     const root = byId("panel-liveries");
-    root.textContent = "正在加载彩绘机档案…";
+    if (!catalog) root.textContent = "正在加载彩绘机档案…";
     try {
       const response = await fetch(catalogUrl, {cache:"no-cache"});
       if (!response.ok) throw new Error();
-      catalog = await response.json();
+      const next = await response.json();
+      lastCheck = Date.now();
+      if (catalog && catalog.checked === next.checked) return;
+      catalog = next;
       draw();
     } catch {
-      catalog = null;
-      root.replaceChildren(button("档案加载失败，点击重试", open));
+      if (!catalog) root.replaceChildren(button("档案加载失败，点击重试", open));
     } finally {
       loading = false;
     }

@@ -20,7 +20,7 @@ on:
       - "pages_src/**"
       - "frontend/js/library.js"
       - "frontend/css/library.css"
-      - "frontend/liveries.json"
+      - "update_liveries.py"
       - "frontend/js/route-ranking.js"
       - "build_pages.py"
       - "cloud_collect.py"
@@ -47,6 +47,7 @@ jobs:
     outputs:
       collect: ${{ steps.gate.outputs.collect }}
       archive: ${{ steps.gate.outputs.archive }}
+      liveries: ${{ steps.gate.outputs.liveries }}
     timeout-minutes: 11
     steps:
       - name: Checkout repository
@@ -104,6 +105,34 @@ jobs:
           fi
           TODAY=$(TZ=Asia/Shanghai date +"%Y-%m-%d %H:%M BJT")
           git commit -m "chore(cloud): real ADS-B snapshot ${TODAY}"
+          python cloud_gate.py publish
+
+  update_liveries:
+    needs: collect
+    if: ${{ !cancelled() && needs.collect.outputs.liveries == 'yes' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: write
+    concurrency:
+      group: aeropattern-liveries
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet httpx
+      - run: |
+          git pull --rebase origin main
+          python update_liveries.py --apply
+          git add -- cloud_data/liveries.json
+          git diff --cached --quiet && exit 0
+          git config user.name "AeroPattern Cloud Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git commit -m "chore(liveries): refresh livery evidence"
           python cloud_gate.py publish
 
   retry_archive:

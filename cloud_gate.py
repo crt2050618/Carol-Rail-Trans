@@ -68,3 +68,14 @@ if __name__ == "__main__":
             last = json.loads(coverage.read_bytes()).get("day", "") if coverage.exists() else ""
             retry = archive_due(datetime.now(timezone.utc), last, os.environ.get("GITHUB_EVENT_NAME"))
             print("archive=" + ("yes" if retry else "no"), file=out)
+            # Use existing hourly dispatch opportunities. Keep failures out
+            # of the live collection path and retry at most every six hours.
+            local = datetime.now(timezone(timedelta(hours=8)))
+            try:
+                catalog = json.loads(Path("cloud_data/liveries.json").read_bytes())
+                refresh = (catalog.get("checked") != local.date().isoformat()
+                           and local.hour in (2, 8, 14, 20) and local.minute < 10)
+            except (OSError, ValueError, AttributeError):
+                print("::warning::Livery catalog unavailable")
+                refresh = False
+            print("liveries=" + ("yes" if refresh else "no"), file=out)

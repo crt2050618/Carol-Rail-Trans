@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -10,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.config import FRONTEND_DIR, load_settings
+from backend.config import BASE_DIR, FRONTEND_DIR, load_settings
 from backend.database import init_db
 from backend.routers import ai, aircraft, auth, flights, importer, routes, settings, watchlist
 from backend.seed_data import seed_initial_data
@@ -67,6 +68,23 @@ app.include_router(watchlist.router)
 app.include_router(importer.router)
 app.include_router(ai.router)
 app.include_router(settings.router)
+
+
+@app.get("/static/liveries.json")
+def livery_catalog():
+    # Scheduled sync pulls cloud_data into its own sparse checkout, even when
+    # the development tree has local edits. Never write to that tree here.
+    path = BASE_DIR / "cloud_data/liveries.json"
+    synced = BASE_DIR / "data/auto_sync/repo/cloud_data/liveries.json"
+    try:
+        remote = json.loads(synced.read_bytes())
+        local = json.loads(path.read_bytes())
+        if (remote.get("airlines") and remote.get("checked", "") > local.get("checked", "")):
+            path = synced
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return FileResponse(path, headers={"Cache-Control": "no-cache"})
+
 
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
