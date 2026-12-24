@@ -7,6 +7,8 @@ Outputs compact 1-line-per-flight JSON arrays under `cloud_data/flights/YYYY-MM-
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
+from radar_health import health
 import json
 from backend.flight_dedupe import deduplicate
 import os
@@ -487,6 +489,14 @@ async def run_cloud_collection() -> dict[str, Any]:
         "removed_old_files": removed_files,
         "route_cache_size": len(route_cache),
     }
+    received = Counter(adsb_lol=0, adsb_fi=0, opensky=0, airplanes_live=0)
+    for batch in [lol_fleet, opensky_list, al_list, *(b for _, _, b in fi_hub_results)]:
+        received.update(ac["source"] for ac in batch if ac.get("source") in received)
+    received.update(airport_tpe=len(airport_rows), buffer=len(samples))
+    status["radar_health"] = health(now_bjt, previous, received, sorted_rows, buffer_stats,
+                                    _load_json(CLOUD_DIR / "coverage.json", {}))
+    for alert in status["radar_health"]["alerts"]:
+        print(f"::warning::{alert}")
     _save_json(STATUS_PATH, status)
 
     print(

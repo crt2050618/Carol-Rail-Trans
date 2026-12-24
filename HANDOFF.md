@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-24 — Buffer, archive recovery and monitoring
+
+- Empty successful 24h scans switch to current + preceding hour probes. A sample or failed probe expands immediately, with a full pass at least every two hours when sweeps run normally. No Worker or watchdog cron changes.
+- Archive cron retained. The main workflow can call archive.yml independently during the first ten minutes of even BJT hours when overdue, oldest unprocessed date first within retention. A direct archive push still triggers the archive workflow separately.
+- Pages data/health.json and Actions warnings expose qualifying input counts, empty streaks, retained rows, archive date and estimated KV buffer reads. The local collector panel shows account KV totals via opt-in ignored data/auto_sync/kv_monitor marker, Windows Wrangler login and cached half-hour analytics. Remove the marker to disable. Warnings at 70% actual reads/writes or 50% projected buffer reads. No tokens in snapshots.
+- 38 pytest and 3 Worker tests passed. Simulated 144 empty sweeps requested 8,460 keys vs 54,000. All 106,350 snapshot leg identities matched the local Pages build. Upstream 403/429 restrictions remain.
+
 ## 2026-12-22 — Duplicate flight legs
 
 - Run `.\.venv\Scripts\python.exe dedupe_flights.py` to audit SQLite and daily snapshots. Add `--apply` to back up affected stores under ignored `data/dedupe/` and repair. Pull before editing snapshots.

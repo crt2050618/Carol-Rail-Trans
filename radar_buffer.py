@@ -46,6 +46,10 @@ async def download(now, previous):
     completed = set(previous.get("buffer_complete_hours", [])) & set(range(end - 24, end))
     samples = []
     failures = 0
+    empty_since = previous.get("buffer_empty_scan_at", 0)
+    probing = (isinstance(empty_since, (int, float))
+               and 0 <= now.timestamp() - empty_since < 7200)
+    pending = [h for h in range(end, end - 25, -1) if h not in completed]
     sem = asyncio.Semaphore(4)
     async with httpx.AsyncClient(timeout=8) as client:
         async def fetch(hour):
@@ -70,8 +74,18 @@ async def download(now, previous):
             except (httpx.HTTPError, KeyError, ValueError, TypeError):
                 failures += 1
 
-        await asyncio.gather(*(fetch(h) for h in range(end, end - 25, -1) if h not in completed))
+        recent = [h for h in pending if h >= end - 1] if probing else pending
+        await asyncio.gather(*(fetch(h) for h in recent))
+        if probing and (samples or failures):
+            await asyncio.gather(*(fetch(h) for h in pending if h not in recent))
+            probing = False
+    if samples or failures or completed:
+        empty_since = 0
+    elif not probing:
+        empty_since = int(now.timestamp())
     return samples, {"buffer_complete_hours": sorted(completed), "buffer_failed_hours": failures,
+                     "buffer_empty_scan_at": empty_since, "buffer_probe": probing,
+                     "buffer_hours_requested": len(recent if probing else pending),
                      "buffer_samples_read": len(samples)}
 
 

@@ -23,6 +23,7 @@ on:
       - "cloud_collect.py"
       - "cloud_gate.py"
       - "radar_buffer.py"
+      - "radar_health.py"
       - "airport_feed.py"
       - "cloud_data/**"
       - ".github/workflows/cloud_collect.yml"
@@ -42,6 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       collect: ${{ steps.gate.outputs.collect }}
+      archive: ${{ steps.gate.outputs.archive }}
     timeout-minutes: 11
     steps:
       - name: Checkout repository
@@ -100,6 +102,13 @@ jobs:
           TODAY=$(TZ=Asia/Shanghai date +"%Y-%m-%d %H:%M BJT")
           git commit -m "chore(cloud): real ADS-B snapshot ${TODAY}"
           python cloud_gate.py publish
+
+  retry_archive:
+    needs: collect
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.collect.outputs.archive == 'yes' }}
+    uses: ./.github/workflows/archive.yml
+    permissions:
+      contents: write
 
   deploy_pages:
     concurrency:

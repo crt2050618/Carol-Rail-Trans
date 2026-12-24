@@ -1258,7 +1258,23 @@
         const autoInfo = auto?.checked
           ? `<div class="mt-6"><span class="badge ${auto.ok ? "badge-real" : "badge-gold"}">${auto.ok ? "自动同步成功" : "自动同步待重试"}</span> ${esc(auto.checked.slice(5, 16).replace("T", " "))} · ${esc(auto.summary)}</div>`
           : "";
-        csBanner.innerHTML = `${remoteTag} <span class="muted">${runInfo}</span>${autoInfo}`;
+        const kv = auto?.kv;
+        const quota = kv ? `<div class="mt-6"><span class="badge ${kv.warning ? "badge-gold" : "badge-real"}">KV ${kv.warning ? "用量预警" : "今日用量"}</span> 读取 ${esc(String(kv.read))}/100000 · 写入 ${esc(String(kv.write))}/1000 · ${esc(kv.checked.slice(5,16).replace("T"," "))} 更新 · 北京时间 08:00 重置</div>` : "";
+        const health = auto?.radar_health;
+        const feeds = Object.entries(health?.sources || {}).map(([name, feed]) => {
+          const label = name === "buffer" ? "补采缓存" : name;
+          const text = feed.empty_runs >= 3 ? `连续 ${feed.empty_runs} 轮无匹配` : `本轮 ${feed.received}`;
+          const stored = feed.stored_today == null ? "" : ` · 今日保留 ${feed.stored_today}`;
+          return `<div class="mt-6"><span class="badge ${feed.empty_runs >= 3 ? "badge-gold" : "badge-real"}">${esc(label)}</span> ${esc(text + stored)}</div>`;
+        }).join("");
+        const alerts = (health?.alerts || []).map(msg => {
+          if (msg.startsWith("Archive")) return "历史归档补采延迟";
+          if (msg.startsWith("Projected")) return "预计缓存日读取量达到免费额度的 50%";
+          if (msg.startsWith("Incomplete")) return "部分缓存请求失败";
+          return "";
+        }).filter(Boolean).map(msg => `<div class="mt-6">${esc(msg)}</div>`).join("");
+        const details = feeds ? `<details class="mt-6"><summary>数据源健康 · 归档至 ${esc(health.archive_day || "未知")} · ${health.alerts?.length || 0} 项提醒</summary>${alerts}${feeds}</details>` : "";
+        csBanner.innerHTML = `${remoteTag} <span class="muted">${runInfo}</span>${autoInfo}${quota}${details}`;
       }
 
       const logsEl = document.getElementById("collectLogsList");

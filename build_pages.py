@@ -185,6 +185,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
     data_dir = out_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "health.json").write_text(json.dumps({
+        "radar_health": cloud_status.get("radar_health", {}),
         "last_run_bjt": cloud_status.get("last_run_bjt"),
         "generated_at_bjt": bundle["generated_at_bjt"],
         "records": len(records_compact),

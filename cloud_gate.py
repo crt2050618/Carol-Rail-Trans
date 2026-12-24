@@ -2,7 +2,7 @@
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from time import sleep
 
@@ -15,6 +15,14 @@ def due(trigger, status, now):
     except (ValueError, KeyError, TypeError):
         return True
     return not 0 <= age < 8 * 60
+
+
+def archive_due(now, last, trigger):
+    local = now.astimezone(timezone(timedelta(hours=8)))
+    yesterday = (local.date() - timedelta(days=1)).isoformat()
+    if last >= yesterday or (last == (local.date() - timedelta(days=2)).isoformat() and local.hour < 12):
+        return False
+    return trigger == "push" or (local.hour % 2 == 0 and local.minute < 10)
 
 
 def publish(root):
@@ -56,3 +64,7 @@ if __name__ == "__main__":
         collect = due(os.environ.get("GITHUB_EVENT_NAME"), status, datetime.now(timezone.utc))
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             print("collect=" + ("yes" if collect else "no"), file=out)
+            coverage = Path("cloud_data/coverage.json")
+            last = json.loads(coverage.read_bytes()).get("day", "") if coverage.exists() else ""
+            retry = archive_due(datetime.now(timezone.utc), last, os.environ.get("GITHUB_EVENT_NAME"))
+            print("archive=" + ("yes" if retry else "no"), file=out)

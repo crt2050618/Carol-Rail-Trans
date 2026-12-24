@@ -154,12 +154,21 @@ def report(day, before, after, airports, reference):
                 routes={"-".join(p): [route(left, p), route(right, p)] for p in ROUTES})
 
 
+def next_day(today, last):
+    yesterday = today - timedelta(days=1)
+    if not last:
+        return yesterday
+    start = max(datetime.fromisoformat(last).date() + timedelta(days=1), today - timedelta(days=29))
+    return start if start <= yesterday else None
+
+
 def main():
-    day = datetime.now(BJT).date() - timedelta(days=1)
-    label = day.isoformat()
     dest = ROOT / "coverage.json"
-    if dest.exists() and json.loads(dest.read_bytes()).get("day") == label:
+    last = json.loads(dest.read_bytes()).get("day") if dest.exists() else None
+    day = next_day(datetime.now(BJT).date(), last)
+    if not day:
         return
+    label = day.isoformat()
     for cached in CACHE.glob("????-??-??.json"):
         if cached.stem < (day - timedelta(days=1)).isoformat():
             cached.unlink()
@@ -174,10 +183,13 @@ def main():
         except (httpx.HTTPError, ValueError, KeyError):
             ref = set()
     subprocess.run(["git", "pull", "--rebase", "origin", "main"], check=True)
+    if dest.exists() and json.loads(dest.read_bytes()).get("day", "") >= label:
+        return
     path = ROOT / "flights" / (label + ".json")
     before = read_rows(path.read_bytes(), label) if path.exists() else []
     after = merge(before, candidates, label)
     stats = report(label, before, after, airports, ref)
+    stats["added"] = len(after) - len(before)
     save_rows(path, after)
     dest.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
     print(stats)

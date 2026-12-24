@@ -35,6 +35,7 @@ def synchronize(home=HOME, remote=REMOTE, db=DB_PATH):
         result = _sync_snapshots(db, root / "cloud_data/flights", git, True, automatic=True)
         status = json.loads((root / "cloud_data/latest_status.json").read_bytes())
         return {"ok": True, "summary": result["summary"], "records": result["stats"]["real_records"],
+                "radar_health": status.get("radar_health", {}),
                 "revision": git.run("rev-parse", "--short", "HEAD"),
                 **{key: status[key] for key in ("last_run_bjt", "today_total_flights", "days_stored") if key in status}}
 
@@ -48,6 +49,12 @@ def main():
         reason = str(exc) if isinstance(exc, SyncError) else type(exc).__name__
         result = {"ok": False, "summary": f"自动同步未完成，下一轮重试（{reason}）"}
     result["checked"] = now_iso()
+    try:
+        from kv_usage import usage
+        result["kv"] = usage(HOME)
+    except Exception:
+        # Analytics must never fail a sync or expose authentication diagnostics.
+        result["kv"] = None
     tmp = HOME / f"status-{os.getpid()}.tmp"
     tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(HOME / "status.json")

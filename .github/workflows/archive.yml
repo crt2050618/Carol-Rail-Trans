@@ -1,5 +1,6 @@
 name: Recover mainland flights from daily ADS-B archives
 on:
+  workflow_call:
   schedule:
     - cron: "37 5,10,14 * * *"
   workflow_dispatch:
@@ -19,6 +20,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -38,5 +42,4 @@ jobs:
           git add cloud_data/flights/ cloud_data/coverage.json
           git diff --cached --quiet && exit 0
           git commit -m "chore(archive): restore mainland flights and measure route coverage"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          python cloud_gate.py publish
