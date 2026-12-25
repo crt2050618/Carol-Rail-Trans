@@ -1067,10 +1067,10 @@
   }
 
   function init() {
-    AeroLibrary.init(fn => renderFlight(fn, true), reg => {
+    AeroLibrary.init((fn, leg) => renderFlight(fn, true, leg), reg => {
       state.currentReg = reg; switchTab("aircraft"); renderReg(reg);
       window.scrollTo(0, 0);
-    });
+    }, toast);
     document.getElementById("openArchive").onclick = () => {
       switchTab("liveries");
       window.scrollTo(0, 0);

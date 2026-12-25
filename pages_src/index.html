@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./css/mobile.css" />
   <script src="./vendor/echarts.min.js"></script>
-  <link rel="stylesheet" href="./css/library.css?v=legs1" />
+  <link rel="stylesheet" href="./css/library.css?v=fav1" />
   <link rel="stylesheet" href="./css/flight-view.css?v=legs1" />
 </head>
 <body>
@@ -65,6 +65,11 @@
             <button class="btn btn-primary" id="btnSearchFlight" type="button">查询</button>
           </div>
 
+          <details id="flightFavorites">
+            <summary><ap-icon name="bookmark"></ap-icon> 航班收藏夹 <span id="favoriteCount">0 / 30</span></summary>
+            <small>点击航班号重新查询。仅保存在此浏览器，超过 30 个会自动移除最早收藏的航班。</small>
+            <div id="favoriteList"></div>
+          </details>
           <div id="flightHistory"></div>
         </div>
 
@@ -217,9 +222,9 @@
   <datalist id="regDatalist"></datalist>
   <div id="toastBox" class="toast-box"></div>
 
-  <script src="./js/library.js?v=legs1"></script>
-  <script src="./js/flight-view.js?v=legs1"></script>
+  <script src="./js/library.js?v=fav1"></script>
+  <script src="./js/flight-view.js?v=fav1"></script>
   <script src="./js/route-ranking.js?v=legs1"></script>
-  <script src="./js/pages_app.js?v=legs1"></script>
+  <script src="./js/pages_app.js?v=fav1"></script>
 </body>
 </html>

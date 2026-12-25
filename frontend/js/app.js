@@ -15,10 +15,10 @@
 
   // ==================== Boot ====================
   async function init() {
-    AeroLibrary.init(fn => searchFlight(fn, true), reg => {
+    AeroLibrary.init((fn, leg) => searchFlight(fn, true, leg), reg => {
       jumpToRegistration(reg);
       window.scrollTo(0, 0);
-    });
+    }, showToast);
     document.getElementById("openArchive").onclick = () => {
       switchTab("liveries");
       window.scrollTo(0, 0);

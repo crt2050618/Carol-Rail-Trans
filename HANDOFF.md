@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-25 — Flight favorites
+
+- The local and Pages clients use the same bookmark control in the flight header and an expandable list above query history. Each browser origin keeps its own `aeropattern.flightFavorites.v1` list, independent of accounts, the 25-query history and the collection watchlist. No Worker or database changes.
+- One entry per flight number, newest first. Opening an entry restores its saved airport pair without changing the order. Adding a 31st entry removes the earliest one and names it in the toast. Storage changes refresh same-origin tabs. If storage fails, changes remain in the open page only.
+- Verified 71 Python tests and 14 Node tests, including tests/favorites.test.mjs. Chrome at 1366px and 390px verified both themes, save, removal, reload, original leg, separate history and automatic eviction.
+
 ## 2026-12-25 — Flight dashboard and segment-level accuracy
 
 - Both editions use shared zero-build `frontend/js/flight-view.js` and `frontend/css/flight-view.css`. Keep the order of flight and airports, dated aircraft and registration photo, interactive weekly calendar, summary, then details. Missing days do not establish cancellations. Existing navigation, history, import, AI, and management controls remain available.

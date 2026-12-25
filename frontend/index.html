@@ -6,7 +6,7 @@
   <title>AeroPattern · 航班执飞规律雷达</title>
   <link rel="stylesheet" href="/static/css/styles.css" />
   <script src="/static/vendor/echarts.min.js"></script>
-  <link rel="stylesheet" href="/static/css/library.css?v=legs1" />
+  <link rel="stylesheet" href="/static/css/library.css?v=fav1" />
   <link rel="stylesheet" href="/static/css/flight-view.css?v=legs1" />
 </head>
 <body>
@@ -93,6 +93,11 @@
               <button class="btn btn-outline" id="btnWatchFlight" type="button" title="加入每日自动蹲守关注清单"><ap-icon name="star"></ap-icon> 每日蹲守</button>
             </div>
           </div>
+          <details id="flightFavorites">
+            <summary><ap-icon name="bookmark"></ap-icon> 航班收藏夹 <span id="favoriteCount">0 / 30</span></summary>
+            <small>点击航班号重新查询。仅保存在此浏览器，超过 30 个会自动移除最早收藏的航班。</small>
+            <div id="favoriteList"></div>
+          </details>
           <div id="flightHistory"></div>
         </div>
 
@@ -536,10 +541,10 @@
   <script src="/static/js/api.js?v=legs1"></script>
   <script src="/static/js/ui.js?v=legs1"></script>
   <!-- Keep the ranking helper and its chart caller on the same cache version. -->
-  <script src="/static/js/library.js?v=legs1"></script>
-  <script src="/static/js/flight-view.js?v=legs1"></script>
+  <script src="/static/js/library.js?v=fav1"></script>
+  <script src="/static/js/flight-view.js?v=fav1"></script>
   <script src="/static/js/route-ranking.js?v=legs1"></script>
   <script src="/static/js/charts.js?v=legs1"></script>
-  <script src="/static/js/app.js?v=legs1"></script>
+  <script src="/static/js/app.js?v=fav1"></script>
 </body>
 </html>

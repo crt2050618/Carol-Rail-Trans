@@ -6,6 +6,7 @@ window.AeroView = (() => {
     search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5",
     paint: "M16 3l5 5-10 10-5-5zM7 14C2 14 5 20 2 21c7 0 8-1 8-4",
     radar: "M21 12a9 9 0 1 1-9-9M17 12a5 5 0 1 1-5-5M12 12l8-8",
+    bookmark: "M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1z",
     star: "M12 2l3 7 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
     dots: "M10 3v3a5 5 0 0 0 5 5h3-3a5 5 0 0 0-5 5v4-4a5 5 0 0 0-5-5H2h3a5 5 0 0 0 5-5zM19 2v6m-3-3h6M19 16v5m-2.5-2.5h5",
     cloud: "M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8z",
@@ -69,7 +70,7 @@ window.AeroView = (() => {
     const head = el("div", "av-head");
     const number = el("span", "flight-code-big flight-big mono", d.fn);
     AeroLibrary.addFlightLogo(number,d.iata,d.icao);
-    head.append(number, el("strong","av-airline",d.name));
+    head.append(number, el("strong","av-airline",d.name), AeroLibrary.favoriteButton(d));
     if (d.legs.length > 1) {
       const tabs = el("div", "av-legs");
       tabs.setAttribute("aria-label","切换航段");

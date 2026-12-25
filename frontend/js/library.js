@@ -1,4 +1,4 @@
-// Shared by the FastAPI and Pages clients. History stays in browser storage.
+// Shared by the FastAPI and Pages clients. History and favorites stay in browser storage.
 window.AeroLibrary = (() => {
   "use strict";
   const key = "aeropattern.flightHistory.v1";
@@ -59,12 +59,108 @@ window.AeroLibrary = (() => {
     const fn = compact(raw);
     if (valid(fn)) save([fn, ...recent.filter(x => x !== fn)].slice(0, 25));
   }
-  function init(flight, reg) {
+  const favoriteKey = "aeropattern.flightFavorites.v1";
+  const favoriteLimit = 30;
+  let favorites = [], notify, sessionOnly = false;
+
+  // Newest first. Keep the saved leg for navigation, but count by flight number.
+  function readFavorites() {
+    if (sessionOnly) return;
+    let data;
+    try { data = localStorage.getItem(favoriteKey); }
+    catch { sessionOnly = true; return; }
+    favorites = [];
+    try {
+      const items = JSON.parse(data || "[]");
+      if (!Array.isArray(items)) return;
+      for (const item of items) {
+        // Some real callsigns have multiple trailing letters, e.g. AIC6ZQ.
+        if (typeof item?.fn !== "string" || !/^[A-Z0-9]{2,12}$/.test(item.fn)) continue;
+        if (favorites.some(f => f.fn === item.fn)) continue;
+        favorites.push(item);
+        if (favorites.length === favoriteLimit) break;
+      }
+    } catch { /* Ignore corrupt browser data. */ }
+  }
+
+  function setFavorite(item, save) {
+    readFavorites();
+    const next = favorites.filter(f => f.fn !== item.fn);
+    if (save) next.unshift(item);
+    const removed = next.length > favoriteLimit ? next.pop() : null;
+    favorites = next;
+    if (!sessionOnly) {
+      try { localStorage.setItem(favoriteKey, JSON.stringify(favorites)); }
+      catch { sessionOnly = true; }
+    }
+    renderFavorites();
+    let msg = (save ? "已收藏 " : "已取消收藏 ") + item.fn;
+    if (removed) msg += "，已自动移除最早收藏的 " + removed.fn;
+    if (sessionOnly) msg += "。浏览器存储不可用，本次更改仅在当前页面有效";
+    notify(msg);
+  }
+
+  function updateFavoriteButton(b) {
+    const saved = favorites.some(f => f.fn === b.dataset.flight);
+    b.setAttribute("aria-pressed", String(saved));
+    b.title = (saved ? "取消收藏 " : "收藏 ") + b.dataset.flight;
+    b.querySelector("span").textContent = saved ? "已收藏" : "收藏";
+  }
+
+  function favoriteButton({fn, origin, destination, iata, icao}) {
+    const item = {fn: compact(fn), origin, destination, iata, icao};
+    const b = button("", () => setFavorite(item, b.getAttribute("aria-pressed") !== "true"), "lib-favorite");
+    b.dataset.flight = item.fn;
+    const icon = el("ap-icon");
+    icon.setAttribute("name", "bookmark");
+    b.append(icon, el("span"));
+    updateFavoriteButton(b);
+    return b;
+  }
+
+  function renderFavorites() {
+    byId("favoriteCount").textContent = favorites.length + " / " + favoriteLimit;
+    const current = document.querySelector(".lib-favorite");
+    if (current) updateFavoriteButton(current);
+    const folder = byId("flightFavorites");
+    const list = byId("favoriteList");
+    list.replaceChildren();
+    if (!folder.open) return;
+    if (!favorites.length) {
+      list.append(el("small", "", "暂无收藏。点击航班详情中的「收藏」即可加入。"));
+    }
+    for (const item of favorites) {
+      const {fn, origin, destination} = item;
+      const row = el("div", "lib-chip");
+      const open = button("", () => {
+        folder.open = false;
+        onFlight(fn, origin && destination ? {origin, destination} : null);
+      }, "lib-open");
+      const number = el("strong", "mono", fn);
+      addFlightLogo(number, item.iata, item.icao);
+      open.append(number);
+      if (origin && destination) open.append(el("small", "mono", origin + " → " + destination));
+      const remove = button("×", () => setFavorite(item, false), "lib-remove");
+      remove.setAttribute("aria-label", "取消收藏 " + fn);
+      row.append(open, remove);
+      list.append(row);
+    }
+  }
+
+  function init(flight, reg, toast) {
     onFlight = flight;
     onReg = reg;
+    notify = toast;
     readHistory();
     renderHistory();
+    readFavorites();
+    renderFavorites();
+    byId("flightFavorites").ontoggle = renderFavorites;
     window.addEventListener("storage", event => {
+      if (event.key === favoriteKey || event.key === null) {
+        readFavorites();
+        renderFavorites();
+      }
       if (event.key === key || event.key === null) {
         readHistory();
         renderHistory();
@@ -453,5 +549,5 @@ window.AeroLibrary = (() => {
       loading = false;
     }
   }
-  return {init, remember, open, latest: () => recent[0], setModels, model, renderToday, todayRecord, addFlightLogo, addFlightLogos};
+  return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, renderToday, todayRecord, addFlightLogo, addFlightLogos};
 })();

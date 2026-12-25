@@ -1,16 +1,16 @@
-#flightHistory, #panel-liveries {
+#flightFavorites, #flightHistory, #panel-liveries {
   --lib-dim: var(--text-secondary, var(--text-2));
   --lib-fill: var(--bg-surface-2, var(--surface-2));
   --lib-hover: color-mix(in srgb, var(--accent) 12%, transparent);
   min-width: 0;
 }
 #flightHistory { margin-top: 14px; font-size: 13px; }
-:is(#panel-liveries,#flightHistory) small { color: var(--lib-dim); font-size: 12px; line-height: 1.6; }
-:is(#panel-liveries,#flightHistory) button {
+:is(#panel-liveries,#flightHistory,#flightFavorites) small { color: var(--lib-dim); font-size: 12px; line-height: 1.6; }
+:is(#panel-liveries,#flightHistory,#flightFavorites) button {
   background: transparent; color: inherit; font: inherit; padding: 6px 8px;
   border: 1px solid transparent; border-radius: 8px; cursor: pointer;
 }
-:is(#panel-liveries,#flightHistory) :is(button:hover,button[aria-pressed=true]) {
+:is(#panel-liveries,#flightHistory,#flightFavorites) :is(button:hover,button[aria-pressed=true]) {
   background: var(--lib-hover); color: var(--accent); border-color: var(--border-strong);
 }
 .lib-line, .lib-filters, .lib-rail, .lib-chip { display: flex; align-items: center; gap: 10px; }
@@ -18,8 +18,44 @@
 .lib-rail { overflow-x: auto; padding: 7px 0; scrollbar-width: thin; }
 .lib-rail > * { flex: none; white-space: nowrap; }
 .lib-chip { gap: 0; border-radius: 10px; background: var(--lib-fill); }
-#flightHistory .lib-remove { color: var(--lib-dim); font-size: 16px; }
+#flightFavorites .lib-remove, #flightHistory .lib-remove { color: var(--lib-dim); font-size: 16px; }
 #flightHistory .lib-action, #libCount { color: var(--accent); margin-left: auto; }
+#flightFavorites { margin-top: 12px; font-size: 13px; }
+#flightFavorites summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700;
+  list-style: none; padding: 7px 0; min-height: 36px;
+}
+#flightFavorites summary::-webkit-details-marker { display: none; }
+#flightFavorites summary::after {
+  content: ""; width: 7px; height: 7px; margin: 0 6px 4px auto;
+  border: solid var(--lib-dim); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg);
+}
+#flightFavorites[open] summary::after { transform: rotate(225deg); margin-bottom: -3px; }
+#favoriteCount { font-weight: 500; color: var(--lib-dim); }
+#flightFavorites ap-icon { color: var(--av-warn); }
+#favoriteList {
+  display: grid; gap: 8px; grid-template-columns: repeat(auto-fill,minmax(min(100%,200px),1fr));
+  max-height: 245px; overflow-y: auto; scrollbar-width: thin; padding: 8px 0 2px;
+}
+#favoriteList > small { grid-column: 1/-1; }
+#favoriteList .lib-open {
+  flex: 1; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 4px 12px; justify-content: space-between; min-height: 42px;
+}
+#favoriteList .lib-remove { min-width: 38px; min-height: 42px; font-size: 19px; }
+#favoriteList .lib-open:hover { color: var(--accent); }
+.av-head .lib-favorite[type="button"] {
+  display: inline-flex; align-items: center; gap: 5px; padding: 7px 10px; margin-left: auto;
+  min-height: 36px; white-space: nowrap;
+}
+.av-head .lib-favorite[aria-pressed="true"]:enabled {
+  color: var(--av-warn); border-color: color-mix(in srgb,var(--av-warn) 42%,transparent);
+  background: color-mix(in srgb,var(--av-warn) 10%,transparent);
+}
+.lib-favorite[aria-pressed="true"] svg { fill: currentColor; }
+@media (min-width:701px) {
+  .av-head .lib-favorite[type="button"]:has(+ .av-legs) { margin-left: 0; }
+}
 #panel-liveries { font-size: 14px; }
 #panel-liveries h2, #panel-liveries h3 { margin: 0; line-height: 1.35; }
 #panel-liveries h4 { margin: 18px 0 10px; font-size: 14px; }
