@@ -7,6 +7,8 @@
  *   npx wrangler secret put VAULT_SECRET
  */
 
+import {syncLibrary} from "./library.js";
+
 const PASSWORD_RE = /^(?=.*[A-Za-z])(?=.*\d).{8,15}$/;
 const TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
 
@@ -369,6 +371,19 @@ export default {
       const claims = await authenticate(request, env);
       if (!claims) {
         return jsonResp(request, { ok: false, error: "登录已过期或未登录，请重新登录" }, 401);
+      }
+
+      if (path === "/api/library" && request.method === "POST") {
+        const reply = (data, status) => {
+          const response = jsonResp(request, data, status);
+          response.headers.set("Cache-Control", "private, no-store");
+          return response;
+        };
+        try {
+          return await syncLibrary(request, env, claims.sub, encryptVault, decryptVault, reply);
+        } catch (error) {
+          return reply({ok:false}, error instanceof SyntaxError ? 400 : 503);
+        }
       }
 
       // 3. Get current user & masked vault (or full vault for PC local backend sync when ?include_secrets=1)

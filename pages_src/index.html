@@ -28,7 +28,7 @@
       </div>
 
       <div class="topbar-right">
-        <button class="icon-btn" id="btnMobileAuth" type="button" title="登录账号以与电脑共享 API Key"><ap-icon name="user"></ap-icon></button>
+        <button class="icon-btn" id="btnMobileAuth" type="button" title="登录同步收藏、历史和 API Key"><ap-icon name="user"></ap-icon></button>
         <button class="icon-btn" id="btnReloadBundle" type="button" title="刷新最新云端数据"><ap-icon name="sync"></ap-icon></button>
         <button class="icon-btn" id="btnThemeToggle" type="button" title="切换深色/浅色"><ap-icon name="sun"></ap-icon></button>
       </div>
@@ -68,10 +68,14 @@
 
           <details id="flightFavorites">
             <summary><ap-icon name="bookmark"></ap-icon> 航班收藏夹 <span id="favoriteCount">0 / 30</span></summary>
-            <small>点击航班号重新查询。仅保存在此浏览器，超过 30 个会自动移除最早收藏的航班。</small>
+            <small>点击航班号重新查询。登录后跨设备同步，超过 30 个会自动移除最早收藏的航班。</small>
             <div id="favoriteList"></div>
           </details>
           <div id="flightHistory"></div>
+          <small class="muted" id="listStatus" role="status">仅保存在本机 · 登录后自动合并</small>
+          <details id="listBackup" class="muted text-xs mt-8" hidden>
+            <summary>合并前的本机备份</summary><p style="overflow-wrap:anywhere"></p>
+          </details>
         </div>
 
         <div id="flightResultArea" class="mt-12">
@@ -148,7 +152,7 @@
           </div>
           <div class="text-sm muted guide-lines">
             <p><a class="btn btn-primary" href="https://aeropattern.pages.dev/#download" target="_blank" rel="noopener">下载 Windows 11 / Android 应用</a></p>
-            <p>电脑和手机共用此在线版。已打开的页面每分钟检查一次更新，采集约每 10 分钟运行一次。收藏和历史仅保存在当前浏览器或应用。</p>
+            <p>电脑和手机共用此在线版。已打开的页面每分钟检查一次更新，采集约每 10 分钟运行一次。同一账号自动同步收藏和查询历史，未登录时保存在本机。</p>
             <p><strong>Windows 11</strong> 在 Edge 地址栏选择安装图标，也可从下载页获取 x64 安装包。</p>
             <p><strong>iPhone (Safari)</strong>：点击底部「分享 ⬆️」图标 → 选择「添加到主屏幕」→ 右上角「添加」。</p>
             <p><strong>安卓 (Chrome / Edge)</strong>：点击右上角「⋮」菜单 → 选择「添加到主屏幕」或「安装应用」。</p>
@@ -188,7 +192,7 @@
   <div id="mAuthBackdrop" class="m-modal-backdrop" style="display:none;">
     <div class="card m-modal-card">
       <div class="card-head">
-        <h3><ap-icon name="user"></ap-icon> 云端账号（手机↔电脑共享 API Key）</h3>
+        <h3><ap-icon name="user"></ap-icon> 云端账号与跨设备同步</h3>
         <button class="icon-btn" id="btnCloseMAuth" type="button">✕</button>
       </div>
       <div id="mAuthModeNote" class="callout text-xs"></div>
@@ -226,11 +230,13 @@
   <datalist id="regDatalist"></datalist>
   <div id="toastBox" class="toast-box"></div>
 
-  <script src="./js/library.js?v=fav1"></script>
+  <script src="./js/list-ops.js?v=1"></script>
+  <script src="./js/account-sync.js?v=1"></script>
+  <script src="./js/library.js?v=sync1"></script>
   <script src="./js/flight-view.js?v=fav1"></script>
   <script src="./js/route-ranking.js?v=legs1"></script>
   <script src="./js/snapshots.js?v=1"></script>
-  <script src="./js/pages_app.js?v=unified1"></script>
+  <script src="./js/pages_app.js?v=sync1"></script>
   <script src="./js/install.js?v=1"></script>
 </body>
 </html>

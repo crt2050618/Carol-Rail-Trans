@@ -1,4 +1,4 @@
-// Shared by the FastAPI and Pages clients. History and favorites stay in browser storage.
+// Shared by the FastAPI and Pages clients. Online clients optionally attach account sync.
 window.AeroLibrary = (() => {
   "use strict";
   const key = "aeropattern.flightHistory.v1";
@@ -37,10 +37,10 @@ window.AeroLibrary = (() => {
     const title = el("div", "lib-line");
     title.append(el("strong", "", "查询历史"), el("small", "", recent.length + " / 25"));
     if (recent.length) title.append(button("清空", () => {
-      if (confirm("清空此浏览器的航班查询历史？")) save([]);
+      if (confirm(window.AeroSync?.signedIn ? "从已登录设备删除当前显示的查询历史？" : "清空此浏览器的航班查询历史？")) save([]);
     }));
     const rail = el("div", "lib-rail");
-    if (!recent.length) rail.append(el("small", "", "查过的航班会保存在此浏览器，最多 25 条"));
+    if (!recent.length) rail.append(el("small", "", "最近查询的航班会显示在这里，最多 25 条"));
     for (const fn of recent) {
       const chip = el("span", "lib-chip");
       const del = button("×", () => save(recent.filter(x => x !== fn)), "lib-remove");
@@ -51,12 +51,14 @@ window.AeroLibrary = (() => {
     root.replaceChildren(title, rail);
   }
   function save(next) {
+    if (window.AeroSync) return window.AeroSync.change({kind:"forget", items:recent.filter(fn => !next.includes(fn))});
     recent = next;
     try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* keep in memory */ }
     renderHistory();
   }
   function remember(raw) {
     const fn = compact(raw);
+    if (valid(fn) && window.AeroSync) return window.AeroSync.change({kind:"search",fn});
     if (valid(fn)) save([fn, ...recent.filter(x => x !== fn)].slice(0, 25));
   }
   const favoriteKey = "aeropattern.flightFavorites.v1";
@@ -84,12 +86,14 @@ window.AeroLibrary = (() => {
   }
 
   function setFavorite(item, save) {
-    readFavorites();
+    if (!window.AeroSync) readFavorites();
     const next = favorites.filter(f => f.fn !== item.fn);
     if (save) next.unshift(item);
     const removed = next.length > favoriteLimit ? next.pop() : null;
-    favorites = next;
-    if (!sessionOnly) {
+    if (window.AeroSync) {
+      if (!window.AeroSync.change({kind:save ? "add" : "remove", item})) return;
+    } else favorites = next;
+    if (!window.AeroSync && !sessionOnly) {
       try { localStorage.setItem(favoriteKey, JSON.stringify(favorites)); }
       catch { sessionOnly = true; }
     }
@@ -156,6 +160,15 @@ window.AeroLibrary = (() => {
     readFavorites();
     renderFavorites();
     byId("flightFavorites").ontoggle = renderFavorites;
+    if (window.AeroSync) {
+      window.AeroSync.init({favorites,history:recent}, data => {
+        favorites = data.favorites;
+        recent = data.history;
+        renderFavorites();
+        renderHistory();
+      });
+      return;
+    }
     window.addEventListener("storage", event => {
       if (event.key === favoriteKey || event.key === null) {
         readFavorites();

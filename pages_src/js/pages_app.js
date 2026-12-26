@@ -926,28 +926,34 @@
 
     if (note) {
       note.innerHTML = state.authApiBase
-        ? `☁️ <strong>云端账号服务已连接</strong>：登录与电脑端相同的账号即可自动共享加密 API Key（无需重复填写）。`
+        ? `☁️ <strong>云端账号服务已连接</strong>：登录后，本机收藏和查询历史会合并到该账号，跨设备同步，API Key 加密共享。`
         : `⚠️ 尚未部署 Cloudflare Worker（<code>cloud_data/auth_config.json</code> 中未填地址）。部署完成后手机与电脑即可跨端登录共享 API Key；目前仍可在「☁️ 云端概览」填写手机本机 Key。`;
     }
 
     if (state.authApiBase && state.authToken) {
       try {
+        const token = state.authToken;
         const r = await fetch(`${state.authApiBase}/api/auth/me`, {
+          signal:AbortSignal.timeout(12000),
           headers: { Authorization: `Bearer ${state.authToken}` },
         });
         const j = await r.json();
+        if (token !== state.authToken) return;
         if (r.ok && j.ok) {
           state.authUser = j.user.username;
           state.cloudVault = j.vault;
           localStorage.setItem("aeropattern_cloud_user", state.authUser);
+          AeroSync.connect(j.user.id, token, state.authApiBase);
         } else if (r.status === 401) {
+          AeroSync.disconnect();
+          state.cloudVault = null;
           state.authToken = "";
           state.authUser = "";
           localStorage.removeItem("aeropattern_cloud_token");
           localStorage.removeItem("aeropattern_cloud_user");
         }
       } catch {
-        // offline tolerance
+        // Retry authentication when connectivity returns.
       }
     }
 
@@ -957,7 +963,7 @@
       loggedBox.style.display = "block";
       formBox.style.display = "none";
     } else {
-      if (btn) btn.title = "登录账号以与电脑共享 API Key";
+      if (btn) btn.title = "登录同步收藏、历史和 API Key";
       loggedBox.style.display = "none";
       formBox.style.display = "block";
     }
@@ -1203,6 +1209,7 @@
         state.cloudVault = j.vault;
         localStorage.setItem("aeropattern_cloud_token", state.authToken);
         localStorage.setItem("aeropattern_cloud_user", state.authUser);
+        AeroSync.connect(j.user.id, j.token, state.authApiBase);
         document.getElementById("mAuthPassword").value = "";
         await refreshMobileAuthUI();
         closeMAuth();
@@ -1212,7 +1219,13 @@
         errEl.style.display = "block";
       }
     });
+    window.addEventListener("aero-session-expired", () => {
+      document.getElementById("btnMAuthLogout").click();
+      toast("登录已过期，请重新登录以继续同步");
+    });
+    window.addEventListener("online", () => { if (state.authToken) refreshMobileAuthUI(); });
     document.getElementById("btnMAuthLogout").addEventListener("click", () => {
+      AeroSync.disconnect();
       state.authToken = "";
       state.authUser = "";
       state.cloudVault = null;
@@ -1269,6 +1282,9 @@
 
     loadBundle(true);
     setInterval(checkUpdates, 60000);
+    setInterval(() => {
+      if (state.authToken && !AeroSync.connected && navigator.onLine && !document.hidden) refreshMobileAuthUI();
+    }, 120000);
     window.addEventListener("online", checkUpdates);
     window.addEventListener("offline", () => cacheStatus(true));
     window.addEventListener("pageshow", e => { if (e.persisted) checkUpdates(); });

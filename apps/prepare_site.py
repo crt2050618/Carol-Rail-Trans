@@ -15,11 +15,11 @@ def prepare():
     for asset in ("mark.svg", "landing.css", "landing.js", "SHA256SUMS.txt"):
         shutil.copyfile(PUBLIC / asset, output / asset)
     checks = (PUBLIC / "SHA256SUMS.txt").read_text("ascii").splitlines()
-    if len(checks) != 2:
-        raise ValueError("Expected APK and MSI digests")
+    if len(checks) != 3:
+        raise ValueError("Expected APK, EXE and MSI digests")
     for line in checks:
         digest, filename = line.split()
-        if filename not in {"AeroPattern-1.0.0-Android.apk", "AeroPattern-1.0.0-Windows-x64.msi"}:
+        if filename not in {"AeroPattern-1.0.0-Android.apk", "AeroPattern-1.0.0-Windows-x64.msi", "AeroPattern-1.0.0-Windows-x64-Setup.exe"}:
             raise ValueError("Unexpected artifact")
         data = (ROOT / "dist" / filename).read_bytes()
         if sha256(data).hexdigest() != digest or RELEASE + filename not in html:
@@ -33,6 +33,9 @@ def prepare():
   Content-Security-Policy: default-src 'self'; connect-src 'self' https://crt2050618.github.io; frame-ancestors 'none'; base-uri 'none'; object-src 'none'
 /*.apk
   Content-Type: application/vnd.android.package-archive
+  Content-Disposition: attachment
+/*.exe
+  Content-Type: application/octet-stream
   Content-Disposition: attachment
 /*.msi
   Content-Type: application/octet-stream

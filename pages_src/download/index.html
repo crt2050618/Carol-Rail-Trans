@@ -52,15 +52,16 @@
       <h3>Android</h3><p>Android 8.0 及以上，需近期版本的系统 WebView。下载后按系统提示安装，设备限制安装时可用网页版。</p>
       <a class="primary" href="https://github.com/crt2050618/Carol-Rail-Trans/releases/download/v1.0.0/AeroPattern-1.0.0-Android.apk">下载 APK ↓</a></article>
       <article id="windows"><svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M2 2h13v13H2zm15 0h13v13H17zM2 17h13v13H2zm15 0h13v13H17z"/></svg>
-      <h3>Windows 11</h3><p>适用于 x64 电脑，使用 Microsoft Edge WebView2。安装后从开始菜单启动。此版未做 Windows 代码签名。</p>
-      <a class="primary" href="https://github.com/crt2050618/Carol-Rail-Trans/releases/download/v1.0.0/AeroPattern-1.0.0-Windows-x64.msi">下载 MSI ↓</a></article>
+      <h3>Windows 11</h3><p>适用于 x64 电脑，使用 Microsoft Edge WebView2。EXE 向导可选安装目录、桌面快捷方式和任务栏固定引导。已安装可直接设置快捷方式。两种安装包均未做代码签名。</p>
+      <div class="actions"><a class="primary" href="https://github.com/crt2050618/Carol-Rail-Trans/releases/download/v1.0.0/AeroPattern-1.0.0-Windows-x64-Setup.exe">下载 EXE 向导 ↓</a>
+      <a class="outline" href="https://github.com/crt2050618/Carol-Rail-Trans/releases/download/v1.0.0/AeroPattern-1.0.0-Windows-x64.msi">下载 MSI ↓</a></div></article>
     </div>
     <p class="release">版本 1.0.0　·　<a href="./SHA256SUMS.txt">查看 SHA-256 校验值</a>　·　<a href="https://github.com/crt2050618/Carol-Rail-Trans/releases/tag/v1.0.0">GitHub 发布页 ↗</a></p>
   </section>
   <section id="help" class="wrap block"><h2>常见问题</h2>
     <details open><summary>数据多久更新一次？</summary><p>公开航班记录约每 10 分钟采集一次。应用打开时每分钟检查新版本，重新联网后自动检查。实际更新时间受数据源和发布延迟影响。日历按北京时间展示，未采集不代表停飞。历史规律仅供参考，出行请以航司为准。</p></details>
     <details><summary>可以直接用浏览器吗？</summary><p>可以。<a href="https://crt2050618.github.io/Carol-Rail-Trans/#install">打开网页版安装说明</a>，使用 Edge 或 Chrome 的安装功能，也可直接使用网页。原电脑本地版仍可用于本地采集、导入和数据库管理。</p></details>
-    <details><summary>安装应用会影响以前的记录吗？</summary><p>公开记录共用同一数据源。历史和收藏分别保存在当前浏览器或应用，跨设备不会自动迁移。安装不会修改原数据库。清除应用数据可能删除本机收藏。</p></details>
+    <details><summary>安装应用会影响以前的记录吗？</summary><p>公开记录共用同一数据源。登录同一账号后，安卓、Windows 和在线网页版会合并本机收藏和查询历史，并加密保存到云端。最多同步 30 个收藏和 25 条历史，首次合并前的记录可在原设备查看备份。安装不会修改原数据库。清除应用数据可能删除本机收藏。</p></details>
     <details><summary>会保存或发送哪些信息？</summary><p>可不登录查询。设备会保存最近有效的公开航班快照，照片与标识由第三方提供，加载时会向图片服务请求对应机号或航司。登录和 AI 分析均可选，账号由 Cloudflare 服务处理，使用 AI 时所选服务商会收到相应分析数据。请勿在提问中包含敏感信息。</p></details>
   </section>
 </main>

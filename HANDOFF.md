@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-26 — Windows setup wizard and account lists
+
+- v1.0.0 EXE embeds the published, unchanged MSI. Run apps/windows/installer.ps1 with PowerShell 7. The wizard offers per-user folder selection for new installs, desktop shortcut, launch and manual taskbar pin guidance. Existing installs keep their path. Embedded digest, installed-mode controls and preview downloads checked. No installation changes on the owner's PC.
+- Android, Windows and online Pages now synchronize authenticated accounts via POST /api/library. Additive cloud_auth_worker/library.sql applied to D1, auth Worker deployed with existing bindings. Encrypted lists, optimistic updates, recent operation IDs for retries. Unchanged API vault, radar and flight snapshots. Local FastAPI admin remains separate.
+- Legacy lists are kept on the original device. First login backs up guest lists locally, merges by flight number within 30 favorites / 25 searches. New searches and favorites go first. Keep the device storage until a successful sync. See apps/README.md.
+- 75 Python and 20 Node tests passed. Three isolated Chrome profiles with the real Worker against in-memory SQLite passed login, migration, offline edits, deletion, reconnect and account switch. No Android hardware or fresh Windows installation tested.
+
 ## 2026-12-26 — AeroPattern v1.0.0 for Android and Windows 11 x64
 
 - Cloudflare Pages project `aeropattern` serves the separate download site at https://aeropattern.pages.dev/ with both binaries and checksums. Public query UI stays at https://crt2050618.github.io/Carol-Rail-Trans/ for browsers, Android System WebView and Windows WebView2. Keep this URL stable. Preserve the local PC service for private database management, collection, imports and existing stored settings. Each browser/app profile has independent history and favorites.
