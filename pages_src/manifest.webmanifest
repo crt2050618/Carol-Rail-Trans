@@ -1,6 +1,6 @@
 {
   "name": "AeroPattern · 航班执飞规律雷达",
-  "short_name": "执飞雷达",
+  "short_name": "AeroPattern",
   "description": "近30天真实航班执飞机型统计、航线宽体率比选与彩绘机追踪",
   "start_url": "./",
   "display": "standalone",
@@ -8,10 +8,25 @@
   "theme_color": "#0b172a",
   "icons": [
     {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
       "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
-  ]
+  ],
+  "id": "./",
+  "scope": "./",
+  "lang": "zh-CN"
 }

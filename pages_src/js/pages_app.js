@@ -171,57 +171,75 @@
       `${label} · 真实 ${stats.total_records} 条 (${stats.days_stored} 天)`;
   }
 
-  async function checkUpdates() {
-    if (document.hidden || !state.bundle) return;
+  let pending;
+  function checkUpdates() {
     showFreshness();
-    try {
-      const response = await fetch("./data/health.json", { cache: "no-store" });
-      if (!response.ok) return;
-      const health = await response.json();
-      if (Date.parse(health.generated_at_bjt) > Date.parse(state.bundle.generated_at_bjt)) {
-        await loadBundle(true);
-      }
-    } catch { /* Keep the last working snapshot when offline. */ }
+    if (!document.hidden && navigator.onLine) loadBundle(true);
   }
-
-  async function loadBundle(background = false) {
-    try {
-      const resp = await fetch(`./data/bundle.json?t=${Date.now()}`);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      state.bundle = data;
-      AeroLibrary.setModels(data.aircraft_ref);
-      state.authApiBase = (data.auth_api_base || "").trim().replace(/\/+$/, "");
-      // Decode compact tuple: [fn, date, ori, dst, ac, reg, airline, is_wb]
-      state.records = (data.records || []).map((t) => ({
-        flight_no: t[0],
-        flight_date: t[1],
-        origin: t[2],
-        destination: t[3],
-        actual_aircraft: t[4],
-        registration: t[5],
-        airline_iata: t[6],
-        is_widebody: Boolean(t[7]),
-      }));
-
-      showFreshness();
-      populateDatalists();
-      renderHotRoutes();
-      renderLiveryGallery();
-      renderRecentRegs();
-      renderCloudOverview();
-      refreshMobileAuthUI();
-
-      if (background && state.activeTab === "route") renderRouteCompare();
-      if (background && state.activeTab === "aircraft" && state.currentReg) renderReg(state.currentReg);
-      const firstFlight = state.currentFlight || AeroLibrary.latest() || getFilteredFlights()[0]?.flight_no || state.records[0]?.flight_no;
-      if (firstFlight) renderFlight(firstFlight);
-      else document.getElementById("flightResultArea").innerHTML = `<div class="card empty-box">云端尚在首次积累数据，稍后刷新查看。</div>`;
-    } catch (err) {
-      if (background) return;
-      document.getElementById("flightResultArea").innerHTML =
-        `<div class="card empty-box">加载云端数据失败：${esc(err.message)}</div>`;
+  function loadBundle(checkOnly = false) {
+    if (!pending) pending = refresh(checkOnly).finally(() => { pending = null; });
+    return pending;
+  }
+  function cacheStatus(stale) {
+    document.getElementById("cacheWarning").hidden = !stale;
+    document.querySelector(".brand-badge").textContent = stale ? "上次数据" : "云端在线";
+  }
+  async function refresh(checkOnly) {
+    if (!state.bundle) {
+      const saved = await AeroSnapshots.restore();
+      if (saved) { display(saved); cacheStatus(true); }
     }
+    try {
+      const data = await AeroSnapshots.latest(state.bundle, checkOnly || !navigator.onLine);
+      if (data && data.generated_at_bjt !== state.bundle?.generated_at_bjt) {
+        display(data);
+        void AeroSnapshots.persist(data);
+      }
+      cacheStatus(false);
+      showFreshness();
+      return true;
+    } catch {
+      if (state.bundle) cacheStatus(true);
+      else document.getElementById("flightResultArea").innerHTML =
+        '<div class="card empty-box">未能读取航班数据，请联网后点击顶部刷新按钮。</div>';
+      return false;
+    }
+  }
+  function display(data) {
+    const background = !!state.bundle;
+    state.bundle = data;
+    AeroLibrary.setModels(data.aircraft_ref);
+    state.authApiBase = (data.auth_api_base || "").trim().replace(/\/+$/, "");
+    // Decode compact tuple: [fn, date, ori, dst, ac, reg, airline, is_wb]
+    state.records = (data.records || []).map((t) => ({
+      flight_no: t[0],
+      flight_date: t[1],
+      origin: t[2],
+      destination: t[3],
+      actual_aircraft: t[4],
+      registration: t[5],
+      airline_iata: t[6],
+      is_widebody: Boolean(t[7]),
+    }));
+
+    showFreshness();
+    populateDatalists();
+    renderHotRoutes();
+    renderLiveryGallery();
+    renderRecentRegs();
+    renderCloudOverview();
+    if (!background) refreshMobileAuthUI();
+
+    if (state.activeTab === "route") renderRouteCompare();
+    if (state.activeTab === "aircraft") renderReg(state.currentReg || "B-2002");
+    const params = new URLSearchParams(location.search);
+    const initial = params.get("flight");
+    const selected = !state.currentFlight && /^[A-Z0-9]{2,12}$/.test(initial || "") ? initial : null;
+    const firstFlight = state.currentFlight || selected || AeroLibrary.latest() || getFilteredFlights()[0]?.flight_no || state.records[0]?.flight_no;
+    if (firstFlight) renderFlight(firstFlight, false,
+      selected && params.has("from") && params.has("to")
+        ? {origin:params.get("from"), destination:params.get("to")} : null);
+    else document.getElementById("flightResultArea").innerHTML = `<div class="card empty-box">云端尚在首次积累数据，稍后刷新查看。</div>`;
   }
 
   function populateDatalists() {
@@ -833,6 +851,7 @@
 
   // ==================== Tab 4: Cloud Overview & Optional Browser-Local AI ====================
   function renderCloudOverview() {
+    if (!state.bundle) return;
     const st = state.bundle.stats;
     const cs = state.bundle.cloud_status || {};
     document.getElementById("cloudKpiGrid").innerHTML = `
@@ -921,7 +940,7 @@
           state.authUser = j.user.username;
           state.cloudVault = j.vault;
           localStorage.setItem("aeropattern_cloud_user", state.authUser);
-        } else {
+        } else if (r.status === 401) {
           state.authToken = "";
           state.authUser = "";
           localStorage.removeItem("aeropattern_cloud_token");
@@ -1060,6 +1079,7 @@
     if (tab === "liveries") AeroLibrary.open();
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab}`));
+    if (!state.bundle) return;
     if (tab === "route") renderRouteCompare();
     if (tab === "aircraft" && !state.currentReg) renderReg("B-2002");
     if (tab === "cloud") renderCloudOverview();
@@ -1084,8 +1104,8 @@
     );
     document.getElementById("btnReloadBundle").addEventListener("click", async () => {
       toast("正在刷新云端最新快照...");
-      await loadBundle();
-      toast("已刷新为最新云端数据");
+      if (await loadBundle()) toast("已核对最新云端数据");
+      else toast("刷新失败，请检查网络后重试");
     });
 
     document.querySelectorAll(".nav-item").forEach((b) =>
@@ -1247,8 +1267,11 @@
       toast("已清除本机保存的 Key");
     });
 
-    loadBundle();
-    setInterval(checkUpdates, 120000);
+    loadBundle(true);
+    setInterval(checkUpdates, 60000);
+    window.addEventListener("online", checkUpdates);
+    window.addEventListener("offline", () => cacheStatus(true));
+    window.addEventListener("pageshow", e => { if (e.persisted) checkUpdates(); });
     document.addEventListener("visibilitychange", checkUpdates);
   }
 

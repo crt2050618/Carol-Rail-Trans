@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-26 — AeroPattern v1.0.0 for Android and Windows 11 x64
+
+- Cloudflare Pages project `aeropattern` serves the separate download site at https://aeropattern.pages.dev/ with both binaries and checksums. Public query UI stays at https://crt2050618.github.io/Carol-Rail-Trans/ for browsers, Android System WebView and Windows WebView2. Keep this URL stable. Preserve the local PC service for private database management, collection, imports and existing stored settings. Each browser/app profile has independent history and favorites.
+- See apps/README.md for tools and release steps. Never replace the Android signing identity under ignored data/signing (DPAPI for this Windows user). Back up the key securely before changing Windows accounts or reinstalling. APK v2/v3 signature and alignment verified, no Android device test. MSI unsigned, admin-extracted files verified. An isolated x64 WebView2 smoke build loaded flight and favorite controls. Do not commit installers or upload data/ to either host.
+- build_pages.py stages a new shell, keeps a previous output on validation failure, and provides data/preview.json from the same source. The app checks health each visible minute and on reconnect. Only public assets and the last valid flight bundle are cached. UI changes publish through the existing Pages workflow. Standalone landing page and installer releases are separate. No changes to collection or production databases.
+- 75 pytest and 17 Node tests passed. Checked 170,497 snapshot identities with no differences and tested Chrome at 1366 and 390 px including offline reload, damaged snapshot, recovery, route comparison and favorites. Both installer digests verified on Cloudflare preview.
+
 ## 2026-12-25 — Flight favorites
 
 - The local and Pages clients use the same bookmark control in the flight header and an expandable list above query history. Each browser origin keeps its own `aeropattern.flightFavorites.v1` list, independent of accounts, the 25-query history and the collection watchlist. No Worker or database changes.

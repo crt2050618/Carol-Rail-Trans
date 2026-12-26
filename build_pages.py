@@ -7,10 +7,12 @@ plus mobile-first dual-theme PWA assets and vendored ECharts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from backend.flight_dedupe import deduplicate
 import re
 import shutil
+import tempfile
 from collections import Counter, defaultdict
 from backend.services.analytics import MIN_RATING_DAYS, percentage, recommendation_score, score_leg
 from datetime import datetime, timedelta, timezone
@@ -49,9 +51,31 @@ def _load_json(path: Path, default: Any) -> Any:
 
 
 def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dict[str, Any]:
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = Path(out_dir).resolve()
+    flights_dir = Path(flights_dir).resolve()
+    for protected in (flights_dir, CLOUD_DIR, BASE_DIR / "data", PAGES_SRC, BASE_DIR / "frontend"):
+        if protected.is_relative_to(out_dir) or out_dir.is_relative_to(protected):
+            raise ValueError("Output and source directories must be separate")
+    if out_dir.exists() and any(out_dir.iterdir()) and not (out_dir / ".nojekyll").is_file():
+        raise ValueError("Refusing to replace an unrecognized directory")
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out_dir.parent, prefix=".aeropattern-") as work:
+        stage = Path(work) / "new"
+        stage.mkdir()
+        result = _assemble_pages(stage, flights_dir)
+        previous = Path(work) / "previous"
+        if out_dir.exists():
+            out_dir.rename(previous)
+        try:
+            stage.rename(out_dir)
+        except OSError:
+            if previous.exists():
+                previous.rename(out_dir)
+            raise
+        return dict(result, out_dir=str(out_dir))
+
+
+def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
 
     # 1. Copy static PWA frontend assets
     if PAGES_SRC.exists():
@@ -96,9 +120,9 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
     for p in daily_files:
         if cutoff_str and re.match(r"^\d{4}-\d{2}-\d{2}$", p.stem) and p.stem < cutoff_str:
             continue
-        rows = _load_json(p, [])
-        if not isinstance(rows, list):
-            continue
+        rows = _load_json(p, None)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError(f"Invalid snapshot {p.name}, refusing to publish partial data")
         dates_included.append(p.stem)
         for r in deduplicate((r for r in rows if isinstance(r, dict)), p.stem):
             fn = (r.get("flight_no") or "").strip().upper()
@@ -221,6 +245,19 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         "records": records_compact,
     }
 
+    if not records_compact:
+        raise ValueError("No observations available. Keep the previous deployment.")
+    # Fingerprint the interface only. New data does not require installing a new worker.
+    index = (out_dir / "index.html").read_text(encoding="utf-8")
+    shell = ["./", "./index.html", "./icon-192.png", "./icon-512.png"]
+    shell.extend(re.findall(r'(?:src|href)="(\./(?:css/|js/|vendor/|icon\.|manifest\.)[^"]+)"', index))
+    shell = list(dict.fromkeys(shell))
+    worker = out_dir / "sw.js"
+    template = worker.read_text(encoding="utf-8").replace("/* SHELL */ []", json.dumps(shell))
+    digest = hashlib.sha256(template.encode("utf-8"))
+    for item in shell[1:]:
+        digest.update((out_dir / item.split("?")[0]).read_bytes())
+    worker.write_text(template.replace("SHELL_VERSION", digest.hexdigest()[:16]), encoding="utf-8")
     data_dir = out_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "health.json").write_text(json.dumps({
@@ -228,6 +265,12 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         "last_run_bjt": cloud_status.get("last_run_bjt"),
         "generated_at_bjt": bundle["generated_at_bjt"],
         "records": len(records_compact),
+    }), encoding="utf-8")
+    # Small public example for the download site, without a second full bundle.
+    example = {r[1]: r[4] for r in records_compact if r[0] == "CA1519" and r[2:4] == ["PEK", "SHA"]}
+    dates = [(now_bjt.date() - timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
+    (data_dir / "preview.json").write_text(json.dumps({
+        "flight": "CA1519", "days": [[d, example.get(d)] for d in dates],
     }), encoding="utf-8")
     bundle_path = data_dir / "bundle.json"
     bundle_path.write_text(
@@ -237,7 +280,7 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
 
     size_kb = round(bundle_path.stat().st_size / 1024, 1)
     print(
-        f"[AeroPattern Pages] Built static site in {out_dir} | "
+        f"[AeroPattern Pages] Built static site | "
         f"records={len(records_compact)}, flights={len(unique_flights)}, "
         f"days={len(dates_included)}, bundle={size_kb} KB"
     )

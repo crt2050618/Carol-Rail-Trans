@@ -5,6 +5,14 @@ __pycache__/
 *$py.class
 .pytest_cache/
 
+# Native packaging and private signing material
+/data/signing/
+/dist/
+*.jks
+*.p12
+*.keystore
+*.pfx
+
 # Local secrets & runtime DB
 .env
 data/*.db

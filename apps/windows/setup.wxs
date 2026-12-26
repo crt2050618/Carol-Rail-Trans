@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+<Product Id="*" UpgradeCode="39D07A0B-35ED-444A-B471-C16510B56483" Name="AeroPattern" Manufacturer="AeroPattern" Version="1.0.0" Language="1033">
+  <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />
+  <MajorUpgrade DowngradeErrorMessage="A newer AeroPattern is already installed." />
+  <MediaTemplate EmbedCab="yes"/>
+  <Condition Message="Requires 64-bit Windows 11.">Installed OR (VersionNT64 AND WindowsBuild &gt;= 9200)</Condition>
+  <Icon Id="AppIcon" SourceFile="apps/windows/app.ico"/>
+  <Property Id="ARPPRODUCTICON" Value="AppIcon"/>
+  <Property Id="ARPURLINFOABOUT" Value="https://crt2050618.github.io/Carol-Rail-Trans/download/"/>
+  <Directory Id="TARGETDIR" Name="SourceDir">
+    <Directory Id="ProgramMenuFolder"/>
+    <Directory Id="LocalAppDataFolder">
+      <Directory Id="Programs" Name="Programs">
+        <Directory Id="APPDIR" Name="AeroPattern">
+          <Component Id="Launcher" Guid="3351BEA5-EC6A-4EBD-9DAA-07F92A2ABA2E" Win64="yes">
+            <RegistryValue Root="HKCU" Key="Software\AeroPattern" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+            <File Id="Main" Source="$(var.Bin)\AeroPattern.exe"/>
+            <File Source="$(var.Bin)\Microsoft.Web.WebView2.Core.dll"/>
+            <File Source="$(var.Bin)\Microsoft.Web.WebView2.WinForms.dll"/>
+            <File Source="$(var.Bin)\WebView2Loader.dll"/>
+            <File Source="$(var.Bin)\LICENSE.txt"/>
+            <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="AeroPattern" Target="[#Main]" WorkingDirectory="APPDIR" Icon="AppIcon"/>
+            <RemoveFolder Id="APPDIR" On="uninstall"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+  </Directory>
+  <Feature Id="App" Title="AeroPattern" Level="1"><ComponentRef Id="Launcher"/></Feature>
+</Product>
+</Wix>

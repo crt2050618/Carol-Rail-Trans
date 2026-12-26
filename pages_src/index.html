@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="执飞雷达" />
-  <title>AeroPattern · 航班执飞规律雷达（云端在线版）</title>
+  <title>AeroPattern · 航班执飞规律雷达</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="stylesheet" href="./css/mobile.css" />
@@ -34,6 +34,7 @@
       </div>
     </header>
 
+    <div id="cacheWarning" class="callout gold mt-12" role="status" hidden>正在显示上次验证的航班数据。连接恢复后自动检查更新。</div>
     <!-- Desktop / Mobile Responsive Navigation -->
     <nav class="nav-bar" role="tablist">
       <button class="nav-item active" data-tab="flight" type="button">
@@ -132,7 +133,7 @@
         <div class="card">
           <div class="card-head">
             <h3><ap-icon name="cloud"></ap-icon> GitHub 24 小时云端抓拍实况</h3>
-            <span class="badge badge-real">100% 真实数据 · 0 元运行</span>
+            <span class="badge badge-real">公开观测记录</span>
           </div>
           <div id="cloudKpiGrid" class="kpi-grid mt-8"></div>
           <div id="archiveCoverage" class="mt-12"></div>
@@ -143,9 +144,12 @@
 
         <div class="card mt-12">
           <div class="card-head">
-            <h3><ap-icon name="box"></ap-icon> 添加到手机主屏幕（像原生 App 一样使用）</h3>
+            <h3><ap-icon name="box"></ap-icon> 安装 AeroPattern</h3>
           </div>
           <div class="text-sm muted guide-lines">
+            <p><a class="btn btn-primary" href="https://aeropattern.pages.dev/#download" target="_blank" rel="noopener">下载 Windows 11 / Android 应用</a></p>
+            <p>电脑和手机共用此在线版。已打开的页面每分钟检查一次更新，采集约每 10 分钟运行一次。收藏和历史仅保存在当前浏览器或应用。</p>
+            <p><strong>Windows 11</strong> 在 Edge 地址栏选择安装图标，也可从下载页获取 x64 安装包。</p>
             <p><strong>iPhone (Safari)</strong>：点击底部「分享 ⬆️」图标 → 选择「添加到主屏幕」→ 右上角「添加」。</p>
             <p><strong>安卓 (Chrome / Edge)</strong>：点击右上角「⋮」菜单 → 选择「添加到主屏幕」或「安装应用」。</p>
             <p class="mt-6">主采集后自动复扫国内区域。独立雷达每 4 分钟尝试采集，数据源限流时可能缺失。网站随 GitHub Actions 成功运行更新，自动查漏过去 24 小时的观测。日期按北京时间记录，航线由呼号匹配，未捕获不代表停飞。</p>
@@ -155,11 +159,11 @@
 
         <div class="card mt-12">
           <div class="card-head">
-            <h3><ap-icon name="dots"></ap-icon> 手机端可选 AI 深度研判设置（纯本机存储）</h3>
+            <h3><ap-icon name="dots"></ap-icon> AI 深度研判设置</h3>
             <span class="badge">选填 · 不填也能看全部图表</span>
           </div>
           <p class="text-xs muted mt-4">
-            API Key 仅保存在你当前手机浏览器的 <code>localStorage</code> 中，绝不会上传到 GitHub。保存后在任意航班详情页即可一键召唤 AI 研判。
+            API Key 未登录时保存在当前浏览器，登录后可用账号加密同步。保存后在任意航班详情页即可一键召唤 AI 研判。
           </p>
           <div class="form-stack mt-10">
             <select id="mobileAiProvider">
@@ -225,6 +229,8 @@
   <script src="./js/library.js?v=fav1"></script>
   <script src="./js/flight-view.js?v=fav1"></script>
   <script src="./js/route-ranking.js?v=legs1"></script>
-  <script src="./js/pages_app.js?v=fav1"></script>
+  <script src="./js/snapshots.js?v=1"></script>
+  <script src="./js/pages_app.js?v=unified1"></script>
+  <script src="./js/install.js?v=1"></script>
 </body>
 </html>
