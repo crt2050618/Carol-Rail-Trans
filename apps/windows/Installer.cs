@@ -5,7 +5,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using System.Security.Cryptography;
 [assembly: AssemblyTitle("AeroPattern Setup")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 static class Installer {
     [STAThread]

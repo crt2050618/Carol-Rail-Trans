@@ -1,4 +1,4 @@
-# AeroPattern 1.0.0
+# AeroPattern · Windows 1.0.1 / Android 1.0.0
 
 [官网与安装包](https://aeropattern.pages.dev/) · [统一在线应用](https://crt2050618.github.io/Carol-Rail-Trans/)
 
@@ -31,10 +31,12 @@ pwsh.exe -NoProfile -File apps/android/build.ps1
 
 **保管原安卓签名。** 当前发行身份保存在忽略目录 `data/signing`。口令受当前 Windows 用户 DPAPI 保护，复制目录本身不保证能换机恢复。在换机或重装前，用原账户备份可移植的加密密钥库，单独安全保存口令。不要提交、上传或共享这些文件。仅创建全新应用时使用 `-CreateKey`。不能用新密钥覆盖安装旧版本。
 
-EXE 内嵌同版本 MSI，自检可运行 EXE /verify（不安装）。首次安装可选当前用户可写目录，已有安装可补建桌面快捷方式。任务栏固定由用户手动确认。桌面快捷方式由向导生成，卸载 MSI 后如仍存在可手动删除。仅更新向导时直接使用已发布、核对过摘要的 MSI，不重新生成该版本 MSI。
+Windows 客户端使用 .NET Framework 4.8。保留 app.manifest 中的 Windows 兼容声明和 AeroPattern.exe.config 的 PerMonitorV2 设置。配置文件必须和主程序同目录。独立安装向导使用 installer.manifest。高分屏测试用上面的 -Smoke 命令，200% 缩放时应看到 DPI=192、PMv2=True、DPR=2。无需更改系统缩放或网页缩放。
+
+EXE 内嵌同版本 MSI，自检可运行 EXE /verify（不安装）。首次安装可选当前用户可写目录，旧版可在原目录更新，同版本可补建桌面快捷方式。任务栏固定由用户手动确认。桌面快捷方式由向导生成，卸载 MSI 后如仍存在可手动删除。仅更新向导时直接使用已发布、核对过摘要的 MSI，不重新生成该版本 MSI。
 
 ## 发布检查
 
-1. 更新 Android 清单版本和 versionCode、Windows 程序和 MSI 版本、下载链接、文件名及 `prepare_site.py` 中的版本。保留包名、签名和 MSI UpgradeCode。核对 `dist` 下对应的两个安装包，用 Get-FileHash 更新 `pages_src/download/SHA256SUMS.txt`。不要替换已发布版本。
-2. 运行 pytest、Node 测试及 stdlib 静态构建。分别检查两种视口、无网络重开和联网恢复。推送代码后先核对 GitHub Pages，再将这两个文件和校验清单发布到对应 GitHub Release。
-3. 运行 `.\.venv\Scripts\python.exe apps/prepare_site.py`，它核对摘要，只复制指定的八个公开文件和响应头。使用 `npx.cmd wrangler pages deploy <输出目录> --project-name aeropattern --branch preview` 预览。核对直链下载摘要、官网日历和跳转，确认后发布相同目录到 main。仅修改官网时无需重新构建应用。回滚使用上一版 Pages 部署，勿回滚历史航班快照。
+1. 更新 Android 清单版本和 versionCode、Windows 程序和 MSI 版本、下载链接、文件名及 `prepare_site.py` 中的版本。保留包名、签名和 MSI UpgradeCode。核对 `dist` 下对应的安装包，用 Get-FileHash 更新 `pages_src/download/SHA256SUMS.txt`。不要替换已发布版本。
+2. 运行 pytest、Node 测试及 stdlib 静态构建。分别检查两种视口、无网络重开和联网恢复。推送代码后先核对 GitHub Pages，再将更新的安装包和校验清单发布到对应 GitHub Release。
+3. 运行 `.\.venv\Scripts\python.exe apps/prepare_site.py`，它核对摘要，只复制指定的公开文件、旧版重定向规则和响应头。使用 `npx.cmd wrangler pages deploy <输出目录> --project-name aeropattern --branch preview` 预览。核对直链下载摘要、官网日历和跳转，确认后发布相同目录到 main。仅修改官网时无需重新构建应用。回滚使用上一版 Pages 部署，勿回滚历史航班快照。

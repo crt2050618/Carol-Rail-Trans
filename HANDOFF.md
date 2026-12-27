@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-27 — Windows 1.0.1 high DPI fix
+
+- Fixed bitmap scaling on high density screens. The .NET Framework 4.8 app needs both the Windows compatibility manifest and AeroPattern.exe.config next to the EXE. Keep PerMonitorV2 and WebView2 native zoom. The standalone setup wizard embeds its own DPI manifest and can update an existing install.
+- On a 3120×2080 screen at 200%, the old client reported 96 DPI, DPR 1 and 1184×781 WebView pixels. The new one reported 192 DPI, DPR 2 and 2374×1569 pixels (1187×785 CSS). Smoke tests now enforce DPI, DPR and width agreement. The installed copy was upgraded in place and the real window also reported 192 DPI and PerMonitorV2. Only one physical display tested.
+- MSI extraction matched all six files. 75 Python and 20 Node tests passed, Pages bundle built, Cloudflare preview downloads hash-verified. Windows EXE and MSI are 1.0.1, Android stays on 1.0.0. Previous Windows direct links redirect to the original GitHub assets. No data migration needed.
+
 ## 2026-12-26 — Windows setup wizard and account lists
 
 - v1.0.0 EXE embeds the published, unchanged MSI. Run apps/windows/installer.ps1 with PowerShell 7. The wizard offers per-user folder selection for new installs, desktop shortcut, launch and manual taskbar pin guidance. Existing installs keep their path. Embedded digest, installed-mode controls and preview downloads checked. No installation changes on the owner's PC.

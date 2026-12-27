@@ -5,10 +5,19 @@ using System.Reflection;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: AssemblyTitle("AeroPattern")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 sealed class RadarWindow : Form {
+#if SMOKE
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool AreDpiAwarenessContextsEqual(IntPtr context, IntPtr expected);
+#endif
     const string Home = "https://crt2050618.github.io/Carol-Rail-Trans/";
     readonly WebView2 view = new WebView2();
     readonly Button retry = new Button();
@@ -29,8 +38,16 @@ sealed class RadarWindow : Form {
         Text = "AeroPattern  ·  航班执飞规律";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
-        Size = new System.Drawing.Size(1200, 820);
-        MinimumSize = new System.Drawing.Size(410, 530);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new System.Drawing.SizeF(96,96);
+        Load += delegate {
+            // Work in physical pixels on this monitor. WebView2 handles the page scale.
+            var work = Screen.FromControl(this).WorkingArea;
+            float scale = DeviceDpi / 96f;
+            MinimumSize = new System.Drawing.Size(Math.Min(work.Width,(int)(410*scale)), Math.Min(work.Height,(int)(530*scale)));
+            Size = new System.Drawing.Size(Math.Min(work.Width,(int)(1200*scale)), Math.Min(work.Height,(int)(820*scale)));
+            CenterToScreen();
+        };
         BackColor = System.Drawing.Color.FromArgb(7,13,24);
         view.DefaultBackgroundColor = BackColor;
         view.Dock = DockStyle.Fill;
@@ -55,7 +72,7 @@ sealed class RadarWindow : Form {
                 var core = view.CoreWebView2;
                 core.Settings.AreHostObjectsAllowed = false;
                 core.Settings.IsWebMessageEnabled = false;
-                core.Settings.UserAgent += " AeroPatternWindows/1.0.0";
+                core.Settings.UserAgent += " AeroPatternWindows/1.0.1";
                 core.Settings.IsPasswordAutosaveEnabled = false;
                 core.Settings.IsGeneralAutofillEnabled = false;
                 core.PermissionRequested += (s,e) => e.State = CoreWebView2PermissionState.Deny;
@@ -78,6 +95,15 @@ sealed class RadarWindow : Form {
                 for (int n=0; n<90; n++) {
                     await System.Threading.Tasks.Task.Delay(1000);
                     if (await core.ExecuteScriptAsync("!!document.querySelector('.av-hero .lib-favorite')") == "true") {
+                        string pixels = await core.ExecuteScriptAsync("[devicePixelRatio,innerWidth,innerHeight]");
+                        Console.WriteLine("DPI={0} PMv2={1} WebView={2}x{3} [DPR,CSS width,height]={4}",
+                            GetDpiForWindow(Handle), AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(Handle),new IntPtr(-4)),
+                            view.ClientSize.Width,view.ClientSize.Height,pixels);
+                        double ratio = double.Parse(await core.ExecuteScriptAsync("devicePixelRatio"), System.Globalization.CultureInfo.InvariantCulture);
+                        if (!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(Handle),new IntPtr(-4))
+                            || Math.Abs(ratio - GetDpiForWindow(Handle)/96.0) > 0.01
+                            || Math.Abs(view.ClientSize.Width / ratio - int.Parse(await core.ExecuteScriptAsync("innerWidth"))) > 1)
+                            Environment.Exit(4);
                         Console.WriteLine("WebView2 rendered flight and favorite controls (x64)");
                         Environment.Exit(0);
                     }
