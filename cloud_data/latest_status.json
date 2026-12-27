@@ -8,16 +8,16 @@
   "buffer_probe": true,
   "buffer_routes_filled": 0,
   "buffer_samples_read": 0,
-  "china_flights_today": 4259,
+  "china_flights_today": 4357,
   "days_stored": 8,
-  "domestic_auto_today": 1943,
-  "last_run_bjt": "2026-12-27T10:25:31+08:00",
-  "mainland_auto_today": 3336,
+  "domestic_auto_today": 2008,
+  "last_run_bjt": "2026-12-27T10:35:30+08:00",
+  "mainland_auto_today": 3415,
   "radar_health": {
     "alerts": [
-      "airplanes_live: no qualifying data for 410 runs",
-      "airport_tpe: no qualifying data for 3 runs",
-      "buffer: no qualifying data for 410 runs"
+      "airplanes_live: no qualifying data for 411 runs",
+      "airport_tpe: no qualifying data for 4 runs",
+      "buffer: no qualifying data for 411 runs"
     ],
     "archive_added": 122,
     "archive_day": "2026-12-25",
@@ -26,8 +26,8 @@
       2,
       2,
       2,
-      2,
       25,
+      2,
       2,
       2,
       2,
@@ -40,83 +40,83 @@
     "sources": {
       "adsb_fi": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-27T10:25:31+08:00",
-        "received": 2198,
-        "stored_today": 5452
+        "last_seen_bjt": "2026-12-27T10:35:30+08:00",
+        "received": 2065,
+        "stored_today": 5545
       },
       "adsb_lol": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-27T10:25:31+08:00",
-        "received": 4914,
-        "stored_today": 3115
+        "last_seen_bjt": "2026-12-27T10:35:30+08:00",
+        "received": 4835,
+        "stored_today": 3201
       },
       "airplanes_live": {
-        "empty_runs": 410,
+        "empty_runs": 411,
         "last_seen_bjt": null,
         "received": 0,
         "stored_today": 0
       },
       "airport_tpe": {
-        "empty_runs": 3,
+        "empty_runs": 4,
         "last_seen_bjt": "2026-12-27T09:55:36+08:00",
         "received": 0,
         "stored_today": 0
       },
       "buffer": {
-        "empty_runs": 410,
+        "empty_runs": 411,
         "last_seen_bjt": null,
         "received": 0
       },
       "opensky": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-27T10:25:31+08:00",
-        "received": 721,
-        "stored_today": 1444
+        "last_seen_bjt": "2026-12-27T10:35:30+08:00",
+        "received": 692,
+        "stored_today": 1480
       }
     }
   },
-  "regional_recheck_added": 3,
-  "regional_recheck_hits": 19,
+  "regional_recheck_added": 4,
+  "regional_recheck_hits": 18,
   "removed_old_files": [],
   "retention_days": 30,
-  "route_cache_size": 4995,
+  "route_cache_size": 5000,
   "source_counts": {
-    "adsb_fi": 1196,
-    "adsb_lol": 466,
-    "opensky": 390
+    "adsb_fi": 1166,
+    "adsb_lol": 452,
+    "opensky": 377
   },
   "tar1090_loaded": 600621,
-  "this_run_inserted": 239,
-  "this_run_routes_matched": 1380,
-  "this_run_spotted": 1412,
-  "this_run_updated": 1173,
+  "this_run_inserted": 211,
+  "this_run_routes_matched": 1316,
+  "this_run_spotted": 1350,
+  "this_run_updated": 1139,
   "this_run_watchlist_hits": 0,
   "today_date": "2026-12-27",
   "today_route_pct": 97.1,
-  "today_total_flights": 10011,
-  "today_with_route": 9723,
+  "today_total_flights": 10226,
+  "today_with_route": 9934,
   "tpe_added": 0,
   "tpe_completed": 0,
   "trigger": "workflow_dispatch",
   "vrs_routes_loaded": 632618,
   "zone_counts": {
-    "americas_oceania": 638,
-    "asia_hubs": 324,
-    "cn_central": 2,
-    "cn_east": 0,
-    "cn_farwest": 3,
-    "cn_fujian": 20,
-    "cn_global_fleet": 466,
-    "cn_hainan": 14,
-    "cn_north": 4,
+    "americas_oceania": 624,
+    "asia_hubs": 307,
+    "cn_central": 1,
+    "cn_east": 1,
+    "cn_farwest": 4,
+    "cn_fujian": 19,
+    "cn_global_fleet": 452,
+    "cn_hainan": 10,
+    "cn_north": 5,
     "cn_northeast": 0,
-    "cn_northwest": 3,
-    "cn_opensky": 390,
-    "cn_shandong": 2,
-    "cn_south": 32,
+    "cn_northwest": 1,
+    "cn_opensky": 377,
+    "cn_shandong": 3,
+    "cn_south": 31,
     "cn_taiwan": 2,
-    "cn_west": 2,
+    "cn_west": 1,
     "europe_hubs": 39,
-    "mideast_hubs": 111
+    "mideast_hubs": 118
   }
 }
