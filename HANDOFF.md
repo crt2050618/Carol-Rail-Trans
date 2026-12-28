@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-28 — P0 deployment and first historical pass
+
+- Cloud Actions on commit 86ee0ea published verified airline data and airport rows in 7beeb43. The independent archive review in dd1ee47 yielded three two-ended traces. The public Pages bundle served the two legs of 8L9563 and the Yibin–Taizhou arrival GY7237. The three-day discovery queue now gives recent confirmed western flights priority, including numbers whose standing data no longer matches.
+- For the first historical pass against 4cf92a6 (20–27 Dec BJT), 310 additional mainland flight/date/leg keys were confirmed, including 218 within western China. Of 9,027 former mainland keys no longer reported as direct segments, 8,960 were still pending in the raw files. Old rows that share an origin with a corrected observation are retained inside prior_observations. All pre-existing rows were checked. For 27 Dec, 70 distinct western segments outside the seed list were confirmed, including 68 absent from the baseline. The denominator is the matched airline sample only.
+- After testing the review with a copy of the local database, a second sync made zero inserts and zero updates. All 427 new-source rows (309 airline, 115 corroborated CTU, 3 archive) present in both the Pages preview and SQLite. 102 Python and 20 Node tests passed.
+
 ## 2026-12-28 — P0 leg resolution and official movement collection
 
 - The existing ten-minute GitHub Actions collector now runs three independent public reads via `movement_feed.py`. [Hainan Airlines](https://new.hnair.com/hainanair/ibe/common/flightDynamic.do) requires a dated arrived segment, actual departure and arrival, and a unique tar1090 registration-to-model match. A public label is required for an N-suffixed revision. [Chengdu Shuangliu](https://www.cdairport.com/dynamic3.aspx?t=8&inout=D&date=-1) needs an actual time, matching radar callsign, adjacent leg and time window. [Taizhou](https://www.tzairport.cn/home/view/departure?keys=&page=1) can report an aircraft type without a tail. No scheduled-only rows, paid APIs, new cloud storage or local background jobs.

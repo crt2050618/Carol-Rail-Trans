@@ -74,8 +74,11 @@ def apply_evidence(rows, events):
 
     result = list(rows)
     by_flight = defaultdict(list)
+    if not events:
+        return result
+    day = events[0]["flight_date"]
     for i, row in enumerate(rows):
-        by_flight[(row["flight_date"], flight_identity(row["flight_no"]))].append(i)
+        by_flight[(row.get("flight_date", day), flight_identity(row["flight_no"]))].append(i)
     for row in events:
         source = row["source"]
         if source not in EVIDENCE or not row.get("origin") or not row.get("destination"):
@@ -84,7 +87,7 @@ def apply_evidence(rows, events):
         key = next((i for i in indices if result[i].get("origin") == row["origin"]), None)
         if key is not None:
             old = result[key]
-            if old["source"] not in RADAR | EVIDENCE | {"demo", "airport_tpe"}:
+            if old.get("source") not in RADAR | EVIDENCE | {"demo", "airport_tpe"}:
                 continue
             if SOURCE_PRIORITY[source] <= SOURCE_PRIORITY[old["source"]]:
                 continue

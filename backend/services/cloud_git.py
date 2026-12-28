@@ -51,13 +51,23 @@ def merge_rows(*groups):
         for other in candidates[1:]:
             if other.get("source") == "demo" and best.get("source") != "demo":
                 continue
+            if (best.get("source") in RADAR and other.get("source") in RADAR
+                    and other.get("status") == PENDING and best.get("destination") == other.get("destination")):
+                best["status"] = PENDING
             if (conflicts(best, other) or (best.get("status") == PENDING) != (other.get("status") == PENDING)):
                 if (best.get("source") in EVIDENCE or best.get("status") == PENDING
-                        or other.get("source") in EVIDENCE):
+                        or other.get("source") in EVIDENCE or other.get("status") == PENDING):
                     best = remember(best, other)
                 continue
             if best.get("source") in EVIDENCE and other.get("source") in RADAR:
+                best = remember(best, other)
                 continue  # no model, tail or time inheritance from a guessed route
+            if other.get("prior_observations"):
+                prior = best.get("prior_observations", []).copy()
+                for old in other["prior_observations"]:
+                    if old not in prior:
+                        prior.append(old)
+                best["prior_observations"] = prior
             for field, value in other.items():
                 if field not in best or best[field] in ("", None, "UNKNOWN"):
                     best[field] = value

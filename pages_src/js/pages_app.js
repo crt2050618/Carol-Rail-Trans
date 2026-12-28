@@ -866,9 +866,22 @@
     `;
 
     const cov = state.bundle.archive_coverage || {};
-    const lines = [`桃园机场本轮补回 ${cs.tpe_added ?? "—"} 班（仅含大陆航点）。`];
+    const lines = [];
+    if (cs.movement_feed) {
+      const feeds = cs.movement_feed;
+      const count = name => Number(feeds[name]?.written || 0);
+      lines.push(`本轮新增或核实的航段 · 海航系 ${count("airline_hna")} 条 · 成都双流 ${count("airport_ctu")} 条 · 台州路桥 ${count("airport_hyn")} 条（含历史补采）。`);
+      const paused = [["airline_hna","海航系"],["airport_ctu","成都双流"],["airport_hyn","台州路桥"]]
+        .filter(([key]) => feeds[key]?.error).map(([,name]) => name);
+      if (paused.length) lines.push(paused.join("、") + " 暂时不可用，等待自动重试。");
+    }
+    if (cs.pending_route_observations) {
+      lines.push(`今日另有 ${cs.pending_route_observations} 条观测的航段待核实，未计入机场对和航线排名。`);
+    }
+    lines.push(`桃园机场本轮补回 ${cs.tpe_added ?? "—"} 班（仅含大陆航点）。`);
     if (cov.day) {
-      lines.push(`${cov.day} 归档补采 · 大陆境内 ${cov.before.domestic_auto_today} → ${cov.after.domestic_auto_today} 班`);
+      const label = cov.prior_report ? "归档复核（已排除待核航段）" : "归档补采";
+      lines.push(`${cov.day} ${label} · 大陆境内 ${cov.before.domestic_auto_today} → ${cov.after.domestic_auto_today} 班`);
       if (cov.hkg_total) {
         const pct = n => (100 * n / cov.hkg_total).toFixed(1) + "%";
         lines.push(`香港往返大陆客运覆盖 · ${cov.hkg_before}/${cov.hkg_total}（${pct(cov.hkg_before)}）→ ${cov.hkg_after}/${cov.hkg_total}（${pct(cov.hkg_after)}）`);

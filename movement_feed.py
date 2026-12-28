@@ -25,13 +25,13 @@ CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 # Priority for discovery only. Every result must independently identify both airports.
 WEST = frozenset("""
 URC KHG YIN HTN TWC KRL KRY YTW AAT KJI RQA AKU SHF ACF HMI TCG KCA IQM HQL FYN
-NLT QSZ TLQ ZFL BPL LXA RKZ LZY NGQ BPX DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ
+NLT QSZ TLQ ZFL BPL DHH JBK LXA RKZ LZY NGQ BPX DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ
 LHW DNH IQN JIC LNL THQ YZY GXH JGN INC GYU ZHY XIY UYN ENY AKA HZG
 CTU TFU KGT GZG DCY XIC JZH MIG PZI LZO NAO AHJ DZH GYS BZX YBP LZG
 CKG CQW JIQ WXN WSK KMG DLU JHG LJG DIG LUM BSD TCZ LNJ JMJ WNH ZAT SYM CWJ NLH
-KWE ZYI WMT TEN ACX AVA KJH BFJ LLB HZH LPF NNG KWL ZHA BHY LZH WUZ AEB HCJ YLX
+KWE ZYI WMT TEN ACX AVA KJH BFJ LLB HZH LPF DEJ NNG KWL BHY LZH WUZ AEB HCJ YLX
 HET BAV DSN HLD TGO NZH CIF HLH XIL UCB WUA YIE RLK NZL HUO ERL AXF EJN RHT
-""".split()) - {"ZHA"}
+""".split())
 PLATEAU = frozenset("LXA LZY NGQ BPX RKZ DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ DCY KGT GZG AHJ JZH".split())
 
 
@@ -318,7 +318,32 @@ FOCUS = tuple("8L9993 8L9994 PN6391 PN6392 UQ2527 UQ2528 UQ2551 UQ2552 8L9517 8L
               "GS7615 GS7616 GS7585 GS7586 HU7655 HU7656 PN6285 PN6286".split())
 
 
-def query_pools(index, airports):
+def recent_western_numbers(directory, today):
+    """Learn query leads from confirmed movements only. Never infer service on the next date."""
+    if not directory:
+        return []
+    import json
+    buckets = [set(), set()]
+    for offset in range(1, 4):
+        day = (today - timedelta(days=offset)).isoformat()
+        path = directory / f"{day}.json"
+        if not path.exists():
+            continue
+        try:
+            for row in json.loads(path.read_bytes()):
+                fn = row.get("flight_no", "")
+                a, b = row.get("origin"), row.get("destination")
+                if (row.get("source") == "airline_hna" and row.get("flight_date") == day
+                        and row.get("status") == "landed" and a in WEST and b in WEST
+                        and FLIGHT.fullmatch(fn) and fn[:2] in CARRIERS and fn not in FOCUS):
+                    buckets[0 if a in PLATEAU or b in PLATEAU else 1].add(fn)
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue  # a failed discovery read must not change the snapshot
+    # Bound the accelerated queue. Other numbers remain in the VRS rotation.
+    return (sorted(buckets[0]) + sorted(buckets[1] - buckets[0]))[:72]
+
+
+def query_pools(index, airports, focus=FOCUS):
     """Use standing data for discovery, including flights with no radar record."""
     carriers = {flight_no_to_callsign(c + "1234")[:-4]: c for c in CARRIERS}
     groups = [set(), set(), set(), set()]
@@ -327,7 +352,7 @@ def query_pools(index, airports):
         if not airline or not cs[3:].isdigit() or len(path) < 2 or not airports.issuperset(path):
             continue
         fn = airline + cs[3:]
-        if fn in FOCUS or not FLIGHT.fullmatch(fn):
+        if fn in focus or not FLIGHT.fullmatch(fn):
             continue
         western = any(a in WEST and b in WEST for a, b in zip(path, path[1:]))
         if PLATEAU.intersection(path) or western:
@@ -343,7 +368,7 @@ def query_pools(index, airports):
     return [sorted(g) for g in groups]
 
 
-def queries(now, state, pools):
+def queries(now, state, pools, focus=FOCUS):
     """Bounded rotation with checkpoints. Yesterday, recent gaps and same-day rechecks."""
     out = []
     today = now.date()
@@ -357,14 +382,15 @@ def queries(now, state, pools):
         if not any(job == prev for prev, _ in out):
             out.append((job, dict(state, pos=state["pos"].copy())))
 
-    if now.hour >= 13 and state["today"] < len(FOCUS) * 2:
+    current = focus[:24]
+    if now.hour >= 13 and state["today"] < len(current) * 2:
         position = state["today"]
-        if position < len(FOCUS) or now.hour >= 21:
+        if position < len(current) or now.hour >= 21:
             state["today"] += 1
-            schedule(FOCUS[position % len(FOCUS)], 0)
-    if state["focus"] < len(FOCUS):
+            schedule(current[position % len(current)], 0)
+    if state["focus"] < len(focus):
         start = state["focus"]
-        for fn in FOCUS[start:start+2]:
+        for fn in focus[start:start+2]:
             state["focus"] += 1
             schedule(fn, 1)
     # At 144 successful runs/day, the weighted rotation visits about 1,000
@@ -383,11 +409,11 @@ def queries(now, state, pools):
         schedule(pool[position], 1)
     backfill = state.get("backfill", 0)
     state["backfill"] = backfill + 1
-    schedule(FOCUS[backfill % len(FOCUS)], 2 + backfill // len(FOCUS) % 6)
+    schedule(focus[backfill % len(focus)], 2 + backfill // len(focus) % 6)
     return out
 
 
-async def fetch_batch(now, previous, airports, index, aircraft):
+async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
     """Independent, sequential per-host reads. Failures never cancel radar or other boards."""
     old = previous.get("movement_feed") or {}
     stats = {}
@@ -401,7 +427,11 @@ async def fetch_batch(now, previous, airports, index, aircraft):
         if not tails:
             raise ValueError("Empty aircraft index")
         cursor = state.get("cursor", {})
-        plan = queries(now, dict(cursor, pos=list(cursor.get("pos", [0]*4))), query_pools(index, airports))
+        if state.get("leads_day") != day:
+            state.update(leads_day=day, leads=recent_western_numbers(directory, now.date()))
+        focus = FOCUS + tuple(state.get("leads", []))
+        plan = queries(now, dict(cursor, pos=list(cursor.get("pos", [0]*4))),
+                       query_pools(index, airports, focus), focus)
         await _response(client, "GET", HNA + ".do")
         for (fn, target), checkpoint in plan:
             await asyncio.sleep(2)
@@ -471,7 +501,9 @@ async def fetch_batch(now, previous, airports, index, aircraft):
             raise ValueError("Airport temporarily unavailable")
 
     async def run(name, operation):
-        state = dict(old.get(name) or {}, checked=0, received=0)
+        state = dict(old.get(name) or {}, checked=0, received=0, written=0)
+        if name == "airport_ctu":
+            state["matched"] = 0
         stats[name] = state
         if state.get("retry_at", "") > now.isoformat():
             return

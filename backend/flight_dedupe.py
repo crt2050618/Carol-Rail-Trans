@@ -35,6 +35,9 @@ def combine(group):
             best = remember(best, other)
             continue
         if best.get("status") == PENDING or other.get("status") == PENDING:
+            if best.get("source") in RADAR and other.get("source") in RADAR:
+                best["status"] = PENDING
+                best = remember(best, other)
             continue
         for field in ("dep_time_sched", "arr_time_sched", "scheduled_aircraft", "notes"):
             if not best.get(field) and other.get(field):

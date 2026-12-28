@@ -315,3 +315,27 @@ def test_unpublished_utc_archive_does_not_advance_or_change_coverage(tmp_path, m
         with pytest.raises(httpx.HTTPStatusError):
             archive_collect.daily(client, day - timedelta(days=1), None, {})
     assert not list(tmp_path.glob("*.json"))
+
+
+def test_daily_leads_include_recent_flown_western_numbers_only(tmp_path):
+    row = dict(parse(details())[0], flight_no="8L9681")
+    save_rows(tmp_path / f"{DAY}.json", [row, dict(row, flight_no="JD5639", status="cancelled"),
+                                       dict(row, flight_no="PN6294", source="adsb_lol"),
+                                       dict(row, flight_no="PN6215", origin="SHA")])
+    assert m.recent_western_numbers(tmp_path, NOW.date()) == ["8L9681"]
+    assert not m.recent_western_numbers(tmp_path, NOW.date()+timedelta(days=2))
+    focus = (*m.FOCUS, "8L9681")
+    jobs = m.queries(NOW, {"day": NOW.date().isoformat(), "focus": len(m.FOCUS),
+                           "today": 0}, [[], [], [], []], focus)
+    assert jobs[0][0] == ("8L9681", "2026-12-27")
+
+
+def test_lower_priority_pending_flag_survives_racing_radar_and_alias():
+    from backend.flight_dedupe import deduplicate
+    flagged = dict(RADAR, status=PENDING, source="opensky")
+    for result in [merge_rows([flagged], [RADAR]), merge_rows([RADAR], [flagged]),
+                   deduplicate([RADAR, dict(flagged, flight_no="LKE9994")])]:
+        assert len(result) == 1 and result[0]["status"] == PENDING
+        assert result[0]["source"] == "adsb_fi"
+        assert not list(visible_rows(result, DAY))[0]["destination"]
+    assert merge_rows([RADAR], [dict(RADAR, source="manual_import")])[0]["source"] == "manual_import"

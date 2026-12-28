@@ -274,7 +274,7 @@ async def run_cloud_collection() -> dict[str, Any]:
 
     airports = radar_buffer.mainland_airports(vrs_index.cache_dir / "airports.csv")
     movement_task = asyncio.create_task(movement_feed.fetch_batch(
-        now_bjt, previous, airports, vrs_index, tar1090_index.aircraft))
+        now_bjt, previous, airports, vrs_index, tar1090_index.aircraft, FLIGHTS_DIR))
     for cand in watch_candidates:
         _merge_record(cand)
     unique_planes: dict[str, dict[str, Any]] = {}
