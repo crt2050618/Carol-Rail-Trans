@@ -2,7 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
-## 2026-12-29 — Western flight recovery
+## 2026-12-29 — Western recovery, final comparison for 20–28 Dec
+
+- Compared with 7f4228d before resuming, distinct mainland legs with both airports in WEST went from 1,913 to 2,232 (+319, +16.7%). Of these, 315 were historical recoveries and 4 were concurrent automated additions through 0475c0d. No western keys were withdrawn. The western subset touching Tibet grew from 208 to 246. The 9-day comparison counts date, normalized flight number and directed airport pair with identified type. This measures recorded volume, not the percentage of all scheduled or flown services.
+- The second pass checked 85 flight/date combinations and found 120 confirmed legs. Of the 82 western legs in that targeted airline sample, 12 matched the original snapshot and 82 matched after recovery, including aircraft type and registration. Do not extrapolate from this selected sample. A separate correction split 8L9649 and 8L9650 on 27 Dec at Luzhou using four timed segments. The original endpoints are in prior_observations. No mainland endpoints were withdrawn in this pass except those two.
+- Verified preservation of all 227,170 rows in the nine initial files. Trial import into a copy of SQLite retained 233,068 IDs, passed integrity_check, matched all 876 new-source rows for 27–28 Dec on Pages and was idempotent. The first cloud run on 5cd7a3d selected 162 leads across 8 carriers, checked ten numbers, wrote four segments and published the website. No paid API, extra cron or user import required.
+
+## 2026-12-29 — Western flight recovery, first batch
 
 - The ten-minute collector interleaves eligible carriers, prioritizes confirmed plateau services and keeps at most 216 recent leads plus the existing seed list. The last three days supply leads. One slot per run can recheck an existing file from two to seven days ago with no matching western airline confirmation. The remaining slots continue VRS discovery. Successful checkpoints avoid cycling through the same pool twice for yesterday. The existing midday and evening checks for today remain. Still ten airline queries per run at most, no new service, account or PC job.
 - BJT 20–27 Dec, counting distinct service date, normalized flight number and directed airport pair with an identified type. Both endpoints must be mainland airports in movement_feed.WEST. Compared with 7f4228d, 1,610 became 1,857 (+247) including 178 → 216 touching Tibet. No previously visible domestic keys were lost in this batch. All 199,606 existing rows survived as current or prior observations. Newly confirmed records include Yushu → Xining and Qamdo → Chongqing.
