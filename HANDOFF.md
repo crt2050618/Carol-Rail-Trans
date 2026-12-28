@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — App snapshot refresh
+
+- Windows 1.0.1 displayed 226,585 rows at 23:45 BJT, matching Pages at inspection. A separate PC mirror fetch failed at 23:36 and recovered at 23:46. Two isolated full downloads took 35–40 seconds against the previous 45-second timeout. The reported stall on the user's device was not independently reproduced.
+- Pages now exports a versioned health marker, data/index.json and a file per service day alongside the unchanged full bundle. Clients reuse a day only after checking its SHA-256 including row sources. Metadata and source offsets are rebuilt on each publication. Changed days include historical corrections. Failures fall back to a validated full download with a 120-second deadline, then the previous local cache. Visible clients retry and recheck on focus. No change to the installer, account data, collection cadence or hosting.
+- Tested the 23:45 → 00:05 change from 226,585 to 227,501 rows against 5190141 and 5c4a50a. The result matched the full bundle including ratings and provenance. Local gzip totals for four changed dates plus metadata were 860,565 vs 2,091,849 bytes (58.9% less in this sample). Isolated Chromium tests at 1366 and 390 px retained the cached result on a corrupt daily and full response, then recovered via manual refresh and focus. 103 pytest and 23 Node tests passed. The isolated checks did not use an Android device.
+
 ## 2026-12-28 — P0 deployment and first historical pass
 
 - Cloud Actions on commit 86ee0ea published verified airline data and airport rows in 7beeb43. The independent archive review in dd1ee47 yielded three two-ended traces. The public Pages bundle served the two legs of 8L9563 and the Yibin–Taizhou arrival GY7237. The three-day discovery queue now gives recent confirmed western flights priority, including numbers whose standing data no longer matches.

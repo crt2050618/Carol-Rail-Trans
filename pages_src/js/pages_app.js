@@ -171,26 +171,33 @@
       `${label} · 真实 ${stats.total_records} 条 (${stats.days_stored} 天)`;
   }
 
-  let pending;
+  let pending, retryTimer;
   function checkUpdates() {
     showFreshness();
-    if (!document.hidden && navigator.onLine) loadBundle(true);
+    if (!document.hidden) loadBundle(true);
   }
   function loadBundle(checkOnly = false) {
-    if (!pending) pending = refresh(checkOnly).finally(() => { pending = null; });
+    if (!pending) {
+      clearTimeout(retryTimer);
+      pending = refresh(checkOnly).finally(() => { pending = null; });
+    }
     return pending;
+  }
+  function syncLabel(message) {
+    document.querySelector(".brand-badge").textContent = message;
   }
   function cacheStatus(stale) {
     document.getElementById("cacheWarning").hidden = !stale;
-    document.querySelector(".brand-badge").textContent = stale ? "上次数据" : "云端在线";
+    syncLabel(stale ? (state.bundle ? "上次数据" : "连接失败") : "云端在线");
   }
   async function refresh(checkOnly) {
-    if (!state.bundle) {
-      const saved = await AeroSnapshots.restore();
-      if (saved) { display(saved); cacheStatus(true); }
-    }
     try {
-      const data = await AeroSnapshots.latest(state.bundle, checkOnly || !navigator.onLine);
+      if (!state.bundle) {
+        const saved = await AeroSnapshots.restore();
+        if (saved) display(saved);
+      }
+      if (!checkOnly || !state.bundle) syncLabel("核对中");
+      const data = await AeroSnapshots.latest(state.bundle, checkOnly, syncLabel);
       if (data && data.generated_at_bjt !== state.bundle?.generated_at_bjt) {
         display(data);
         void AeroSnapshots.persist(data);
@@ -199,9 +206,13 @@
       showFreshness();
       return true;
     } catch {
-      if (state.bundle) cacheStatus(true);
-      else document.getElementById("flightResultArea").innerHTML =
-        '<div class="card empty-box">未能读取航班数据，请联网后点击顶部刷新按钮。</div>';
+      cacheStatus(true);
+      if (!state.bundle) {
+        document.getElementById("cloudFreshnessText").textContent = "尚未取得航班数据";
+        document.getElementById("flightResultArea").innerHTML =
+          '<div class="card empty-box">未能读取航班数据，请联网后点击顶部刷新按钮。</div>';
+      }
+      retryTimer = setTimeout(checkUpdates, 30000);
       return false;
     }
   }
@@ -1301,6 +1312,7 @@
       if (state.authToken && !AeroSync.connected && navigator.onLine && !document.hidden) refreshMobileAuthUI();
     }, 120000);
     window.addEventListener("online", checkUpdates);
+    window.addEventListener("focus", checkUpdates);
     window.addEventListener("offline", () => cacheStatus(true));
     window.addEventListener("pageshow", e => { if (e.persisted) checkUpdates(); });
     document.addEventListener("visibilitychange", checkUpdates);

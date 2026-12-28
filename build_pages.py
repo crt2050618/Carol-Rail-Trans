@@ -76,6 +76,32 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         return dict(result, out_dir=str(out_dir))
 
 
+def _write_daily_updates(directory: Path, bundle: dict[str, Any]) -> None:
+    """Publish replaceable whole days, including corrections and per-row provenance."""
+    parts = directory / "days"
+    parts.mkdir()
+    index = {k: v for k, v in bundle.items() if k not in ("records", "leg_sources")}
+    index["days"] = []
+    records = bundle["records"]
+    start = 0
+    while start < len(records):
+        day = records[start][1]
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day) or (start and day <= records[start-1][1]):
+            raise ValueError("Daily snapshots must be ordered by service date")
+        end = start + 1
+        while end < len(records) and records[end][1] == day:
+            end += 1
+        sources = {i-start: bundle["leg_sources"][i] for i in range(start, end)
+                   if i in bundle["leg_sources"]}
+        data = {"records": records[start:end], "leg_sources": sources}
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        (parts / f"{day}.json").write_bytes(raw)
+        index["days"].append({"day": day, "count": end-start, "sha256": hashlib.sha256(raw).hexdigest()})
+        start = end
+    (directory / "index.json").write_text(
+        json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
 def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
 
     # 1. Copy static PWA frontend assets
@@ -265,7 +291,9 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     worker.write_text(template.replace("SHELL_VERSION", digest.hexdigest()[:16]), encoding="utf-8")
     data_dir = out_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
+    _write_daily_updates(data_dir, bundle)
     (data_dir / "health.json").write_text(json.dumps({
+        "daily_version": 1,
         "radar_health": cloud_status.get("radar_health", {}),
         "last_run_bjt": cloud_status.get("last_run_bjt"),
         "generated_at_bjt": bundle["generated_at_bjt"],
