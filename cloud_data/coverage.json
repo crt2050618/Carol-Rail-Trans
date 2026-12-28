@@ -1,12 +1,12 @@
 {
   "day": "2026-12-27",
   "before": {
-    "mainland_auto_today": 10661,
-    "domestic_auto_today": 7763
-  },
-  "after": {
     "mainland_auto_today": 10842,
     "domestic_auto_today": 7939
+  },
+  "after": {
+    "mainland_auto_today": 9414,
+    "domestic_auto_today": 6718
   },
   "hkg_total": 227,
   "hkg_before": 227,
@@ -33,5 +33,44 @@
       0
     ]
   },
-  "added": 181
+  "leg_version": 2,
+  "traced_segments": 3,
+  "added": 4,
+  "prior_report": {
+    "day": "2026-12-27",
+    "before": {
+      "mainland_auto_today": 10661,
+      "domestic_auto_today": 7763
+    },
+    "after": {
+      "mainland_auto_today": 10842,
+      "domestic_auto_today": 7939
+    },
+    "hkg_total": 227,
+    "hkg_before": 227,
+    "hkg_after": 227,
+    "routes": {
+      "PEK-SHA": [
+        36,
+        36
+      ],
+      "PEK-CAN": [
+        19,
+        19
+      ],
+      "SHA-SZX": [
+        49,
+        49
+      ],
+      "CTU-PEK": [
+        27,
+        27
+      ],
+      "CAN-CTU": [
+        0,
+        0
+      ]
+    },
+    "added": 181
+  }
 }
