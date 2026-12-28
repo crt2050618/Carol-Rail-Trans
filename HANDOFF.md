@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — Western flight recovery
+
+- The ten-minute collector interleaves eligible carriers, prioritizes confirmed plateau services and keeps at most 216 recent leads plus the existing seed list. The last three days supply leads. One slot per run can recheck an existing file from two to seven days ago with no matching western airline confirmation. The remaining slots continue VRS discovery. Successful checkpoints avoid cycling through the same pool twice for yesterday. The existing midday and evening checks for today remain. Still ten airline queries per run at most, no new service, account or PC job.
+- BJT 20–27 Dec, counting distinct service date, normalized flight number and directed airport pair with an identified type. Both endpoints must be mainland airports in movement_feed.WEST. Compared with 7f4228d, 1,610 became 1,857 (+247) including 178 → 216 touching Tibet. No previously visible domestic keys were lost in this batch. All 199,606 existing rows survived as current or prior observations. Newly confirmed records include Yushu → Xining and Qamdo → Chongqing.
+- From pre-correction 4cf92a6, the western total rose from 1,673 to 1,857 (+534 new, 350 unconfirmed or corrected endpoints removed from direct counts). Directional pairs went from 191 to 234. The Tibet subset went from 84 to 216. Across mainland China, 59,041 became 50,757 after 9,027 unsupported or corrected direct keys were excluded and 743 added. An independent targeted sample of 38 previously missing western legs matched 6 after the changes by date, number, endpoints and registration. The sample is not a national coverage estimate.
+- Validation used the saved dated airline results and 194 of 200 Shuangliu board pages captured on 28 Dec for 27 Dec. The six missing pages were not reconstructed. A copy of SQLite retained 213,544 IDs, passed integrity checking and agreed with Pages on all 991 rows with new provenance. Repeat import made no changes. All 105 pytest and 23 Node tests passed and the standard-library-only build succeeded.
+
 ## 2026-12-29 — App snapshot refresh
 
 - Windows 1.0.1 displayed 226,585 rows at 23:45 BJT, matching Pages at inspection. A separate PC mirror fetch failed at 23:36 and recovered at 23:46. Two isolated full downloads took 35–40 seconds against the previous 45-second timeout. The reported stall on the user's device was not independently reproduced.

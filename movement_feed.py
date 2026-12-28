@@ -318,29 +318,66 @@ FOCUS = tuple("8L9993 8L9994 PN6391 PN6392 UQ2527 UQ2528 UQ2551 UQ2552 8L9517 8L
               "GS7615 GS7616 GS7585 GS7586 HU7655 HU7656 PN6285 PN6286".split())
 
 
-def recent_western_numbers(directory, today):
-    """Learn query leads from confirmed movements only. Never infer service on the next date."""
+def western_plan(directory, today):
+    """Freeze a day's search leads and missing service dates. Never infer flights from either."""
     if not directory:
-        return []
+        return [], []
     import json
-    buckets = [set(), set()]
-    for offset in range(1, 4):
+    from itertools import zip_longest
+    dates = defaultdict(set)
+    plateau = set()
+    available = set()
+    for offset in range(1, 8):
         day = (today - timedelta(days=offset)).isoformat()
         path = directory / f"{day}.json"
         if not path.exists():
             continue
         try:
-            for row in json.loads(path.read_bytes()):
+            rows = json.loads(path.read_bytes())
+            if not isinstance(rows, list) or not rows:
+                continue
+            for row in rows:
                 fn = row.get("flight_no", "")
                 a, b = row.get("origin"), row.get("destination")
                 if (row.get("source") == "airline_hna" and row.get("flight_date") == day
                         and row.get("status") == "landed" and a in WEST and b in WEST
-                        and FLIGHT.fullmatch(fn) and fn[:2] in CARRIERS and fn not in FOCUS):
-                    buckets[0 if a in PLATEAU or b in PLATEAU else 1].add(fn)
+                        and FLIGHT.fullmatch(fn) and fn[:2] in CARRIERS):
+                    dates[fn].add(offset)
+                    if offset <= 3 and (a in PLATEAU or b in PLATEAU):
+                        plateau.add(fn)
+            available.add(offset)
         except (OSError, ValueError, AttributeError, TypeError):
             continue  # a failed discovery read must not change the snapshot
-    # Bound the accelerated queue. Other numbers remain in the VRS rotation.
-    return (sorted(buckets[0]) + sorted(buckets[1] - buckets[0]))[:72]
+    # Interleave carriers so the cap doesn't consistently cut off GS, PN and UQ.
+    recent = {fn for fn, ages in dates.items() if min(ages) <= 3}
+    leads = []
+    for group in (plateau, recent - plateau):
+        carriers = defaultdict(list)
+        for fn in sorted(group.difference(FOCUS), key=lambda n: (-len(dates[n]), min(dates[n]), n)):
+            carriers[fn[:2]].append(fn)
+        for batch in zip_longest(*carriers.values()):
+            leads.extend(fn for fn in batch if fn)
+    leads = leads[:216]
+
+    # One historical lookup per sweep. Distribute attempts over the last six
+    # eligible days and skip dates already confirmed by the airline.
+    gaps = []
+    candidates = [fn for fn in (*FOCUS, *leads) if fn in recent]
+    if candidates:
+        shift = today.toordinal() * 31 % len(candidates)
+        candidates = candidates[shift:] + candidates[:shift]
+    for turn in range(6):
+        for i, fn in enumerate(candidates):
+            age = 2 + (i + turn - today.toordinal()) % 6
+            if age in available and age not in dates[fn]:
+                gaps.append([fn, age])
+                if len(gaps) == 144:
+                    return leads, gaps
+    return leads, gaps
+
+
+def recent_western_numbers(directory, today):
+    return western_plan(directory, today)[0]
 
 
 def query_pools(index, airports, focus=FOCUS):
@@ -368,19 +405,21 @@ def query_pools(index, airports, focus=FOCUS):
     return [sorted(g) for g in groups]
 
 
-def queries(now, state, pools, focus=FOCUS):
+def queries(now, state, pools, focus=FOCUS, gaps=()):
     """Bounded rotation with checkpoints. Yesterday, recent gaps and same-day rechecks."""
+    state = dict(state)
     out = []
     today = now.date()
     if state.get("day") != today.isoformat():
-        state.update(day=today.isoformat(), focus=0, today=0)
+        state.update(day=today.isoformat(), focus=0, today=0, gap=0, visited=[0]*4)
     state.setdefault("turn", 0)
-    state.setdefault("pos", [0] * 4)
+    state["pos"] = list(state.get("pos", [0]*4))
+    state["visited"] = list(state.get("visited", [0]*4))
     # Return a checkpoint per request so a blocked source does not skip the queue.
     def schedule(fn, age):
         job = (fn, (today - timedelta(days=age)).isoformat())
         if not any(job == prev for prev, _ in out):
-            out.append((job, dict(state, pos=state["pos"].copy())))
+            out.append((job, dict(state, pos=state["pos"].copy(), visited=state["visited"].copy())))
 
     current = focus[:24]
     if now.hour >= 13 and state["today"] < len(current) * 2:
@@ -390,26 +429,27 @@ def queries(now, state, pools, focus=FOCUS):
             schedule(current[position % len(current)], 0)
     if state["focus"] < len(focus):
         start = state["focus"]
-        for fn in focus[start:start+2]:
+        for fn in focus[start:start+3]:
             state["focus"] += 1
             schedule(fn, 1)
-    # At 144 successful runs/day, the weighted rotation visits about 1,000
-    # western numbers. Resume from the previous position even on a new date.
+    # Stop repeating yesterday's small pools once covered. Keep the cursor
+    # across days so a short day doesn't starve the tail of a large pool.
     cycle = [0, 1, 1, 1, 1, 1, 1, 2, 3]
-    for _ in cycle:
-        if len(out) >= 9:
-            break
+    gap = state.get("gap", 0)
+    limit = 9 if gap < len(gaps) else 10
+    while len(out) < limit and any(n < len(pool) for n, pool in zip(state["visited"], pools)):
         group = cycle[state["turn"] % len(cycle)]
         state["turn"] += 1
         pool = pools[group]
-        if not pool:
+        if state["visited"][group] >= len(pool):
             continue
         position = state["pos"][group] % len(pool)
         state["pos"][group] = position + 1
+        state["visited"][group] += 1
         schedule(pool[position], 1)
-    backfill = state.get("backfill", 0)
-    state["backfill"] = backfill + 1
-    schedule(focus[backfill % len(focus)], 2 + backfill // len(focus) % 6)
+    if gap < len(gaps):
+        state["gap"] = gap + 1
+        schedule(*gaps[gap])
     return out
 
 
@@ -427,11 +467,14 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
         if not tails:
             raise ValueError("Empty aircraft index")
         cursor = state.get("cursor", {})
-        if state.get("leads_day") != day:
-            state.update(leads_day=day, leads=recent_western_numbers(directory, now.date()))
+        if state.get("leads_day") != day or "gaps" not in state:
+            leads, gaps = western_plan(directory, now.date())
+            if state.get("leads_day") == day:
+                # Preserve the position of a pre-upgrade checkpoint until midnight.
+                leads = list(dict.fromkeys([*state.get("leads", []), *leads]))[:216]
+            state.update(leads_day=day, leads=leads, gaps=gaps)
         focus = FOCUS + tuple(state.get("leads", []))
-        plan = queries(now, dict(cursor, pos=list(cursor.get("pos", [0]*4))),
-                       query_pools(index, airports, focus), focus)
+        plan = queries(now, dict(cursor), query_pools(index, airports, focus), focus, state["gaps"])
         await _response(client, "GET", HNA + ".do")
         for (fn, target), checkpoint in plan:
             await asyncio.sleep(2)

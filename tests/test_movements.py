@@ -339,3 +339,45 @@ def test_lower_priority_pending_flag_survives_racing_radar_and_alias():
         assert result[0]["source"] == "adsb_fi"
         assert not list(visible_rows(result, DAY))[0]["destination"]
     assert merge_rows([RADAR], [dict(RADAR, source="manual_import")])[0]["source"] == "manual_import"
+
+
+def test_western_plan_includes_later_carriers_and_skips_confirmed_dates(tmp_path):
+    yesterday = (NOW.date() - timedelta(days=1)).isoformat()
+    row = dict(parse(details())[0], origin="HTN", destination="URC", flight_date=yesterday)
+    numbers = [f"8L{n}" for n in range(4000, 4100)] + ["UQ3605", "GS7503", "PN6514"]
+    save_rows(tmp_path / f"{yesterday}.json",
+              [dict(row, flight_no=fn) for fn in numbers] + [dict(row, flight_no="JD5639", origin="LXA")])
+    save_rows(tmp_path / f"{DAY}.json", [dict(row, flight_no="GS7503", flight_date=DAY)])
+    leads, gaps = m.western_plan(tmp_path, NOW.date())
+    assert leads[0] == "JD5639"
+    assert {"UQ3605", "GS7503", "PN6514"} <= set(leads[:6])
+    assert len(leads) == len(set(leads)) == len(numbers) + 1
+    assert ["UQ3605", 2] in gaps and ["GS7503", 2] not in gaps
+    assert all(age == 2 for _, age in gaps)
+
+
+def test_rotating_plan_covers_all_known_western_numbers_and_resumes_mid_batch():
+    focus = (*m.FOCUS, *(f"8L{n}" for n in range(4000, 4216)))
+    pools = [[f"HU{a}{b:03d}" for b in range(size)]
+             for a, size in enumerate((85, 660, 700, 1200), 1)]
+    gaps = [[fn, 2+i%6] for i, fn in enumerate(focus[:144])]
+    start = NOW.replace(hour=0)
+    state, seen = {}, set()
+    for n in range(144):
+        now = start + timedelta(minutes=10*n)
+        jobs = m.queries(now, state, pools, focus, gaps)
+        assert len(jobs) == 10
+        for job, checkpoint in jobs:
+            # A second same-day check after 21:00 catches later arrivals.
+            if job in seen:
+                assert now.hour >= 21 and job[1] == now.date().isoformat()
+            seen.add(job)
+        if n == 0:
+            for i in (0, 3, 6):
+                resumed = m.queries(now, jobs[i][1], pools, focus, gaps)
+                assert jobs[i+1][0] in {job for job, _ in resumed}
+                assert not {job for job, _ in resumed}.intersection(job for job, _ in jobs[:i+1])
+        state = json.loads(json.dumps(jobs[-1][1]))
+    assert state["gap"] == 144
+    assert all((fn, "2026-12-27") in seen for fn in (*focus, *pools[0], *pools[1]))
+    assert m.queries(start+timedelta(days=1), state, pools, focus)[0][0] == (focus[0], "2026-12-28")
