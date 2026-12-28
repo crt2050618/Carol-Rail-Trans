@@ -1,0 +1,546 @@
+"""Public airline and airport movement boards. No forecast or schedule-only writes."""
+from __future__ import annotations
+
+import asyncio
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from html import unescape
+from html.parser import HTMLParser
+import re
+
+import httpx
+
+from backend.aviation_ref import (AIRCRAFT_TYPES, extract_airline_iata, flight_identity,
+                                  flight_no_to_callsign, get_airline_info,
+                                  get_airport_info, normalize_aircraft_code, normalize_registration)
+
+BJT = timezone(timedelta(hours=8))
+HNA = "https://new.hnair.com/hainanair/ibe/common/flightDynamic"
+CTU = "https://www.cdairport.com/dynamic3.aspx"
+HYN = "https://www.tzairport.cn/home/view/"
+HEADERS = {"User-Agent": "AeroPattern/1.0 (+https://github.com/crt2050618/Carol-Rail-Trans)"}
+CARRIERS = frozenset("HU CN JD PN 8L GS GX FU UQ 9H Y8".split())
+FLIGHT = re.compile(r"[A-Z0-9]{2}[0-9]{1,4}[A-Z]?")
+CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+# Priority for discovery only. Every result must independently identify both airports.
+WEST = frozenset("""
+URC KHG YIN HTN TWC KRL KRY YTW AAT KJI RQA AKU SHF ACF HMI TCG KCA IQM HQL FYN
+NLT QSZ TLQ ZFL BPL LXA RKZ LZY NGQ BPX DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ
+LHW DNH IQN JIC LNL THQ YZY GXH JGN INC GYU ZHY XIY UYN ENY AKA HZG
+CTU TFU KGT GZG DCY XIC JZH MIG PZI LZO NAO AHJ DZH GYS BZX YBP LZG
+CKG CQW JIQ WXN WSK KMG DLU JHG LJG DIG LUM BSD TCZ LNJ JMJ WNH ZAT SYM CWJ NLH
+KWE ZYI WMT TEN ACX AVA KJH BFJ LLB HZH LPF NNG KWL ZHA BHY LZH WUZ AEB HCJ YLX
+HET BAV DSN HLD TGO NZH CIF HLH XIL UCB WUA YIE RLK NZL HUO ERL AXF EJN RHT
+""".split()) - {"ZHA"}
+PLATEAU = frozenset("LXA LZY NGQ BPX RKZ DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ DCY KGT GZG AHJ JZH".split())
+
+
+def tail_index(aircraft):
+    """Reverse the local tar1090 file. Never choose between conflicting identities."""
+    result = {}
+    for hx, (reg, ac) in aircraft.items():
+        if not reg.startswith("B-") or not re.fullmatch(r"[A-F0-9]{6}", hx):
+            continue
+        if reg in result and result[reg] != (ac, hx):
+            result[reg] = None
+        elif reg not in result:
+            result[reg] = (ac, hx) if ac in AIRCRAFT_TYPES else None
+    return result
+
+
+def observed(fn, day, a, b, model, source, now, reg="", hx="", **extra):
+    airline = extract_airline_iata(fn)
+    return dict(flight_no=fn, flight_date=day, callsign=flight_no_to_callsign(fn),
+                airline_iata=airline, airline_name=get_airline_info(airline)["name_zh"],
+                origin=a, destination=b, actual_aircraft=model, registration=reg, icao_hex=hx,
+                source=source, captured_at=now.isoformat(timespec="seconds"), **extra)
+
+
+class _Details(HTMLParser):
+    """Read only public flight detail rows, not page/session/user data."""
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.fields = None
+
+    def handle_starttag(self, tag, attrs):
+        attr = dict(attrs)
+        if tag == "form":
+            self.fields = [] if attr.get("name") == "flightDetailsForm" else None
+        elif tag == "input" and self.fields is not None:
+            match = re.fullmatch(r"FlightDetails/Flight\$(\d+)\$/([A-Za-z/]+)", attr.get("name") or "")
+            if match:
+                self.fields.append((match[1], match[2], (attr.get("value") or "").strip()))
+
+    def handle_endtag(self, tag):
+        if tag == "form" and self.fields is not None:
+            # A through-flight summary contains multiple leg numbers. Never
+            # attach its outer departure/arrival times to an intermediate stop.
+            if len({x[0] for x in self.fields}) == 1:
+                fields = {k: v for _, k, v in self.fields}
+                if len(fields) == len(self.fields):
+                    self.rows.append(fields)
+            self.fields = None
+
+
+def _actual(block, label):
+    match = re.search(label + r'\s*</div>\s*<div\s+class="result-time">\s*(\d\d:\d\d)\s*</div>', block)
+    return match[1] if match and CLOCK.fullmatch(match[1]) else ""
+
+
+def hna_rows(text, fn, day, airports, tails, now):
+    """Accept a dated, completed domestic segment with its own tail and both actual times."""
+    if not FLIGHT.fullmatch(fn) or fn[:2] not in CARRIERS:
+        return []
+    rows = {}
+    for block in re.split(r'<div\s+class="flight-info-wrap(?:\s+flight-bounds)?">', text)[1:]:
+        block = block.partition("</form>")[0] + "</form>"
+        if 'class="trip-status arrived"' not in block:
+            continue
+        parser = _Details()
+        parser.feed(block)
+        if len(parser.rows) != 1:
+            continue
+        fields = parser.rows[0]
+        a, b = fields.get("Departure", ""), fields.get("Arrival", "")
+        number = fields.get("AirLine", "") + fields.get("FlightNumber", "")
+        # A changed operation may be listed under its published number but
+        # carry the N suffix in the detail form. Require an explicit local label.
+        revision = (number == fn + "N" and fields.get("AirLine") == fn[:2]
+                    and re.search(r'class="logo-wrap">[^<]*<img [^>]*></span>\s*<span>\s*'
+                                  + re.escape(fn) + r'\s*</span>', block))
+        if (fields.get("FlightStatus") != "ARRIVED" or fields.get("DepartureDate") != day
+                or (number != fn and not revision)
+                or a == b or a not in airports or b not in airports
+                or not re.fullmatch("[A-Z]{6}", a + b)):
+            continue
+        dep, arr = _actual(block, "实际离地"), _actual(block, "实际到港")
+        if not dep or not arr:
+            continue
+        raw = fields.get("Equipment/AircraftTailNumber", "").strip().upper()
+        # Chinese registrations such as B-32JM can have two trailing letters.
+        tail = "B-" + raw[1:] if re.fullmatch("B[0-9][A-Z0-9]{3}", raw) else normalize_registration(raw)
+        if not re.fullmatch("B-[A-Z0-9]{4}", tail) or not tails.get(tail):
+            continue
+        ac, hx = tails[tail]
+        if ac not in AIRCRAFT_TYPES:
+            continue
+        try:
+            sched = datetime.fromisoformat(fields["DepartureDateTime/Scheduled"])
+            if sched.date().isoformat() != day or sched.tzinfo is not None:
+                continue
+            airborne = datetime.fromisoformat(day + "T" + dep)
+            if airborne < sched - timedelta(hours=12):
+                airborne += timedelta(days=1)
+            landed = datetime.combine(airborne.date(), datetime.strptime(arr, "%H:%M").time())
+            if landed < airborne:
+                landed += timedelta(days=1)
+            if (not timedelta(minutes=10) <= landed - airborne <= timedelta(hours=10)
+                    or landed.replace(tzinfo=BJT) > now + timedelta(minutes=2)
+                    or airborne < sched - timedelta(hours=2)):
+                continue
+        except (ValueError, KeyError, TypeError):
+            continue
+        row = observed(fn, day, a, b, ac, "airline_hna", now, tail, hx,
+                       dep_time_actual=dep, arr_time_actual=arr, status="landed",
+                       model_source="tar1090", dep_time_sched=sched.strftime("%H:%M"))
+        if revision:
+            row["provider_flight_no"] = number
+        # The local snapshot contract permits one destination per origin.
+        if a in rows and rows[a] != row:
+            return []
+        rows[a] = row
+    return list(rows.values())
+
+
+async def _response(client, method, url, **kwargs):
+    response = await client.request(method, url, **kwargs)
+    response.raise_for_status()
+    if response.url.host != httpx.URL(url).host or len(response.content) > 1_500_000:
+        raise ValueError("Unexpected movement page")
+    return response.content.decode("utf-8-sig")
+
+
+async def hna_query(client, fn, day, airports, tails, now):
+    values = {"searchMode": "Flight", "searchSource": "Tab",
+              "Search/AirLineInformation$1$/airLine": fn[:2],
+              "Search/FlightNumberInformation$1$/flightNumber": fn[2:],
+              "Search/DateInformation$1$/departDate": day}
+    text = await _response(client, "POST", HNA + "Result.do", data=values,
+                           headers={"Referer": HNA + ".do"})
+    if 'class="search-result"' not in text:
+        raise ValueError("No airline board")
+    return hna_rows(text, fn, day, airports, tails, now)
+
+
+# Bare names are allowed only for unambiguous airports. Never choose between
+# Beijing, Shanghai or Chengdu airports using a city name alone.
+ALIASES = {
+    "台州": "HYN", "荆州": "SHS", "宜宾": "YBP", "荔波": "LLB", "佛山": "FUO",
+    "宜昌": "YIH", "林芝": "LZY", "昌都": "BPX", "日喀则": "RKZ", "阿里": "NGQ",
+    "康定": "KGT", "稻城": "DCY", "九寨": "JZH", "九寨沟": "JZH", "甘孜": "GZG",
+    "西昌": "XIC", "攀枝花": "PZI", "西双版纳": "JHG", "喀什": "KHG", "伊宁": "YIN",
+    "和田": "HTN", "库尔勒": "KRL", "阿克苏": "AKU", "格尔木": "GOQ", "玉树": "YUS",
+    "乌鲁木齐天山": "URC", "宜宾五粮液": "YBP", "泸州": "LZO", "拉萨": "LXA",
+    "成都双流": "CTU", "成都天府": "TFU", "北京首都": "PEK", "北京大兴": "PKX",
+    "上海虹桥": "SHA", "上海浦东": "PVG", "重庆": "CKG", "天津": "TSN",
+    "济南遥墙": "TNA", "珠海金湾": "ZUH", "哈尔滨": "HRB",
+}
+
+
+def airport_names(airports):
+    options = defaultdict(set)
+    for code in airports:
+        if len(code) == 3:
+            info = get_airport_info(code)
+            for name in (info["city"], info["name_zh"]):
+                if name and name not in {"上海", "北京", "成都"}:
+                    options[name].add(code)
+    names = {k: next(iter(v)) for k, v in options.items() if len(v) == 1}
+    names.update({k: v for k, v in ALIASES.items() if v in airports})
+    return names
+
+
+def _plain(text):
+    return unescape(re.sub(r"<[^>]*>", "", text)).strip()
+
+
+def hyn_rows(text, direction, names, now):
+    """Only the movement adjacent to the reporting airport is demonstrated."""
+    rows = []
+    for block in text.split('<div class="timetable_item clearfix">')[1:]:
+        values = [_plain(v) for v in re.findall(
+            r'<div class="(?:station|number|import|stop|time|end) (?:fl|fr)">(.*?)</div>', block, re.S)]
+        if len(values) != 8:
+            continue
+        fn, model, start, end, via1, via2, scheduled, status = values
+        if not FLIGHT.fullmatch(fn) or not model or model.endswith("-X"):
+            continue
+        ac = normalize_aircraft_code(model)
+        if ac not in AIRCRAFT_TYPES:
+            continue
+        try:
+            stamp = datetime.strptime(scheduled, "%Y-%m-%d %H:%M:%S").replace(tzinfo=BJT)
+        except ValueError:
+            continue
+        if stamp.date() != now.date() or stamp > now + timedelta(hours=2):
+            continue
+        if direction == "departure" and status == "已起飞" and names.get(start) == "HYN":
+            a, b = "HYN", names.get(via1 or via2 or end)
+            fields = dict(status="departed", dep_time_sched=stamp.strftime("%H:%M"))
+        elif direction == "arrive" and status in {"到达", "已到达", "已降落", "已落地"} and names.get(end) == "HYN":
+            # An arrival-only board cannot resolve the departure date across midnight.
+            if stamp.hour < 6:
+                continue
+            a, b = names.get(via2 or via1 or start), "HYN"
+            fields = dict(status="landed", arr_time_sched=stamp.strftime("%H:%M"))
+        else:
+            continue
+        if a and b and a != b:
+            rows.append(observed(fn, stamp.date().isoformat(), a, b, ac, "airport_hyn", now, **fields))
+    return rows
+
+
+def ctu_board(text, direction, names):
+    """Read yesterday's domestic board. A schedule or a marketing code alone is not an aircraft."""
+    if not re.search(r'inout=' + direction + r'&date=-1#nav" class="dr3qh active">昨天', text, re.I):
+        raise ValueError("Wrong board date")
+    items = []
+    for block in re.findall(r"<li\b[^>]*>(.*?)</li>", text, re.S):
+        values = [_plain(v) for v in re.findall(r'<span class="dltxt">(.*?)</span>', block, re.S)]
+        if len(values) != 8:
+            continue
+        fn, origin, dest, via, _, sched, _, status = values
+        actual = re.fullmatch(r"已于(\d\d:\d\d)(起飞|到达)", status)
+        if (not actual or not CLOCK.fullmatch(actual[1]) or not CLOCK.fullmatch(sched)
+                or not FLIGHT.fullmatch(fn) or via not in {"", "--"}):
+            continue
+        a, b = names.get(origin), names.get(dest)
+        if not a or not b or a == b:
+            continue
+        if direction == "D" and (a != "CTU" or actual[2] != "起飞"):
+            continue
+        if direction == "A" and (b != "CTU" or actual[2] != "到达"):
+            continue
+        # Avoid assigning a late/early cross-midnight movement to the wrong service date.
+        if abs(int(actual[1][:2]) - int(sched[:2])) >= 10:
+            continue
+        items.append((fn, a, b, actual[1]))
+    return items
+
+
+def ctu_rows(items, rows, index, now):
+    """Corroborate actual movements by exact operating callsign, adjacent leg and airborne time."""
+    from backend.flight_legs import RADAR, distance
+
+    day = (now.date() - timedelta(days=1)).isoformat()
+    flights = defaultdict(list)
+    for row in rows:
+        if row.get("source") in RADAR and row.get("flight_date") == day:
+            flights[row.get("callsign")].append(row)
+    matches = {}
+    for fn, a, b, actual in items:
+        cs = flight_no_to_callsign(fn)
+        path = index.itinerary(cs) or ()
+        if (a, b) not in zip(path, path[1:]) or a not in index.positions or b not in index.positions:
+            continue
+        km = distance(index.positions[a], index.positions[b])
+        event = datetime.fromisoformat(day + "T" + actual).replace(tzinfo=BJT)
+        matches_for_code = []
+        for row in flights.get(cs, []):
+            if (flight_identity(row["flight_no"]) != flight_identity(fn)
+                    or row.get("actual_aircraft") not in AIRCRAFT_TYPES or not row.get("registration")):
+                continue
+            try:
+                at = datetime.fromisoformat(row.get("captured_at", ""))
+            except (ValueError, TypeError):
+                continue
+            if not at.tzinfo or at.astimezone(BJT).date() != event.date():
+                continue
+            delta = at - event if a == "CTU" else event - at
+            if timedelta(0) <= delta <= timedelta(minutes=15, hours=km/520):
+                matches_for_code.append(row)
+        if len(matches_for_code) != 1:
+            continue
+        hit = matches_for_code[0]
+        extra = (dict(dep_time_actual=actual, status="departed") if a == "CTU"
+                 else dict(arr_time_actual=actual, status="landed"))
+        candidate = observed(fn, day, a, b, hit["actual_aircraft"], "airport_ctu", now,
+                             hit["registration"], hit.get("icao_hex", ""),
+                             model_source=hit["source"], radar_captured_at=hit["captured_at"], **extra)
+        # Several codeshares can describe one takeoff. Keep only a unique operating match.
+        matches.setdefault((a, b, actual), {})[fn] = candidate
+    return [next(iter(g.values())) for g in matches.values() if len(g) == 1]
+
+
+# Discovery seeds are numbers only, never treated as routes or proof of service.
+FOCUS = tuple("8L9993 8L9994 PN6391 PN6392 UQ2527 UQ2528 UQ2551 UQ2552 8L9517 8L9518 "
+              "GS7615 GS7616 GS7585 GS7586 HU7655 HU7656 PN6285 PN6286".split())
+
+
+def query_pools(index, airports):
+    """Use standing data for discovery, including flights with no radar record."""
+    carriers = {flight_no_to_callsign(c + "1234")[:-4]: c for c in CARRIERS}
+    groups = [set(), set(), set(), set()]
+    for cs, path in index.routes.items():
+        airline = carriers.get(cs[:3])
+        if not airline or not cs[3:].isdigit() or len(path) < 2 or not airports.issuperset(path):
+            continue
+        fn = airline + cs[3:]
+        if fn in FOCUS or not FLIGHT.fullmatch(fn):
+            continue
+        western = any(a in WEST and b in WEST for a, b in zip(path, path[1:]))
+        if PLATEAU.intersection(path) or western:
+            # Give shorter and infrequently observed regional legs a turn too.
+            group = 0 if PLATEAU.intersection(path) else 1
+        elif len(path) > 2:
+            group = 2
+        elif WEST.intersection(path):
+            group = 3
+        else:
+            continue
+        groups[group].add(fn)
+    return [sorted(g) for g in groups]
+
+
+def queries(now, state, pools):
+    """Bounded rotation with checkpoints. Yesterday, recent gaps and same-day rechecks."""
+    out = []
+    today = now.date()
+    if state.get("day") != today.isoformat():
+        state.update(day=today.isoformat(), focus=0, today=0)
+    state.setdefault("turn", 0)
+    state.setdefault("pos", [0] * 4)
+    # Return a checkpoint per request so a blocked source does not skip the queue.
+    def schedule(fn, age):
+        job = (fn, (today - timedelta(days=age)).isoformat())
+        if not any(job == prev for prev, _ in out):
+            out.append((job, dict(state, pos=state["pos"].copy())))
+
+    if now.hour >= 13 and state["today"] < len(FOCUS) * 2:
+        position = state["today"]
+        if position < len(FOCUS) or now.hour >= 21:
+            state["today"] += 1
+            schedule(FOCUS[position % len(FOCUS)], 0)
+    if state["focus"] < len(FOCUS):
+        start = state["focus"]
+        for fn in FOCUS[start:start+2]:
+            state["focus"] += 1
+            schedule(fn, 1)
+    # At 144 successful runs/day, the weighted rotation visits about 1,000
+    # western numbers. Resume from the previous position even on a new date.
+    cycle = [0, 1, 1, 1, 1, 1, 1, 2, 3]
+    for _ in cycle:
+        if len(out) >= 9:
+            break
+        group = cycle[state["turn"] % len(cycle)]
+        state["turn"] += 1
+        pool = pools[group]
+        if not pool:
+            continue
+        position = state["pos"][group] % len(pool)
+        state["pos"][group] = position + 1
+        schedule(pool[position], 1)
+    backfill = state.get("backfill", 0)
+    state["backfill"] = backfill + 1
+    schedule(FOCUS[backfill % len(FOCUS)], 2 + backfill // len(FOCUS) % 6)
+    return out
+
+
+async def fetch_batch(now, previous, airports, index, aircraft):
+    """Independent, sequential per-host reads. Failures never cancel radar or other boards."""
+    old = previous.get("movement_feed") or {}
+    stats = {}
+    events, board = [], []
+    day = now.date().isoformat()
+    names = airport_names(airports)
+    async def airline(client, state):
+        if not index.routes or not aircraft:
+            raise ValueError("No reference data")
+        tails = tail_index(aircraft)
+        if not tails:
+            raise ValueError("Empty aircraft index")
+        cursor = state.get("cursor", {})
+        plan = queries(now, dict(cursor, pos=list(cursor.get("pos", [0]*4))), query_pools(index, airports))
+        await _response(client, "GET", HNA + ".do")
+        for (fn, target), checkpoint in plan:
+            await asyncio.sleep(2)
+            fresh = await hna_query(client, fn, target, airports, tails, now)
+            state.update(cursor=checkpoint, checked=state["checked"]+1)
+            events.extend(fresh)
+            state["received"] += len(fresh)
+
+    async def taizhou(client, state):
+        # The rolling board removes completed operations shortly after landing.
+        # Page two has future schedules, so always poll the first page.
+        page = 1
+        for direction in ("departure", "arrive"):
+            if direction == "arrive":
+                await asyncio.sleep(2)
+            text = await _response(client, "GET", HYN + direction, params={"keys": "", "page": page})
+            if 'class="timetable_item clearfix"' not in text:
+                raise ValueError("Missing airport board")
+            fresh = hyn_rows(text, direction, names, now)
+            state["checked"] += 1
+            events.extend(fresh)
+            state["received"] += len(fresh)
+        state["page"] = page
+
+    async def chengdu(client, state):
+        if state.get("day") != day:
+            state.update(day=day, D=1, A=1, deferred={})
+        state["matched"] = 0
+        if now.hour == 0 and now.minute < 15:
+            return
+        deferred = dict(state.get("deferred", {}))
+        state["deferred"] = deferred
+        attempted = 0
+        for direction in "DA":
+            # A gateway failure on a particular page must not starve all later pages.
+            retry = next((k for k, due in deferred.items()
+                          if k[0] == direction and due <= now.isoformat()), None)
+            page = int(retry[1:]) if retry else state.get(direction, 1)
+            if not page:
+                continue
+            if attempted:
+                await asyncio.sleep(2)
+            attempted += 1
+            try:
+                text = await _response(client, "GET", CTU, params=dict(t=8, inout=direction,
+                                       date=-1, etime="23:59", page=page))
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in (502, 503, 504) or len(deferred) >= 6:
+                    raise
+                deferred[direction + str(page)] = (now + timedelta(hours=2)).isoformat(timespec="seconds")
+                if not retry:
+                    state[direction] = page + 1
+                continue
+            active = re.search(r'class="plnum active">(\d+)', text)
+            if not active or int(active[1]) != page or datetime.now(BJT).date() != now.date():
+                raise ValueError("Unexpected page")
+            fresh = ctu_board(text, direction, names)
+            board.extend(fresh)
+            state["checked"] += 1
+            state["received"] += len(fresh)
+            more = re.findall(r'&page=(\d+)#nav" class="pl(?:num|pn)', text)
+            if retry:
+                deferred.pop(retry)
+            else:
+                state[direction] = page + 1 if any(int(v) > page for v in more) else 0
+        if attempted and not state["checked"]:
+            raise ValueError("Airport temporarily unavailable")
+
+    async def run(name, operation):
+        state = dict(old.get(name) or {}, checked=0, received=0)
+        stats[name] = state
+        if state.get("retry_at", "") > now.isoformat():
+            return
+        state.pop("retry_at", None)
+        state.pop("error", None)
+        try:
+            async with httpx.AsyncClient(headers=HEADERS, timeout=8, follow_redirects=True) as client:
+                await asyncio.wait_for(operation(client, state), timeout=55)
+            state["failures"] = 0
+            if state["checked"]:
+                state["last_ok"] = now.isoformat(timespec="seconds")
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            state["error"] = f"HTTP {status}" if status else type(exc).__name__
+            state["failures"] = state.get("failures", 0) + 1
+            delay = min(360, 10 * 2 ** min(state["failures"] - 1, 6))
+            if status in (403, 429):
+                delay = max(delay, 360)
+                retry = response.headers.get("Retry-After", "")
+                if retry.isdigit():
+                    delay = max(delay, min(1440, int(retry)//60 + 1))
+            state["retry_at"] = (now + timedelta(minutes=delay)).isoformat(timespec="seconds")
+
+    if airports:
+        await asyncio.gather(run("airline_hna", airline), run("airport_hyn", taizhou),
+                             run("airport_ctu", chengdu))
+    else:
+        stats = dict(old)
+    return events, board, stats
+
+
+def reconcile(now, directory, current, index, batch, retention=30):
+    """Update only affected days. Never synthesize a missing historical snapshot."""
+    from backend.flight_legs import mark_unresolved, apply_evidence, EVIDENCE
+    from backend.services.cloud_git import read_rows, save_rows
+
+    events, board, stats = batch
+    today, yesterday = now.date().isoformat(), (now.date() - timedelta(days=1)).isoformat()
+    grouped = defaultdict(list)
+    for event in events:
+        grouped[event["flight_date"]].append(event)
+    if board:
+        grouped.setdefault(yesterday, [])
+    grouped.setdefault(today, [])
+    changed = Counter()
+    for day, observations in sorted(grouped.items()):
+        path = directory / f"{day}.json"
+        if day == today:
+            rows = current
+        elif (day < today and path.exists() and
+              (retention <= 0 or day >= (now.date() - timedelta(days=retention)).isoformat())):
+            rows = read_rows(path.read_bytes(), day)
+        else:
+            continue
+        if day == yesterday and board:
+            ctu = ctu_rows(board, rows, index, now)
+            observations.extend(ctu)
+            stats["airport_ctu"]["matched"] = len(ctu)
+        updated = apply_evidence(mark_unresolved(rows, index), observations)
+        if rows == updated:
+            continue
+        for i, row in enumerate(updated):
+            if row.get("source") in EVIDENCE and (i >= len(rows) or rows[i] != row):
+                changed[row["source"]] += 1
+        if day == today:
+            current = updated
+        else:
+            save_rows(path, sorted(updated, key=lambda r: (r["flight_no"], r.get("origin", ""))))
+    for source, state in stats.items():
+        state["written"] = changed[source]
+    return current, stats

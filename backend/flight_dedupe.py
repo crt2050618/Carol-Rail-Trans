@@ -1,6 +1,7 @@
 """Shared comparison for daily snapshots, Pages and local cleanup."""
 from backend.aviation_ref import flight_identity, normalize_flight_no
 from backend.database import SOURCE_PRIORITY
+from backend.flight_legs import EVIDENCE, PENDING, RADAR, remember
 
 
 def leg_key(row, day=""):
@@ -14,6 +15,7 @@ def leg_key(row, day=""):
 
 def rank(row):
     return (SOURCE_PRIORITY.get(row.get("source"), 2),
+            row.get("status") == PENDING,
             row.get("actual_aircraft") not in (None, "", "UNKNOWN"),
             bool(row.get("registration")),
             row.get("captured_at") or row.get("updated_at") or "",
@@ -28,6 +30,11 @@ def combine(group):
     best["flight_no"] = min(names, key=lambda n: (n != normalize_flight_no(n), len(n), n))
     for other in ordered[1:]:
         if other.get("source") == "demo":
+            continue
+        if best.get("source") in EVIDENCE and other.get("source") in RADAR:
+            best = remember(best, other)
+            continue
+        if best.get("status") == PENDING or other.get("status") == PENDING:
             continue
         for field in ("dep_time_sched", "arr_time_sched", "scheduled_aircraft", "notes"):
             if not best.get(field) and other.get(field):

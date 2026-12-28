@@ -114,7 +114,7 @@ async def backfill_local_routes(db_path: Path = DB_PATH) -> dict[str, int]:
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT id, flight_no, callsign, flight_date, origin, destination, airline_iata, airline_name FROM flight_records WHERE source != 'demo'"
+                "SELECT id, flight_no, callsign, flight_date, origin, destination, airline_iata, airline_name FROM flight_records WHERE source != 'demo' AND status != 'route_pending'"
             ).fetchall()
         ]
         for r in rows:
@@ -142,7 +142,7 @@ async def backfill_local_routes(db_path: Path = DB_PATH) -> dict[str, int]:
                 (new_fn, r["flight_date"], ori, r["id"]),
             ).fetchone()
             if dup:
-                conn.execute("DELETE FROM flight_records WHERE id=?", (r["id"],))
+                continue  # A route guess must not discard a second observation.
             else:
                 conn.execute(
                     """
@@ -171,7 +171,7 @@ def _export_local_real_flights_to_cloud_files(
                    COALESCE(fl.icao_hex, '') AS icao_hex
             FROM flight_records f
             LEFT JOIN aircraft_fleet fl ON f.registration != '' AND f.registration = fl.registration
-            WHERE f.source != 'demo'
+            WHERE f.source != 'demo' AND f.status != 'route_pending'
         """
         params: list[Any] = []
         if cutoff_str:
@@ -210,12 +210,14 @@ def _export_local_real_flights_to_cloud_files(
             dst = (r.get("destination") or "").upper()
             key = (fn, ori)
             ex = by_key.get(key)
+            if ex and ex.get("status") == "route_pending":
+                continue
             if automatic:
                 if ex or (not ori and fn in known) or (ori and dst and leg_key(r) in known_routes):
                     continue
                 unknown = by_key.get((fn, ""))
                 if unknown:
-                    if (legs[fn] == 1 and dst and unknown.get("destination") in ("", None, dst)
+                    if (unknown.get("status") != "route_pending" and legs[fn] == 1 and dst and unknown.get("destination") in ("", None, dst)
                             and unknown.get("source") == r["source"]
                             and unknown.get("actual_aircraft") == r["actual_aircraft"]
                             and normalize_registration(unknown.get("registration")) == r["registration"]):
@@ -315,14 +317,16 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                 files_read += 1
                 if automatic:
                     local = {(r[0], r[1]): tuple(r[2:]) for r in conn.execute(
-                        "SELECT flight_no,origin,destination,actual_aircraft,registration,source "
+                        "SELECT flight_no,origin,destination,actual_aircraft,registration,source,status,dep_time_actual,arr_time_actual "
                         "FROM flight_records WHERE flight_date=?", (p.stem,))}
                 for row in rows:
                     if automatic:
-                        key = (row["flight_no"], row.get("origin", ""))
+                        key = (normalize_flight_no(row["flight_no"]), row.get("origin", ""))
                         prev = local.get(key)
                         if prev and prev == (row.get("destination", ""), row.get("actual_aircraft", ""),
-                                             normalize_registration(row.get("registration")), row.get("source")):
+                                             normalize_registration(row.get("registration")), row.get("source"),
+                                             row.get("status") or "landed", row.get("dep_time_actual", ""),
+                                             row.get("arr_time_actual", "")):
                             skipped += 1
                             continue
                     reg = (row.get("registration") or "").strip()
@@ -349,7 +353,11 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                             "destination": row.get("destination", ""),
                             "actual_aircraft": row.get("actual_aircraft", ""),
                             "registration": reg,
-                            "status": "landed",
+                            "status": row.get("status") or "landed",
+                            "dep_time_sched": row.get("dep_time_sched", ""),
+                            "arr_time_sched": row.get("arr_time_sched", ""),
+                            "dep_time_actual": row.get("dep_time_actual", ""),
+                            "arr_time_actual": row.get("arr_time_actual", ""),
                             "source": row.get("source") or "adsb_lol",
                             "confidence": 0.95,
                             "notes": f"GitHub 云端 24h 抓拍 ({row.get('captured_at', '')})",

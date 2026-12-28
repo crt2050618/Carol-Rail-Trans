@@ -36,7 +36,7 @@ def api_popular_flights(include_demo: bool = Query(True)) -> dict[str, Any]:
 @router.get("/export/csv")
 def api_export_csv(include_demo: bool = Query(True)) -> StreamingResponse:
     with get_conn(DB_PATH) as conn:
-        sql = "SELECT flight_date, flight_no, airline_name, origin, destination, scheduled_aircraft, actual_aircraft, registration, is_widebody, source, notes FROM flight_records"
+        sql = "SELECT flight_date, flight_no, airline_name, origin, destination, scheduled_aircraft, actual_aircraft, registration, is_widebody, source, notes FROM flight_observations"
         if not include_demo:
             sql += " WHERE source != 'demo'"
         sql += " ORDER BY flight_date DESC, flight_no ASC"

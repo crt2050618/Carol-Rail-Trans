@@ -344,6 +344,10 @@ async def run_regional_radar_sweep(
             existing = unique_planes[cs]
             if keep_all:
                 plane_zone_keep_all[cs] = True
+            if any(existing.get(k) and ac.get(k) and existing[k] != ac[k]
+                   for k in ("hex", "registration", "aircraft_icao")):
+                # A second aircraft can already be flying the next leg under this callsign.
+                return
             if not existing.get("registration") and ac.get("registration"):
                 existing["registration"] = ac["registration"]
             if not existing.get("hex") and ac.get("hex"):
@@ -380,6 +384,8 @@ async def run_regional_radar_sweep(
                 "airline_name": "",
                 "found": True,
             }
+            continue
+        if vrs_index.ambiguous(cs):
             continue
         if cs in cached_routes:
             resolved_routes[cs] = cached_routes[cs]
@@ -479,7 +485,7 @@ async def run_regional_radar_sweep(
                 "destination": destination,
                 "actual_aircraft": ac_code,
                 "registration": reg,
-                "status": "active",
+                "status": "route_pending" if vrs_index.ambiguous(cs) else "active",
                 "source": src,
                 "confidence": 0.95 if src != "opensky" else 0.85,
                 "notes": f"四源雷达捕获[{src}] (高度 {ac.get('alt_baro', '-')} ft, 地速 {ac.get('ground_speed', '-')} kt)",

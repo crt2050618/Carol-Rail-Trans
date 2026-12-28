@@ -31,8 +31,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: data/vrs_cache/archive
-          key: archive-v1-${{ steps.date.outputs.day }}
-          restore-keys: archive-v1-
+          key: archive-v2-${{ steps.date.outputs.day }}
+          restore-keys: archive-v2-
       - run: pip install --quiet httpx
       - run: python -u archive_collect.py
       - name: Publish only daily results

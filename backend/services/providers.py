@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from abc import ABC, abstractmethod
 from datetime import date
+from functools import lru_cache
 from typing import Any
 
 import httpx
@@ -31,6 +32,27 @@ CHINA_FLEET_TYPE_BATCHES: list[list[str]] = [
     ["A359", "A35K", "A333", "A332", "A339", "B789", "B788", "B78X", "B77W", "B772", "B748", "B744", "A388"],
     ["B77L", "B763", "B752", "B74Y", "A306", "A310", "B734", "B733"],
 ]
+
+
+@lru_cache(maxsize=1)
+def _through_callsigns(path, modified):
+    """Small disk-cache guard for isolated watchlist/interactive lookups."""
+    import csv
+    with path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
+        rows = csv.reader(stream)
+        header = next(rows)
+        cs, route = header.index("Callsign"), header.index("AirportCodes")
+        return frozenset(row[cs].strip().upper() for row in rows
+                         if len(row) > max(cs, route) and row[route].count("-") > 1)
+
+
+def _known_through(callsign):
+    from backend.config import DATA_DIR
+    path = DATA_DIR / "vrs_cache" / "routes.csv"
+    try:
+        return callsign in _through_callsigns(path, path.stat().st_mtime_ns)
+    except (OSError, ValueError, StopIteration):
+        return False
 
 
 class AdsbDbProvider:
@@ -74,6 +96,8 @@ class AdsbDbProvider:
     async def lookup_callsign_route(self, callsign: str, timeout: float = 8.0) -> dict[str, Any] | None:
         cs = (callsign or "").strip().upper()
         if not cs:
+            return None
+        if await asyncio.to_thread(_known_through, cs):
             return None
         url = f"{self.BASE_URL}/callsign/{cs}"
         try:
@@ -338,7 +362,7 @@ class AdsbLolProvider:
 
 
 class VrsBulkRouteIndex:
-    """Free 630k+ global/Chinese callsign->(origin, dest) route resolver backed by vrs-standing-data.adsb.lol."""
+    """Standing itineraries are hints. Only a two-stop list represents a single leg."""
 
     ROUTES_URL = "https://vrs-standing-data.adsb.lol/routes.csv"
     AIRPORTS_URL = "https://vrs-standing-data.adsb.lol/airports.csv"
@@ -348,7 +372,8 @@ class VrsBulkRouteIndex:
         from backend.config import DATA_DIR
 
         self.cache_dir = Path(cache_dir) if cache_dir else DATA_DIR / "vrs_cache"
-        self.routes: dict[str, tuple[str, str]] = {}
+        self.routes: dict[str, tuple[str, ...]] = {}
+        self.positions: dict[str, tuple[float, float, float]] = {}
         self.icao_to_iata: dict[str, str] = {}
 
     async def load(self, max_age_hours: int = 24, timeout: float = 25.0) -> int:
@@ -388,6 +413,12 @@ class VrsBulkRouteIndex:
                     ia = (row.get("IATA") or "").strip().upper()
                     if ic and ia:
                         self.icao_to_iata[ic] = ia
+                    if ic or ia:
+                        try:
+                            self.positions[ia or ic] = (float(row["Latitude"]), float(row["Longitude"]),
+                                                        float(row["AltitudeFeet"]))
+                        except (KeyError, TypeError, ValueError):
+                            continue
             except Exception:
                 pass
 
@@ -398,17 +429,29 @@ class VrsBulkRouteIndex:
                     cs = (row.get("Callsign") or "").strip().upper()
                     codes = (row.get("AirportCodes") or "").strip().upper()
                     if cs and codes and "-" in codes:
-                        parts = [p for p in codes.split("-") if len(p) in (3, 4)]
-                        if len(parts) >= 2:
-                            o = self.icao_to_iata.get(parts[0], parts[0])
-                            d = self.icao_to_iata.get(parts[-1], parts[-1])
-                            self.routes[cs] = (o, d)
+                        # Do not filter an unknown stop out of the middle of a route.
+                        parts = tuple(self.icao_to_iata.get(p, p) for p in codes.split("-"))
+                        if any(len(p) not in (3, 4) or not p.isalnum() for p in parts):
+                            parts = ()
+                        if cs in self.routes and self.routes[cs] != parts:
+                            parts = ()  # conflicting itineraries are ambiguous too
+                        self.routes[cs] = parts
             except Exception:
                 pass
         return len(self.routes)
 
-    def lookup(self, callsign: str) -> tuple[str, str] | None:
+    def itinerary(self, callsign: str) -> tuple[str, ...] | None:
         return self.routes.get((callsign or "").strip().upper())
+
+    def ambiguous(self, callsign: str) -> bool:
+        route = self.itinerary(callsign)
+        return route is not None and (len(route) != 2 or route[0] == route[1])
+
+    def lookup(self, callsign: str) -> tuple[str, str] | None:
+        route = self.itinerary(callsign)
+        if route and len(route) == 2 and route[0] != route[1]:
+            return route
+        return None
 
 
 class Tar1090AircraftIndex:

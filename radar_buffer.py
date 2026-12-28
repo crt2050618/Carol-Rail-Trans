@@ -15,7 +15,7 @@ from backend.services.cloud_git import read_rows, save_rows
 
 URL = "https://aeropattern-radar.cloud-auth-worker.workers.dev"
 BJT = timezone(timedelta(hours=8))
-AUTO = {"airport_tpe", "adsb_lol", "adsb_fi", "opensky", "airplanes_live"}
+AUTO = {"airline_hna", "airport_hyn", "airport_ctu", "adsb_trace", "airport_tpe", "adsb_lol", "adsb_fi", "opensky", "airplanes_live"}
 
 
 def mainland_airports(path):
@@ -31,7 +31,7 @@ def automatic_counts(rows, airports):
         return {}
     domestic = international = 0
     for r in rows:
-        if (r.get("source") not in AUTO or not r.get("origin") or not r.get("destination")
+        if (r.get("status") == "route_pending" or r.get("source") not in AUTO or not r.get("origin") or not r.get("destination")
                 or r.get("actual_aircraft") in (None, "", "UNKNOWN")):
             continue
         endpoints = int(r["origin"] in airports) + int(r["destination"] in airports)
@@ -92,6 +92,7 @@ async def download(now, previous):
 def replay(samples, directory, today, current, vrs, airports, cache):
     """Fill holes only. Never replace a live or manually verified aircraft."""
     days = {today: current}
+    known_numbers = {today: {key.partition("|")[0] for key in current}}
     changed = set()
     added = routed = 0
     for ts, rows, source in sorted(samples, key=lambda x: x[0], reverse=True):
@@ -104,29 +105,36 @@ def replay(samples, directory, today, current, vrs, airports, cache):
             if (not is_valid_commercial_callsign(cs) or not re.fullmatch("[A-Z0-9]{2,4}", ac)
                     or not re.fullmatch("[0-9a-fA-F]{6}", hx) or not re.fullmatch("[A-Z0-9-]{0,12}", reg)):
                 continue
-            hit = vrs.lookup(cs)
-            known = cache.get(cs, {})
-            if not hit and known.get("found"):
-                hit = (known.get("origin"), known.get("destination"))
-            if not hit:
-                continue
-            origin, dest = hit
-            if not origin or not dest or (origin not in airports and dest not in airports):
-                continue
+            pending = hasattr(vrs, "ambiguous") and vrs.ambiguous(cs)
+            if pending:
+                if not airports.intersection(vrs.itinerary(cs) or ()):
+                    continue
+                origin = dest = ""  # no positions, never use a cached outer route
+            else:
+                hit = vrs.lookup(cs)
+                known = cache.get(cs, {})
+                if not hit and known.get("found"):
+                    hit = (known.get("origin"), known.get("destination"))
+                if not hit:
+                    continue
+                origin, dest = hit
+                if not origin or not dest or (origin not in airports and dest not in airports):
+                    continue
             if day not in days:
                 path = directory / f"{day}.json"
                 old = read_rows(path.read_bytes(), day) if path.exists() else []
                 days[day] = {f"{r['flight_no']}|{r.get('origin', '')}": r for r in old}
+                known_numbers[day] = {r["flight_no"] for r in old}
                 if len(days[day]) != len(old):
                     raise ValueError("Duplicate snapshot keys")
             records = days[day]
             fn = normalize_flight_no(cs)
             key = f"{fn}|{origin}"
-            if key in records:
+            if key in records or (pending and fn in known_numbers[day]):
                 continue
             unknown = records.get(f"{fn}|")
             if unknown:
-                if (unknown.get("callsign") != cs or unknown.get("source") not in AUTO
+                if (unknown.get("status") == "route_pending" or unknown.get("callsign") != cs or unknown.get("source") not in AUTO
                         or unknown.get("destination") not in ("", None, dest)):
                     continue
                 records.pop(f"{fn}|")
@@ -140,6 +148,9 @@ def replay(samples, directory, today, current, vrs, airports, cache):
                                     actual_aircraft=normalize_aircraft_code(ac), registration=reg,
                                     icao_hex=hx.upper(), source=source,
                                     captured_at=when.isoformat(timespec="seconds"))
+                if pending:
+                    records[key]["status"] = "route_pending"
+                known_numbers[day].add(fn)
                 added += 1
             changed.add(day)
     for day in changed - {today}:

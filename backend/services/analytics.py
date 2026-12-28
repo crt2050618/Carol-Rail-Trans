@@ -88,8 +88,9 @@ def score_leg(records):
     rows = [r for r in records if r.get("actual_aircraft") not in (None, "", "UNKNOWN")]
     sample = len({r["flight_date"] for r in rows})
     total = len(rows)
-    if sample < MIN_RATING_DAYS:
-        return dict(score=None, grade="", label="样本不足", sample_days=sample,
+    unrouted = any("origin" in r and (not r["origin"] or not r.get("destination")) for r in rows)
+    if unrouted or sample < MIN_RATING_DAYS:
+        return dict(score=None, grade="", label="航段待核" if unrouted else "样本不足", sample_days=sample,
                     change={"detected": False, "severity": "none", "message": ""})
     planned = [r for r in rows if r.get("scheduled_aircraft") not in ("", None, "UNKNOWN")]
     swap_rate = percentage(sum(r["scheduled_aircraft"] != r["actual_aircraft"] for r in planned),
@@ -169,7 +170,7 @@ def analyze_flight_pattern(
             SELECT f.*,
                    fl.cabin_layout, fl.has_wifi, fl.age_years,
                    fl.livery_name, fl.is_special_livery, fl.notes AS fleet_notes, fl.icao_hex
-            FROM flight_records f
+            FROM flight_observations f
             LEFT JOIN aircraft_fleet fl ON f.registration != '' AND f.registration = fl.registration
             WHERE f.flight_no = ? AND f.flight_date BETWEEN ? AND ?
         """
@@ -331,7 +332,9 @@ def analyze_flight_pattern(
         verdict_parts.append(f"机型统计仅含 {len(known)} 条已知机型记录。")
     if swap_rate is not None:
         verdict_parts.append(f"计划与实际机型不一致的比例为 {swap_rate}%。")
-    if raw_score is None:
+    if not origin_code or not dest_code:
+        verdict_parts = [f"已记录 {total} 条飞机观测，具体航段待核实，不计入航线对比和稳定度评分。"]
+    elif raw_score is None:
         verdict_parts.append("样本不足，暂不评级。")
     if change_point["detected"]:
         verdict_parts.append(change_point["message"])
@@ -439,7 +442,7 @@ def compare_route(
             params = [*ori_list, *dst_list, cutoff]
         sql = f"""
             SELECT DISTINCT flight_no, origin, destination, dep_time_sched
-            FROM flight_records
+            FROM flight_observations
             WHERE {cond} AND flight_date BETWEEN ? AND ?
         """
         params.append(today.isoformat())
@@ -530,7 +533,7 @@ def analyze_registration(
             "SELECT * FROM aircraft_fleet WHERE registration = ?", (reg,)
         ).fetchone()
         sql = """
-            SELECT * FROM flight_records
+            SELECT * FROM flight_observations
             WHERE registration = ? AND flight_date >= ?
         """
         params: list[Any] = [reg, cutoff]
@@ -587,7 +590,7 @@ def list_popular_flights(include_demo: bool = True, db_path: Path = DB_PATH) -> 
                    SUM(CASE WHEN is_widebody = 1 THEN 1 ELSE 0 END) AS wb_cnt,
                    MAX(flight_date) AS latest_date,
                    SUM(CASE WHEN source = 'demo' THEN 1 ELSE 0 END) AS demo_cnt
-            FROM flight_records
+            FROM flight_observations
             {where}
             GROUP BY flight_no
             ORDER BY CASE
@@ -632,7 +635,7 @@ def list_popular_routes(include_demo: bool = True, db_path: Path = DB_PATH) -> l
                    COUNT(DISTINCT flight_no) AS flight_cnt,
                    COUNT(*) AS record_cnt,
                    SUM(CASE WHEN is_widebody = 1 THEN 1 ELSE 0 END) AS wb_cnt
-            FROM flight_records
+            FROM flight_observations
             {where}
             GROUP BY origin, destination
             ORDER BY CASE
@@ -664,8 +667,8 @@ def list_special_liveries(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
         rows = conn.execute(
             """
             SELECT fl.*,
-                   (SELECT COUNT(*) FROM flight_records fr WHERE fr.registration = fl.registration) AS record_count,
-                   (SELECT MAX(flight_date) FROM flight_records fr WHERE fr.registration = fl.registration) AS last_flight_date
+                   (SELECT COUNT(*) FROM flight_observations fr WHERE fr.registration = fl.registration) AS record_count,
+                   (SELECT MAX(flight_date) FROM flight_observations fr WHERE fr.registration = fl.registration) AS last_flight_date
             FROM aircraft_fleet fl
             WHERE fl.is_special_livery = 1
             ORDER BY fl.aircraft_icao, fl.registration

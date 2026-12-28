@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 import airport_feed
+import movement_feed
+from backend.flight_legs import PENDING, EVIDENCE, conflicts, remember
 import radar_buffer
 from backend.services.cloud_git import read_rows
 from backend.aviation_ref import (
@@ -139,16 +141,21 @@ async def run_cloud_collection() -> dict[str, Any]:
         ori = (rec.get("origin") or "").upper()
         dst = (rec.get("destination") or "").upper()
 
+        ambiguous = vrs_index.ambiguous(rec.get("callsign", ""))
+        if ambiguous:
+            ori = dst = ""
         key_with_ori = f"{fn}|{ori}"
-        key_empty = f"{fn}|"
         existing = by_key.get(key_with_ori)
-        if not existing and ori and key_empty in by_key:
-            existing = by_key.pop(key_empty)
-        if not existing and not ori:
-            for k, v in by_key.items():
-                if k.startswith(f"{fn}|"):
-                    existing = v
-                    break
+        if (existing and existing.get("source") == "airport_hyn" and not existing.get("registration")
+                and rec.get("registration") and dst == existing["destination"]
+                and rec.get("callsign") == existing["callsign"] and rec.get("actual_aircraft") == existing["actual_aircraft"]):
+            by_key[key_with_ori] = dict(existing, registration=rec["registration"], icao_hex=rec.get("icao_hex", ""),
+                                        registration_source=rec.get("source"))
+            return "updated"
+        # Never let a sighting without a leg update an arbitrary segment.
+        if existing and (existing.get("source") in EVIDENCE or
+                         (existing.get("status") == PENDING and not ambiguous)):
+            return "skipped"
 
         merged_ori = ori or (existing or {}).get("origin", "")
         merged_dst = dst or (existing or {}).get("destination", "")
@@ -163,6 +170,8 @@ async def run_cloud_collection() -> dict[str, Any]:
                                                 destination=existing.get("destination") or dst)
             return "updated"
 
+        different = existing and conflicts(existing, rec)
+        same = existing if existing and not different else {}
         merged = {
             "flight_no": fn,
             "callsign": (rec.get("callsign") or (existing or {}).get("callsign") or "").upper(),
@@ -172,11 +181,17 @@ async def run_cloud_collection() -> dict[str, Any]:
             "origin": merged_ori,
             "destination": merged_dst,
             "actual_aircraft": rec.get("actual_aircraft") or (existing or {}).get("actual_aircraft") or "UNKNOWN",
-            "registration": rec.get("registration") or (existing or {}).get("registration", ""),
-            "icao_hex": (rec.get("icao_hex") or (existing or {}).get("icao_hex") or "").upper(),
+            "registration": rec.get("registration") or same.get("registration", ""),
+            "icao_hex": (rec.get("icao_hex") or same.get("icao_hex") or "").upper(),
             "source": chosen_src or "adsb_lol",
             "captured_at": now_bjt.isoformat(timespec="seconds"),
         }
+        if ambiguous:
+            merged["status"] = PENDING
+        if different:
+            merged = remember(merged, existing)
+        elif same.get("prior_observations"):
+            merged["prior_observations"] = same["prior_observations"]
         st = "updated" if existing else "inserted"
         by_key[f"{fn}|{merged_ori}"] = merged
         return st
@@ -184,6 +199,7 @@ async def run_cloud_collection() -> dict[str, Any]:
     # 1. Watchlist targeted probes
     radar = CompositeLiveRadarService()
     watch_hits = 0
+    watch_candidates = []
     for item in watchlist:
         try:
             if item.get("watch_type") == "registration":
@@ -199,7 +215,7 @@ async def run_cloud_collection() -> dict[str, Any]:
                 watch_hits += 1
                 if res.get("live") and res["live"].get("hex"):
                     cand["icao_hex"] = res["live"]["hex"]
-                _merge_record(cand)
+                watch_candidates.append(cand)
         except Exception:
             continue
 
@@ -257,6 +273,10 @@ async def run_cloud_collection() -> dict[str, Any]:
         pass
 
     airports = radar_buffer.mainland_airports(vrs_index.cache_dir / "airports.csv")
+    movement_task = asyncio.create_task(movement_feed.fetch_batch(
+        now_bjt, previous, airports, vrs_index, tar1090_index.aircraft))
+    for cand in watch_candidates:
+        _merge_record(cand)
     unique_planes: dict[str, dict[str, Any]] = {}
     plane_keep_all: dict[str, bool] = {}
     zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
@@ -270,7 +290,7 @@ async def run_cloud_collection() -> dict[str, Any]:
             return
         if require_cn and not is_china_related(cs, ac.get("registration", ""), icao_hex=ac.get("hex", "")):
             # Foreign airlines can also be flying into or out of a mainland airport.
-            hit = vrs_index.lookup(cs)
+            hit = vrs_index.itinerary(cs)
             if not hit or not airports.intersection(hit):
                 return
         if not ac_type or ac_type == "UNKNOWN":
@@ -285,6 +305,10 @@ async def run_cloud_collection() -> dict[str, Any]:
             existing = unique_planes[cs]
             if keep_all:
                 plane_keep_all[cs] = True
+            if any(existing.get(k) and ac.get(k) and existing[k] != ac[k]
+                   for k in ("hex", "registration", "aircraft_icao")):
+                # A second aircraft can already be flying the next leg under this callsign.
+                return
             if not existing.get("registration") and ac.get("registration"):
                 existing["registration"] = ac["registration"]
             if not existing.get("hex") and ac.get("hex"):
@@ -306,6 +330,8 @@ async def run_cloud_collection() -> dict[str, Any]:
     backfilled = 0
     for k in list(by_key.keys()):
         row = by_key[k]
+        if row.get("status") == PENDING:
+            continue
         if not row.get("origin") or not row.get("destination"):
             hit = vrs_index.lookup(row.get("callsign", ""))
             if hit:
@@ -346,6 +372,8 @@ async def run_cloud_collection() -> dict[str, Any]:
                 "airline_name": "",
                 "found": True,
             }
+            continue
+        if vrs_index.ambiguous(cs):
             continue
         if cs in route_cache and (route_cache[cs].get("found")
                                   or route_cache[cs].get("updated_at") == today_str):
@@ -442,8 +470,17 @@ async def run_cloud_collection() -> dict[str, Any]:
     airport_rows = await airport_feed.fetch(now_bjt, airports)
     airport_added = airport_feed.fill(by_key, airport_rows)
     buffer_stats.update(tpe_completed=len(airport_rows), tpe_added=airport_added)
-    sorted_rows = sorted(deduplicate(by_key.values()), key=lambda r: (r["flight_no"], r.get("origin", "")))
-    today_with_route = sum(1 for r in sorted_rows if r.get("origin") and r.get("destination"))
+    try:
+        batch = await movement_task
+    except Exception as exc:
+        print(f"::warning::Movement boards unavailable: {type(exc).__name__}")
+        batch = ([], [], previous.get("movement_feed", {}))
+    reconciled, movements = movement_feed.reconcile(
+        now_bjt, FLIGHTS_DIR, list(by_key.values()), vrs_index, batch, retention_days)
+    print("[Movements]", {k: (s.get("checked"), s.get("written"), s.get("error")) for k, s in movements.items()})
+    sorted_rows = sorted(deduplicate(reconciled), key=lambda r: (r["flight_no"], r.get("origin", "")))
+    today_with_route = sum(1 for r in sorted_rows if r.get("status") != PENDING
+                           and r.get("origin") and r.get("destination"))
     china_flights_today = sum(
         1
         for r in sorted_rows
@@ -456,7 +493,7 @@ async def run_cloud_collection() -> dict[str, Any]:
         )
     )
     if not (kept_count or watch_hits or buffer_stats.get("regional_recheck_hits") or airport_added
-            or buffer_stats.get("buffer_added")):
+            or buffer_stats.get("buffer_added") or any(v.get("written") for v in movements.values())):
         raise RuntimeError("No live aircraft or recovered flights. Retaining previous snapshot timestamp.")
     _save_compact_flight_array(daily_path, sorted_rows)
     _save_json(ROUTE_CACHE_PATH, route_cache)
@@ -467,6 +504,8 @@ async def run_cloud_collection() -> dict[str, Any]:
     status = {
         **buffer_stats,
         **radar_buffer.automatic_counts(sorted_rows, airports),
+        "movement_feed": movements,
+        "pending_route_observations": sum(r.get("status") == PENDING for r in sorted_rows),
         "trigger": os.environ.get("GITHUB_EVENT_NAME", "local"),
         "last_run_bjt": now_bjt.isoformat(timespec="seconds"),
         "today_date": today_str,
@@ -495,6 +534,9 @@ async def run_cloud_collection() -> dict[str, Any]:
     received.update(airport_tpe=len(airport_rows), buffer=len(samples))
     status["radar_health"] = health(now_bjt, previous, received, sorted_rows, buffer_stats,
                                     _load_json(CLOUD_DIR / "coverage.json", {}))
+    for source, state in movements.items():
+        if state.get("failures", 0) >= 3:
+            status["radar_health"]["alerts"].append(f"{source} unavailable: {state.get('error')}")
     for alert in status["radar_health"]["alerts"]:
         print(f"::warning::{alert}")
     _save_json(STATUS_PATH, status)

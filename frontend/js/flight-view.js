@@ -75,7 +75,8 @@ window.AeroView = (() => {
       const tabs = el("div", "av-legs");
       tabs.setAttribute("aria-label","切换航段");
       for (const option of d.legs) {
-        const name = (option.origin || "?") + " → " + (option.destination || "?");
+        const name = option.origin && option.destination
+          ? option.origin + " → " + option.destination : "航段待核";
         const b = control(name, name + " · " + option.count + " 条记录", () => onLeg(leg(option)));
         b.setAttribute("aria-pressed",String(legKey(option) === legKey(d)));
         tabs.append(b);
@@ -90,7 +91,9 @@ window.AeroView = (() => {
     }
     const arc = el("div","av-arc");
     arc.innerHTML = '<svg viewBox="0 0 200 54" aria-hidden="true" fill="currentColor"><path d="M6 44Q100 -16 194 44" stroke="currentColor" stroke-width="1.8" stroke-dasharray="4 5" fill="none"/><circle cx="6" cy="44" r="3.5"/><circle cx="194" cy="44" r="3.5"/><path d="M82 9L86 9 91 12 100 12 93 1 97 1 109 12Q123 12 123 15Q123 18 109 18L97 29 93 29 100 18 91 18 86 21 82 21 86 15Z"/></svg>';
-    route.append(airport(d.origin,d.from),arc,airport(d.destination,d.to));
+    const pending = !d.origin || !d.destination;
+    if (pending) route.append(el("strong", "", "航段待核实"));
+    else route.append(airport(d.origin,d.from),arc,airport(d.destination,d.to));
     const info = hero.querySelector(".av-flight");
     info.prepend(route);
     const meta = el("div","av-meta");
@@ -144,7 +147,9 @@ window.AeroView = (() => {
     const level = d.sample<7 ? "样本不足" : d.sample<14 ? "初步参考" : "样本较多";
     takeaway.append(el("strong",d.sample<14 ? "limited" : "",level+" · "+d.sample+" 天"),
       el("span","",d.sample ? "近 "+d.days+" 天，"+d.model+" 占已知机型的 "+d.ratio+"%，宽体率 "+d.wb+"%。" : "本航段暂无可核实机型。"));
-    const note = el("div","av-note","空白表示未采集，不代表停飞。"+(d.sample<7 ? "至少 7 个有效日期才评分。" : "稳定度描述已记录的机型一致性。"));
+    const note = el("div","av-note",pending
+      ? "已识别执飞飞机，起降机场尚未核实。这些观测不计入航线对比和稳定度评分。"
+      : "空白表示未采集，不代表停飞。"+(d.sample<7 ? "至少 7 个有效日期才评分。" : "稳定度描述已记录的机型一致性。"));
     hero.append(calendar,takeaway,note);
     draw();
     photo();

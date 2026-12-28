@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from backend.flight_legs import EVIDENCE, visible_rows
 from backend.flight_dedupe import deduplicate
 import re
 import shutil
@@ -109,6 +110,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
 
     daily_files = sorted(flights_dir.glob("*.json")) if flights_dir.exists() else []
     records_compact: list[list[Any]] = []
+    leg_sources = {}
     samples = defaultdict(list)
     dates_included: list[str] = []
     unique_flights: set[str] = set()
@@ -124,7 +126,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError(f"Invalid snapshot {p.name}, refusing to publish partial data")
         dates_included.append(p.stem)
-        for r in deduplicate((r for r in rows if isinstance(r, dict)), p.stem):
+        for r in visible_rows(deduplicate(rows, p.stem), p.stem):
             fn = (r.get("flight_no") or "").strip().upper()
             fdate = (r.get("flight_date") or p.stem).strip()[:10]
             if r.get("source") == "demo":
@@ -142,8 +144,10 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
             wb = int(info["is_widebody"])
 
             # Compact tuple: [flight_no, flight_date, origin, dest, aircraft, reg, airline_iata, is_widebody]
+            if r.get("source") in EVIDENCE:
+                leg_sources[len(records_compact)] = r["source"]
             records_compact.append([fn, fdate, ori, dst, ac, reg, airline, wb])
-            if ac != "UNKNOWN":
+            if ori and dst and ac != "UNKNOWN":
                 plan = r.get("scheduled_aircraft")
                 samples[f"{fn}|{ori}|{dst}"].append({
                     "actual_aircraft": ac, "flight_date": fdate, "wb": wb, "reg": reg,
@@ -243,6 +247,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
         "aircraft_ref": aircraft_ref,
         "fleet": fleet_map,
         "records": records_compact,
+        "leg_sources": leg_sources,
     }
 
     if not records_compact:

@@ -26,6 +26,10 @@ window.AeroUI = (() => {
     const map = {
       demo: ["示例演示", "badge-demo"],
       adsb_lol: ["实时雷达", "badge-real"],
+      airline_hna: ["航司动态", "badge-real"],
+      airport_ctu: ["双流机场与雷达", "badge-real"],
+      airport_hyn: ["台州机场", "badge-real"],
+      adsb_trace: ["归档轨迹", "badge-real"],
       opensky: ["OpenSky", "badge-real"],
       manual_import: ["手动导入", "badge-info"],
       ai_vision_import: ["AI 识图", "badge-info"],

@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from backend.database import SOURCE_PRIORITY
+from backend.flight_legs import EVIDENCE, PENDING, RADAR, conflicts, remember
 from backend.services.collector import is_china_related
 
 STATUS = "cloud_data/latest_status.json"
@@ -36,7 +37,7 @@ def read_rows(raw, day):
 def merge_rows(*groups):
     """Union exact daily keys. Prefer authoritative observations, then newer ones."""
     def rank(r):
-        return SOURCE_PRIORITY.get(r.get("source"), 2), r.get("captured_at") or ""
+        return SOURCE_PRIORITY.get(r.get("source"), 2), r.get("status") == PENDING, r.get("captured_at") or ""
 
     records = {}
     for rows in groups:
@@ -50,6 +51,13 @@ def merge_rows(*groups):
         for other in candidates[1:]:
             if other.get("source") == "demo" and best.get("source") != "demo":
                 continue
+            if (conflicts(best, other) or (best.get("status") == PENDING) != (other.get("status") == PENDING)):
+                if (best.get("source") in EVIDENCE or best.get("status") == PENDING
+                        or other.get("source") in EVIDENCE):
+                    best = remember(best, other)
+                continue
+            if best.get("source") in EVIDENCE and other.get("source") in RADAR:
+                continue  # no model, tail or time inheritance from a guessed route
             for field, value in other.items():
                 if field not in best or best[field] in ("", None, "UNKNOWN"):
                     best[field] = value
@@ -90,7 +98,7 @@ def refresh_status(directory, versions=None):
         raise SyncError("缺少每日航班快照，无法重算状态")
     daily = files[-1]
     rows = read_rows(daily.read_bytes(), daily.stem)
-    routed = sum(1 for r in rows if r.get("origin") and r.get("destination"))
+    routed = sum(1 for r in rows if r.get("status") != PENDING and r.get("origin") and r.get("destination"))
     china = sum(is_china_related(r.get("callsign"), r.get("registration"), r.get("origin"),
                                  r.get("destination"), icao_hex=r.get("icao_hex")) for r in rows)
     status.update(today_date=daily.stem, today_total_flights=len(rows), today_with_route=routed,

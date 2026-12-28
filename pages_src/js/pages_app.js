@@ -211,7 +211,8 @@
     AeroLibrary.setModels(data.aircraft_ref);
     state.authApiBase = (data.auth_api_base || "").trim().replace(/\/+$/, "");
     // Decode compact tuple: [fn, date, ori, dst, ac, reg, airline, is_wb]
-    state.records = (data.records || []).map((t) => ({
+    state.records = (data.records || []).map((t, i) => ({
+      source: data.leg_sources?.[i],
       flight_no: t[0],
       flight_date: t[1],
       origin: t[2],
@@ -338,7 +339,7 @@
     const sample = new Set(rows.filter(r => r.actual_aircraft && r.actual_aircraft !== "UNKNOWN").map(r => r.flight_date)).size;
     const rating = state.bundle.ratings?.[fn+"|"+origin+"|"+dest]?.[sample];
     const [score,grade,recommend] = rating || [null,"",null];
-    const gradeLabel = grade ? {S:"高度一致", A:"较稳定", B:"有变化", C:"波动较大"}[grade] :
+    const gradeLabel = !origin || !dest ? "航段待核" : grade ? {S:"高度一致", A:"较稳定", B:"有变化", C:"波动较大"}[grade] :
       sample < 7 ? "样本不足" : "评分待更新";
     const regs = [...regCounts.entries()]
       .sort((a, b) => b[1] - a[1])
@@ -350,7 +351,7 @@
       }));
 
     const liveries = regs.filter((x) => x.fleet?.is_special_livery);
-    const verdict = !known ? "机型待核，暂无宽体率。" : `近 ${days} 天云端共捕获 ${fn} 真实执飞 ${total} 班，其中 ${known} 条机型已知。主力机型 ${dominant.name} (${dominant.code}，占 ${dominant.pct}%)，宽体率 ${wbRate}%，最近连续 ${streakDays} 条记录由 ${AeroLibrary.model(streakAc)} 执飞${
+    const verdict = !origin || !dest ? "已记录飞机观测，暂不判断具体航段的执飞规律。" : !known ? "机型待核，暂无宽体率。" : `近 ${days} 天云端共捕获 ${fn} 真实执飞 ${total} 班，其中 ${known} 条机型已知。主力机型 ${dominant.name} (${dominant.code}，占 ${dominant.pct}%)，宽体率 ${wbRate}%，最近连续 ${streakDays} 条记录由 ${AeroLibrary.model(streakAc)} 执飞${
       liveries.length ? `；🎨 出现彩绘/明星机：${liveries.map((l) => `${l.reg}(${l.fleet.livery_name})`).join("、")}` : ""
     }。`;
 
@@ -481,7 +482,7 @@
         <div class="table-scroll">
           <table class="data-table">
             <thead>
-              <tr><th>日期</th><th>星期</th><th>航线</th><th>机型</th><th>机号</th></tr>
+              <tr><th>日期</th><th>星期</th><th>航线</th><th>机型</th><th>机号</th><th>来源</th></tr>
             </thead>
             <tbody>
               ${d.rows
@@ -490,9 +491,10 @@
                 <tr>
                   <td class="mono">${esc(r.flight_date)}</td>
                   <td>${WEEKDAYS[weekdayIndex(r.flight_date)]}</td>
-                  <td class="mono">${esc(r.origin || "-")}→${esc(r.destination || "-")}</td>
+                  <td class="mono">${r.origin && r.destination ? esc(r.origin) + "→" + esc(r.destination) : "航段待核"}</td>
                   <td><strong class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</strong> ${r.is_widebody ? `<span class="badge badge-real">宽体</span>` : ""}</td>
                   <td>${r.registration ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}">${esc(r.registration)}</button>` : "-"}</td>
+                  <td>${esc(({airline_hna:"航司动态",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",adsb_trace:"归档轨迹"})[r.source] || "云端记录")}</td>
                 </tr>`
                 )
                 .join("")}
@@ -828,7 +830,7 @@
                       <tr>
                         <td class="mono">${esc(r.flight_date)}</td>
                         <td><button class="link-btn mono" data-origin="${esc(r.origin)}" data-dest="${esc(r.destination)}" data-jump-fn="${esc(r.flight_no)}">${esc(r.flight_no)}</button></td>
-                        <td class="mono">${esc(r.origin || "-")}→${esc(r.destination || "-")}</td>
+                        <td class="mono">${r.origin && r.destination ? esc(r.origin) + "→" + esc(r.destination) : "航段待核"}</td>
                         <td class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</td>
                       </tr>`
                       )

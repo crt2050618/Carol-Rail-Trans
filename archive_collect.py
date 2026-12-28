@@ -3,6 +3,7 @@ import asyncio
 import gzip
 import json
 from backend.flight_dedupe import deduplicate
+from backend.flight_legs import PENDING, apply_evidence, distance, mark_unresolved
 import re
 import subprocess
 import tarfile
@@ -55,32 +56,86 @@ def hk_reference(client, day, airports):
     return keys
 
 
+def trace_leg(point, path, positions, ts, departures, cs):
+    """Require a low climb and a later low descent at adjacent, distinct airports."""
+    lat, lon, altitude, speed, rate = point[1], point[2], point[3], point[4], point[7]
+    if (not all(isinstance(v, (int, float)) for v in (lat, lon, altitude, speed, rate))
+            or not 60 < speed <= 330 or abs(rate) < 250):
+        return None
+    near = [code for code in path if code in positions
+            and -500 < altitude - positions[code][2] < 6000
+            and distance((lat, lon), positions[code]) <= 32]
+    if len(near) != 1:
+        return None
+    i = path.index(near[0])
+    if rate > 0:
+        departures[cs] = (i, ts)
+        return None
+    start = departures.get(cs)
+    if not start or start[0] + 1 != i:
+        return None
+    km = distance(positions[path[i-1]], positions[path[i]])
+    hours = (ts - start[1]) / 3600
+    if max(1/6, (km-64)/1150) <= hours <= min(8, km/360 + 0.75):
+        del departures[cs]
+        return path[i-1], path[i], start[1]
+    return None
+
+
 def trace_hits(data, lookup, airports):
     hx = data.get("icao", "").upper()
     model = normalize_aircraft_code(data.get("t"))
     if not re.fullmatch("[0-9A-F]{6}", hx) or not re.fullmatch("[A-Z0-9]{2,4}", model):
         return
-    seen = set()
+    index = getattr(lookup, "__self__", None)
+    itinerary = getattr(index, "itinerary", None)
+    seen, departures, unassigned = set(), {}, {}
     for p in data.get("trace", []):
         if len(p) < 9 or not isinstance(p[8], dict):
             continue
         cs = (p[8].get("flight") or "").strip().upper()
-        if not cs or cs in seen or not is_valid_commercial_callsign(cs):
+        if not cs or not is_valid_commercial_callsign(cs):
             continue
         if not (isinstance(p[3], (float, int)) and p[3] > 0 and isinstance(p[4], (float, int)) and p[4] > 60):
             continue
-        hit = lookup(cs)
+        ts = data["timestamp"] + p[0]
+        path = itinerary(cs) if itinerary else None
+        traced = path and len(path) > 2
+        if traced:
+            if not airports.intersection(path):
+                continue
+            observed_at = datetime.fromtimestamp(ts, BJT)
+            unassigned.setdefault((cs, observed_at.date()), observed_at)
+            leg = trace_leg(p, path, index.positions, ts, departures, cs)
+            if not leg:
+                continue
+            hit, ts = leg[:2], leg[2]
+        else:
+            hit = lookup(cs)
         if not hit or not airports.intersection(hit):
             continue
-        seen.add(cs)
-        when = datetime.fromtimestamp(data["timestamp"] + p[0], BJT)
+        when = datetime.fromtimestamp(ts, BJT)
+        key = cs, when.date(), hit[0]
+        if key in seen:
+            continue
+        seen.add(key)
         fn = normalize_flight_no(cs)
         airline = extract_airline_iata(fn)
         yield dict(flight_no=fn, callsign=cs, airline_iata=airline,
                    airline_name=get_airline_info(airline)["name_zh"], origin=hit[0], destination=hit[1],
                    actual_aircraft=model, registration=data.get("r") or "", icao_hex=hx,
-                   flight_date=when.date().isoformat(), source="adsb_lol", capture_method="archive",
+                   flight_date=when.date().isoformat(), source="adsb_trace" if traced else "adsb_lol", capture_method="archive",
                    captured_at=when.isoformat(timespec="seconds"))
+    for (cs, day), when in unassigned.items():
+        if any(key[:2] == (cs, day) for key in seen):
+            continue
+        fn = normalize_flight_no(cs)
+        airline = extract_airline_iata(fn)
+        yield dict(flight_no=fn, callsign=cs, airline_iata=airline,
+                   airline_name=get_airline_info(airline)["name_zh"], origin="", destination="",
+                   actual_aircraft=model, registration=data.get("r") or "", icao_hex=hx,
+                   flight_date=day.isoformat(), source="adsb_lol", capture_method="archive",
+                   status=PENDING, captured_at=when.isoformat(timespec="seconds"))
 
 
 def read_archive(stream, lookup, airports):
@@ -105,12 +160,15 @@ def read_archive(stream, lookup, airports):
 
 
 def daily(client, day, lookup, airports):
-    path = CACHE / f"{day}.json"
+    path = CACHE / f"legs-{day}.json"
     if path.exists():
         return json.loads(path.read_bytes())
     tag = f"v{day:%Y.%m.%d}-planes-readsb-prod-0"
     root = f"https://github.com/adsblol/globe_history_{day.year}/releases"
     res = client.get(f"{root}/expanded_assets/{tag}")
+    if res.status_code == 404 and day == datetime.now(BJT).date() - timedelta(days=1):
+        # The UTC day closes at 08:00 Beijing time. Publication can take hours.
+        return None
     res.raise_for_status()
     names = sorted(set(re.findall(re.escape(tag) + r'\.tar\.a[a-z](?=")', res.text)))
     if not names:
@@ -132,20 +190,32 @@ def daily(client, day, lookup, airports):
 
 
 def merge(rows, candidates, day):
-    keys = {(r["flight_no"], r["origin"]) for r in rows}
-    result = list(rows)
-    for r in sorted(candidates, key=lambda x: x["captured_at"]):
+    # Refuse to choose between conflicting aircraft for the same segment.
+    verified = {}
+    for r in candidates:
+        if r["flight_date"] == day and r.get("source") == "adsb_trace":
+            key = (r["flight_no"], r["origin"])
+            previous = verified.setdefault(key, r)
+            if previous and any(previous.get(k) != r.get(k) for k in ("destination", "icao_hex", "actual_aircraft")):
+                verified[key] = None
+    result = apply_evidence(rows, [r for r in verified.values() if r])
+    keys = {(r["flight_no"], r["origin"]) for r in result}
+    known = {key[0] for key in keys}
+    for r in sorted(candidates, key=lambda x: (x.get("status") == PENDING, x["captured_at"])):
+        if r.get("source") == "adsb_trace" or (r.get("status") == PENDING and r["flight_no"] in known):
+            continue
         key = (r["flight_no"], r["origin"])
         if r["flight_date"] == day and key not in keys and (key[0], "") not in keys:
             result.append(r)
             keys.add(key)
+            known.add(key[0])
     return sorted(deduplicate(result), key=lambda r: (r["flight_no"], r["origin"]))
 
 
 def report(day, before, after, airports, reference):
     def keys(rows):
         return {(r["flight_no"], r["origin"], r["destination"]) for r in rows
-                if r.get("source") in AUTO and r.get("actual_aircraft") not in (None, "", "UNKNOWN")}
+                if r.get("status") != PENDING and r.get("source") in AUTO and r.get("actual_aircraft") not in (None, "", "UNKNOWN")}
     left, right = keys(before), keys(after)
     def route(n, pair):
         return sum(k[1:] == pair for k in n)
@@ -164,32 +234,50 @@ def next_day(today, last):
 
 def main():
     dest = ROOT / "coverage.json"
-    last = json.loads(dest.read_bytes()).get("day") if dest.exists() else None
-    day = next_day(datetime.now(BJT).date(), last)
-    if not day:
+    previous = json.loads(dest.read_bytes()) if dest.exists() else {}
+    last = previous.get("day")
+    today = datetime.now(BJT).date()
+    day = next_day(today, last)
+    # Recheck the latest legacy archive once on upgrade. Reuse both UTC
+    # caches in the next normal run. Do not advance or roll back the date.
+    review = not day and last == (today - timedelta(days=1)).isoformat() and not previous.get("leg_version")
+    if review:
+        day = today - timedelta(days=1)
+    elif not day:
         return
     label = day.isoformat()
-    for cached in CACHE.glob("????-??-??.json"):
-        if cached.stem < (day - timedelta(days=1)).isoformat():
+    for cached in CACHE.glob("legs-????-??-??.json"):
+        if cached.stem[5:] < (day - timedelta(days=1)).isoformat():
             cached.unlink()
     index = VrsBulkRouteIndex()
     if not asyncio.run(index.load(timeout=60)):
         raise RuntimeError("No route index")
     airports = mainland_airports(index.cache_dir / "airports.csv")
     with httpx.Client(follow_redirects=True, timeout=90) as client:
-        candidates = daily(client, day, index.lookup, airports) + daily(client, day - timedelta(days=1), index.lookup, airports)
+        candidates = daily(client, day, index.lookup, airports)
+        if candidates is None:
+            print(f"::notice::{day} UTC archive has not been published. Keeping coverage unchanged for retry.")
+            return
+        candidates += daily(client, day - timedelta(days=1), index.lookup, airports)
         try:
             ref = hk_reference(client, label, airports)
         except (httpx.HTTPError, ValueError, KeyError):
             ref = set()
     subprocess.run(["git", "pull", "--rebase", "origin", "main"], check=True)
-    if dest.exists() and json.loads(dest.read_bytes()).get("day", "") >= label:
+    current = json.loads(dest.read_bytes()) if dest.exists() else {}
+    if current.get("day", "") >= label and not (review and current == previous):
         return
     path = ROOT / "flights" / (label + ".json")
     before = read_rows(path.read_bytes(), label) if path.exists() else []
-    after = merge(before, candidates, label)
+    if review and not before:
+        raise ValueError("Missing snapshot during archive review")
+    after = merge(mark_unresolved(before, index), candidates, label)
     stats = report(label, before, after, airports, ref)
+    stats["leg_version"] = 2
+    stats["traced_segments"] = sum(r.get("source") == "adsb_trace" for r in after)
     stats["added"] = len(after) - len(before)
+    if review:
+        stats["prior_report"] = previous
     save_rows(path, after)
     dest.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
     print(stats)

@@ -21,13 +21,17 @@ from backend.aviation_ref import (
 from backend.config import DB_PATH
 
 # Higher number wins when upserting the same (flight_no, flight_date, origin)
-SOURCE_PRIORITY: dict[str, int] = {
+SOURCE_PRIORITY: dict[str, float] = {
     "demo": 1,
     "opensky": 2,
     "airport_tpe": 2,
     "adsb_lol": 3,
     "adsb_fi": 3,
     "airplanes_live": 3,
+    "airport_hyn": 3.1,
+    "airport_ctu": 3.2,
+    "adsb_trace": 3.3,
+    "airline_hna": 3.5,
     "manual_import": 4,
     "ai_vision_import": 4,
     "aerodatabox": 5,
@@ -96,6 +100,27 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 ON flight_records(registration, flight_date DESC);
             CREATE INDEX IF NOT EXISTS idx_fr_source
                 ON flight_records(source);
+
+            -- Keep original radar observations accessible in flight_records.
+            -- A pending sighting contributes no invented route or extra count.
+            CREATE INDEX IF NOT EXISTS idx_fr_pending ON flight_records(flight_no, flight_date)
+                WHERE status='route_pending';
+            CREATE VIEW IF NOT EXISTS flight_observations AS
+                SELECT * FROM flight_records WHERE COALESCE(status, '') != 'route_pending'
+                UNION ALL
+                SELECT p.id,p.flight_no,p.callsign,p.airline_iata,p.airline_name,p.flight_date,
+                       '', '',p.scheduled_aircraft,p.actual_aircraft,p.aircraft_subtype,
+                       p.is_widebody,p.registration,p.status,p.dep_time_sched,p.dep_time_actual,
+                       p.arr_time_sched,p.arr_time_actual,p.source,p.confidence,p.notes,p.created_at,p.updated_at
+                FROM flight_records p WHERE p.status='route_pending'
+                AND NOT EXISTS (SELECT 1 FROM flight_records x WHERE x.flight_no=p.flight_no
+                    AND x.flight_date=p.flight_date AND x.source!='demo' AND
+                    ((x.status!='route_pending' AND x.origin!='' AND x.destination!='')
+                     OR (x.status='route_pending' AND x.id>p.id)));
+            CREATE TABLE IF NOT EXISTS flight_record_history (
+                record_id INTEGER NOT NULL, saved_at TEXT NOT NULL, prior_json TEXT NOT NULL,
+                UNIQUE(record_id, prior_json)
+            );
 
             CREATE TABLE IF NOT EXISTS aircraft_fleet (
                 registration TEXT PRIMARY KEY,
@@ -217,27 +242,46 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
 
     existing = conn.execute(
         """
-        SELECT id, source, origin, destination, scheduled_aircraft, registration, dep_time_sched, dep_time_actual, notes
-        FROM flight_records
-        WHERE flight_no = ? AND flight_date = ? AND (origin = ? OR origin = '' OR ? = '')
-        ORDER BY CASE WHEN origin = ? THEN 0 ELSE 1 END
-        LIMIT 1
+        SELECT * FROM flight_records
+        WHERE flight_no = ? AND flight_date = ? AND origin = ?
         """,
-        (flight_no, flight_date, origin, origin, origin),
+        (flight_no, flight_date, origin),
     ).fetchone()
 
     if existing:
         old_prio = SOURCE_PRIORITY.get(existing["source"], 1)
         new_prio = SOURCE_PRIORITY.get(source, 2)
-        if new_prio < old_prio:
+        from backend.flight_legs import EVIDENCE, PENDING, RADAR, conflicts
+        flag_only = (status == PENDING and source in RADAR and existing["source"] in RADAR
+                     and destination == existing["destination"] and origin)
+        if new_prio < old_prio and not flag_only:
             return "skipped"
-        # Preserve non-empty metadata when updating
+        if flag_only and existing["status"] == PENDING:
+            return "skipped"
+        if existing["status"] == PENDING and source in RADAR and status != PENDING:
+            return "skipped"
+        changed_identity = conflicts(dict(existing), dict(rec, actual_aircraft=actual_aircraft))
+        if (changed_identity or existing["status"] != status) and (
+                source in EVIDENCE or PENDING in (status, existing["status"])):
+            import json
+            conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",
+                         (existing["id"], now, json.dumps(dict(existing), ensure_ascii=False)))
+        if flag_only:
+            # A weaker radar may still flag a bad standing route. Do not replace the aircraft.
+            conn.execute("UPDATE flight_records SET status=?,updated_at=? WHERE id=?",
+                         (PENDING, now, existing["id"]))
+            return "updated"
+        # Route and aircraft metadata must belong to the same observation.
+        compatible = not changed_identity and existing["status"] != PENDING
+        def field(name, value):
+            return value or (existing[name] if compatible else "")
+
         merged_origin = origin or existing["origin"]
         merged_dest = destination or existing["destination"]
-        merged_sched = scheduled_aircraft or existing["scheduled_aircraft"]
-        merged_reg = registration or existing["registration"]
-        merged_dep_sched = rec.get("dep_time_sched") or existing["dep_time_sched"]
-        merged_dep_actual = rec.get("dep_time_actual") or existing["dep_time_actual"]
+        merged_sched = field("scheduled_aircraft", scheduled_aircraft)
+        merged_reg = field("registration", registration)
+        merged_dep_sched = field("dep_time_sched", rec.get("dep_time_sched"))
+        merged_dep_actual = field("dep_time_actual", rec.get("dep_time_actual"))
         merged_notes = rec.get("notes") or existing["notes"]
 
         conn.execute(
@@ -263,8 +307,8 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
                 status,
                 merged_dep_sched,
                 merged_dep_actual,
-                rec.get("arr_time_sched", ""),
-                rec.get("arr_time_actual", ""),
+                field("arr_time_sched", rec.get("arr_time_sched")),
+                field("arr_time_actual", rec.get("arr_time_actual")),
                 source,
                 confidence,
                 merged_notes,
