@@ -12,8 +12,8 @@ from backend.aviation_ref import (REGIONAL_TYPES, flight_identity, flight_no_to_
                                   normalize_aircraft_code)
 from backend.database import get_conn, init_db, upsert_flight_record
 from backend.flight_dedupe import deduplicate
-from backend.flight_legs import PENDING, apply_evidence
-from backend.services.cloud_git import save_rows
+from backend.flight_legs import PENDING, apply_evidence, merge_radar_times
+from backend.services.cloud_git import merge_rows, save_rows
 from backend.services.providers import CHINA_FLEET_TYPE_BATCHES, VrsBulkRouteIndex
 
 NOW = datetime(2026, 12, 28, 9, tzinfo=w.BJT)
@@ -108,6 +108,40 @@ def test_tibet_only_correlates_unique_callsign_inside_segment():
     assert not w.identify(late, w.radar_index([HIT, second]), TAILS, NOW)
     assert not parse("airline_tv", [{"FlightLegInfo":[dict(TV, FlightStatus="取消"),
                      dict(TV, ArrivalDateTime={"Scheduled":DATE+" 12:40"})]}], "TV1234")
+
+
+def test_keep_exact_sightings_across_stops_and_git_rebase():
+    early = dict(HIT, source="adsb_fi", captured_at=DATE+"T09:00:00+08:00")
+    late = dict(HIT, captured_at=DATE+"T15:30:00+08:00")
+    leg, = parse("airline_tv", [{"FlightLegInfo":[TV]}], "TV1234")
+    outside = merge_radar_times(late, early)
+    assert not w.identify(leg, w.radar_index([outside]), TAILS, NOW)
+    for bad in [dict(HIT, registration="B-123A"), dict(HIT, actual_aircraft="B738"),
+                dict(HIT, callsign="TBA1235"), dict(HIT, flight_date="2026-12-26"),
+                dict(HIT, icao_hex="780001"), dict(HIT, source="demo")]:
+        assert merge_radar_times(outside, bad) == outside
+    inside = dict(HIT, source="adsb_fi")
+    merged, = merge_rows([outside], [inside])
+    assert len(merged["radar_times"]) == 2
+    assert merge_rows([inside], [merged]) == [merged]
+    match = w.identify(leg, w.radar_index([merged]), TAILS, NOW)
+    assert match["radar_captured_at"] == HIT["captured_at"]
+    assert match["registration_source"] == "adsb_fi"
+    invalid = dict(late, radar_times=[[1, "adsb_lol"], ["bad"], [10**30, "adsb_fi"]])
+    assert not w.identify(leg, w.radar_index([invalid]), TAILS, NOW)
+
+
+def test_buffer_observation_can_recover_an_earlier_segment_only_once(tmp_path):
+    import radar_buffer
+    idx = VrsBulkRouteIndex(tmp_path)
+    idx.routes["TBA1234"] = ("CTU", "XNN", "YUS")
+    current = {"TV1234|": dict(HIT, origin="", destination="", captured_at=DATE+"T14:00:00+08:00")}
+    stamp = int(datetime.fromisoformat(HIT["captured_at"]).timestamp())
+    sample = (stamp, [["TBA1234", "A319", "B-3288", "780002"]], "adsb_fi")
+    for _ in range(2):
+        radar_buffer.replay([sample], tmp_path, DATE, current, idx, APS, {})
+    assert current["TV1234|"]["radar_times"] == [[stamp, "adsb_fi"]]
+    assert len(current) == 1
 
 
 def test_late_archive_matches_next_calendar_day_once(tmp_path):

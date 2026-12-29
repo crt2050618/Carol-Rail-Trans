@@ -1,7 +1,7 @@
 """Shared comparison for daily snapshots, Pages and local cleanup."""
 from backend.aviation_ref import flight_identity, normalize_flight_no
 from backend.database import SOURCE_PRIORITY
-from backend.flight_legs import EVIDENCE, PENDING, RADAR, remember
+from backend.flight_legs import EVIDENCE, PENDING, RADAR, merge_radar_times, remember
 
 
 def leg_key(row, day=""):
@@ -44,6 +44,7 @@ def combine(group):
                 best["status"] = PENDING
                 best = remember(best, other)
             continue
+        best = merge_radar_times(best, other)
         for field in ("dep_time_sched", "arr_time_sched", "scheduled_aircraft", "notes"):
             if not best.get(field) and other.get(field):
                 best[field] = other[field]

@@ -19,7 +19,7 @@ from typing import Any
 
 import airport_feed
 import movement_feed
-from backend.flight_legs import PENDING, EVIDENCE, conflicts, remember
+from backend.flight_legs import PENDING, EVIDENCE, conflicts, merge_radar_times, remember
 import radar_buffer
 from backend.services.cloud_git import read_rows
 from backend.aviation_ref import (
@@ -166,12 +166,18 @@ async def run_cloud_collection() -> dict[str, Any]:
         chosen_src = incoming_src if SOURCE_PRIORITY.get(incoming_src, 0) >= SOURCE_PRIORITY.get(existing_src, 0) else existing_src
 
         if existing and chosen_src != incoming_src:
-            by_key[f"{fn}|{merged_ori}"] = dict(existing, origin=merged_ori,
-                                                destination=existing.get("destination") or dst)
+            sighting = dict(rec, flight_date=today_str, captured_at=now_bjt.isoformat(timespec="seconds"))
+            by_key[f"{fn}|{merged_ori}"] = merge_radar_times(
+                dict(existing, origin=merged_ori, destination=existing.get("destination") or dst), sighting)
             return "updated"
 
         different = existing and conflicts(existing, rec)
         same = existing if existing and not different else {}
+        if (same and (same.get("callsign") or "").startswith(("CSN", "TBA"))
+                and same.get("registration") and same.get("icao_hex")
+                and not all(rec.get(k) for k in ("registration", "icao_hex", "callsign"))):
+            # An anonymous response must not renew the last known tail's time.
+            return "skipped"
         merged = {
             "flight_no": fn,
             "callsign": (rec.get("callsign") or (existing or {}).get("callsign") or "").upper(),
@@ -192,6 +198,8 @@ async def run_cloud_collection() -> dict[str, Any]:
             merged = remember(merged, existing)
         elif same.get("prior_observations"):
             merged["prior_observations"] = same["prior_observations"]
+        if same and rec.get("registration") and rec.get("icao_hex") and rec.get("callsign"):
+            merged = merge_radar_times(merged, same)
         st = "updated" if existing else "inserted"
         by_key[f"{fn}|{merged_ori}"] = merged
         return st

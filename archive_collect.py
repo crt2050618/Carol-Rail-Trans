@@ -3,7 +3,7 @@ import asyncio
 import gzip
 import json
 from backend.flight_dedupe import deduplicate
-from backend.flight_legs import PENDING, apply_evidence, distance, mark_unresolved
+from backend.flight_legs import PENDING, apply_evidence, distance, mark_unresolved, merge_radar_times
 import re
 import subprocess
 import tarfile
@@ -82,6 +82,33 @@ def trace_leg(point, path, positions, ts, departures, cs):
     return None
 
 
+def named_points(trace, itinerary):
+    """Only use a sparse fix bracketed by the same callsign on this aircraft."""
+    previous, anchor, sparse = "", 0, []
+    for point in trace:
+        if len(point) < 8 or not isinstance(point[0], (float, int)):
+            previous, sparse = "", []
+            continue
+        details = point[8] if len(point) > 8 else None
+        if details is None:
+            if (previous and 0 < point[0] - anchor < 90 and point[3] != "ground"
+                    and len(sparse) < 64 and (not sparse or point[0] > sparse[-1][0])):
+                sparse.append(point)
+            else:
+                previous, sparse = "", []
+            continue
+        cs = (details.get("flight") or "").strip().upper() if isinstance(details, dict) else ""
+        if (sparse and cs == previous and sparse[-1][0] < point[0] <= anchor + 90
+                and point[3] != "ground" and itinerary and len(itinerary(cs) or ()) > 2):
+            for fix in sparse:
+                yield cs, fix
+        previous, anchor, sparse = "", point[0], []
+        if cs and is_valid_commercial_callsign(cs):
+            if point[3] != "ground":
+                previous = cs
+            yield cs, point
+
+
 def trace_hits(data, lookup, airports):
     hx = data.get("icao", "").upper()
     model = normalize_aircraft_code(data.get("t"))
@@ -89,16 +116,16 @@ def trace_hits(data, lookup, airports):
         return
     index = getattr(lookup, "__self__", None)
     itinerary = getattr(index, "itinerary", None)
-    seen, departures, unassigned = set(), {}, {}
-    for p in data.get("trace", []):
-        if len(p) < 9 or not isinstance(p[8], dict):
-            continue
-        cs = (p[8].get("flight") or "").strip().upper()
-        if not cs or not is_valid_commercial_callsign(cs):
-            continue
+    seen, departures, unassigned, samples = {}, {}, {}, {}
+    for cs, p in named_points(data.get("trace", []), itinerary):
         if not (isinstance(p[3], (float, int)) and p[3] > 0 and isinstance(p[4], (float, int)) and p[4] > 60):
             continue
         ts = data["timestamp"] + p[0]
+        if cs.startswith(("CSN", "TBA")) and data.get("r") and len(p) > 8 and isinstance(p[8], dict):
+            # Save an actual named point per five minutes. One late fix
+            # cannot identify the aircraft on an earlier leg of a stopover.
+            day = datetime.fromtimestamp(ts, BJT).date()
+            samples.setdefault((cs, day), {}).setdefault(int(ts // 300), int(ts))
         path = itinerary(cs) if itinerary else None
         traced = path and len(path) > 2
         if traced:
@@ -118,10 +145,9 @@ def trace_hits(data, lookup, airports):
         key = cs, when.date(), hit[0]
         if key in seen:
             continue
-        seen.add(key)
         fn = normalize_flight_no(cs)
         airline = extract_airline_iata(fn)
-        yield dict(flight_no=fn, callsign=cs, airline_iata=airline,
+        seen[key] = dict(flight_no=fn, callsign=cs, airline_iata=airline,
                    airline_name=get_airline_info(airline)["name_zh"], origin=hit[0], destination=hit[1],
                    actual_aircraft=model, registration=data.get("r") or "", icao_hex=hx,
                    flight_date=when.date().isoformat(), source="adsb_trace" if traced else "adsb_lol", capture_method="archive",
@@ -131,11 +157,17 @@ def trace_hits(data, lookup, airports):
             continue
         fn = normalize_flight_no(cs)
         airline = extract_airline_iata(fn)
-        yield dict(flight_no=fn, callsign=cs, airline_iata=airline,
+        seen[cs, day, ""] = dict(flight_no=fn, callsign=cs, airline_iata=airline,
                    airline_name=get_airline_info(airline)["name_zh"], origin="", destination="",
                    actual_aircraft=model, registration=data.get("r") or "", icao_hex=hx,
                    flight_date=day.isoformat(), source="adsb_lol", capture_method="archive",
                    status=PENDING, captured_at=when.isoformat(timespec="seconds"))
+    for (cs, day, _), row in seen.items():
+        if (cs, day) in samples:
+            stamps = sorted(samples[cs, day].values())
+            row["radar_times"] = [[stamp, "adsb_lol"] for stamp in stamps
+                                  if stamp != int(datetime.fromisoformat(row["captured_at"]).timestamp())]
+        yield row
 
 
 def read_archive(stream, lookup, airports):
@@ -199,16 +231,21 @@ def merge(rows, candidates, day):
             if previous and any(previous.get(k) != r.get(k) for k in ("destination", "icao_hex", "actual_aircraft")):
                 verified[key] = None
     result = apply_evidence(rows, [r for r in verified.values() if r])
-    keys = {(r["flight_no"], r["origin"]) for r in result}
+    keys = {(r["flight_no"], r["origin"]): i for i, r in enumerate(result)}
     known = {key[0] for key in keys}
     for r in sorted(candidates, key=lambda x: (x.get("status") == PENDING, x["captured_at"])):
-        if r.get("source") == "adsb_trace" or (r.get("status") == PENDING and r["flight_no"] in known):
+        if r["flight_date"] != day or r.get("source") == "adsb_trace":
             continue
         key = (r["flight_no"], r["origin"])
-        if r["flight_date"] == day and key not in keys and (key[0], "") not in keys:
-            result.append(r)
-            keys.add(key)
-            known.add(key[0])
+        i = keys.get(key, keys.get((key[0], "")))
+        if i is not None:
+            result[i] = merge_radar_times(result[i], r)
+            continue
+        if r.get("status") == PENDING and key[0] in known:
+            continue
+        keys[key] = len(result)
+        result.append(r)
+        known.add(key[0])
     return sorted(deduplicate(result), key=lambda r: (r["flight_no"], r["origin"]))
 
 
@@ -240,7 +277,8 @@ def main():
     day = next_day(today, last)
     # Recheck the latest legacy archive once on upgrade. Reuse both UTC
     # caches in the next normal run. Do not advance or roll back the date.
-    review = not day and last == (today - timedelta(days=1)).isoformat() and not previous.get("leg_version")
+    review = (not day and last == (today - timedelta(days=1)).isoformat()
+              and previous.get("leg_version", 0) < 3)
     if review:
         day = today - timedelta(days=1)
     elif not day:
@@ -273,7 +311,7 @@ def main():
         raise ValueError("Missing snapshot during archive review")
     after = merge(mark_unresolved(before, index), candidates, label)
     stats = report(label, before, after, airports, ref)
-    stats["leg_version"] = 2
+    stats["leg_version"] = 3
     stats["traced_segments"] = sum(r.get("source") == "adsb_trace" for r in after)
     stats["added"] = len(after) - len(before)
     if review:

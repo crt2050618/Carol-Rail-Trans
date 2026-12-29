@@ -12,7 +12,7 @@ from backend.aviation_ref import (extract_airline_iata, get_airline_info,
                                   normalize_aircraft_code, normalize_flight_no)
 from backend.services.collector import RADAR_ZONES, is_valid_commercial_callsign
 from backend.services.cloud_git import read_rows, save_rows
-from backend.flight_legs import EVIDENCE, RADAR
+from backend.flight_legs import EVIDENCE, RADAR, merge_radar_times
 
 URL = "https://aeropattern-radar.cloud-auth-worker.workers.dev"
 BJT = timezone(timedelta(hours=8))
@@ -131,6 +131,15 @@ def replay(samples, directory, today, current, vrs, airports, cache):
             records = days[day]
             fn = normalize_flight_no(cs)
             key = f"{fn}|{origin}"
+            if key in records and cs.startswith(("CSN", "TBA")):
+                prior = records[key]
+                sample = dict(callsign=cs, flight_date=day, actual_aircraft=normalize_aircraft_code(ac),
+                              registration=reg, icao_hex=hx.upper(), source=source,
+                              captured_at=when.isoformat(timespec="seconds"))
+                combined = merge_radar_times(prior, sample)
+                if combined != prior:
+                    records[key] = combined
+                    changed.add(day)
             if key in records or (pending and fn in known_numbers[day]):
                 continue
             unknown = records.get(f"{fn}|")

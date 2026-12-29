@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — Timed observations across stops
+
+- Preserve discrete CSN/TBA radar fixes in daily snapshots through live collection, buffer replay, rebase and archive recovery. Merge only matching callsign, registration, transponder, model and day. A sighting before takeoff and a sighting after landing cannot establish the aircraft between them. A trial using earlier snapshots of the same days matched 10 more Southern registrations, including nine movements that otherwise lacked a usable model.
+- Archive version 3 also considers real sparse position fixes bracketed within 90 seconds by identical callsigns on one aircraft. Still require a low climb and descent at consecutive airports. Absent names, a different callsign, ground breaks and long gaps cannot supply those brackets. The archive retains actual time samples separately for matching airline status.
+- 134 Python tests, 24 Node tests and the standard-library build passed. The 12:05 BJT live sweep published at 12:08 and returned successful results from all six movement boards.
+
 ## 2026-12-29 — Western airline status and regional aircraft
 
 - Run [52444196822](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52444196822) produced ecf8eb8. The Sichuan, Southern and Tibet boards returned 10, 6 and 2 timed segments. They wrote 10, 1 and 1 respectively. Southern's 60402 means no flights. Its 32N records have inconsistent A321NEO labels. Require an independent aircraft match for those records. A confirmed registration can supersede a model-only observation from the same board with the earlier fields preserved.

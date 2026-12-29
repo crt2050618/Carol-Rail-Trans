@@ -170,6 +170,17 @@ def radar_index(rows):
                     result[flight_identity(item["flight_no"])].append((when, item))
             except (KeyError, ValueError, TypeError):
                 continue
+            for sample in item.get("radar_times") or []:
+                try:
+                    epoch, source = sample
+                    if not isinstance(epoch, int) or source not in RADAR:
+                        continue
+                    seen = datetime.fromtimestamp(epoch, BJT)
+                    if seen.date().isoformat() == item.get("flight_date"):
+                        fix = dict(item, source=source, captured_at=seen.isoformat(timespec="seconds"))
+                        result[flight_identity(item["flight_no"])].append((seen, fix))
+                except (KeyError, ValueError, TypeError, OSError, OverflowError):
+                    continue
     return result
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime
 from math import asin, cos, radians, sin, sqrt
 
 from backend.aviation_ref import (extract_airline_iata, flight_identity, flight_no_to_callsign,
@@ -66,6 +67,39 @@ def conflicts(a, b):
             if left != right:
                 return True
     return False
+
+
+def merge_radar_times(best, other):
+    """Keep discrete observations, never interpolate a flight between two fixes."""
+    cs = best.get("callsign") or ""
+    if (not cs.startswith(("CSN", "TBA")) or best.get("source") not in RADAR
+            or other.get("source") not in RADAR or not best.get("registration")
+            or not best.get("icao_hex") or not best.get("flight_date")
+            or any(best.get(k) != other.get(k) for k in
+                   ("flight_date", "callsign", "registration", "icao_hex", "actual_aircraft"))):
+        return best
+    # A compact list of earlier timestamps avoids copying the entire flight
+    # into prior_observations on each ten-minute sweep.
+    samples, current = set(), None
+    for record in (best, other):
+        for item in record.get("radar_times") or []:
+            if (isinstance(item, list) and len(item) == 2 and isinstance(item[0], int)
+                    and isinstance(item[1], str) and item[1] in RADAR):
+                samples.add(tuple(item))
+        try:
+            at = datetime.fromisoformat(record.get("captured_at", ""))
+            if at.tzinfo and at.date().isoformat() == record["flight_date"]:
+                key = (int(at.timestamp()), record["source"])
+                if record is best:
+                    current = key
+                else:
+                    samples.add(key)
+        except (ValueError, TypeError, OSError, OverflowError):
+            continue
+    samples.discard(current)
+    if not samples:
+        return best
+    return dict(best, radar_times=[list(pair) for pair in sorted(samples)])
 
 
 def remember(best, other):

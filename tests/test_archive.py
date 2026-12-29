@@ -6,6 +6,41 @@ import tarfile
 import archive_collect as a
 
 
+def test_sparse_low_fixes_must_be_bracketed_in_the_same_short_callsign_window():
+    index = a.VrsBulkRouteIndex()
+    index.routes = {"HXA2613": ("BAV", "XIL", "TNA")}
+    index.positions = {"BAV": (40.56, 110, 3400), "XIL": (44, 116, 3300), "TNA": (37, 117, 80)}
+    def fix(t, here, alt, rate, name="HXA2613"):
+        lat, lon, _ = index.positions[here]
+        return [t, lat, lon, alt, 190, 0, 0, rate, {"flight": name} if name else None]
+    points = [fix(0, "BAV", 6400, 0), fix(15, "BAV", 6500, 600, ""),
+              fix(30, "BAV", 6600, 0), fix(3600, "XIL", 4400, -420)]
+    def hits(items):
+        data = dict(icao="780001", t="CRJ9", r="B-1234", timestamp=1797724800, trace=items)
+        return list(a.trace_hits(data, index.lookup, set(index.positions)))
+    segment, = hits(points)
+    assert (segment["origin"], segment["destination"], segment["source"]) == ("BAV", "XIL", "adsb_trace")
+    for end in [fix(30, "BAV", 6600, 0, "HXA2614"), fix(91, "BAV", 6600, 0),
+                fix(30, "BAV", "ground", 0), fix(12, "BAV", 6600, 0)]:
+        assert all(not row["origin"] for row in hits([*points[:2], end, points[3]]))
+
+
+def test_archive_complements_live_timed_sightings_but_never_blends_another_tail():
+    index = a.VrsBulkRouteIndex()
+    index.routes = {"TBA1234": ("LXA", "XNN", "XIY")}
+    data = dict(icao="780001", t="A319", r="B-1234", timestamp=1797724800,
+                trace=[[t, 35, 101, 28000, 430, 0, 0, 0, {"flight": "TBA1234"}]
+                       for t in (1, 8, 7200)])
+    row, = a.trace_hits(data, index.lookup, {"LXA"})
+    assert row["radar_times"] == [[1797732000, "adsb_lol"]]
+    live = dict(row, captured_at="2026-12-20T13:23:00+08:00", source="adsb_fi", radar_times=[])
+    day = row["flight_date"]
+    merged, = a.merge([live], [row], day)
+    assert merged["radar_times"] == [[1797724801, "adsb_lol"], [1797732000, "adsb_lol"]]
+    assert a.merge([merged], [row], day) == [merged]
+    assert a.merge([live], [dict(row, registration="B-123A")], day) == [live]
+
+
 def test_stream_merge_and_coverage():
     trace = dict(icao="780001", r="B-1000", t="A333", timestamp=1797724800,
                  trace=[[0, 1, 1, "ground", 0, 0, 0, 0, {"flight": "CCA102"}],
