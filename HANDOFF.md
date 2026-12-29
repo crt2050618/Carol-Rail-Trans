@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — Archived regional and stopover observations
+
+- Reuse the existing ADSB.lol daily archive download for mainland multi-stop flights and overseas regional equipment. Archive v4 requires a matching registration and type in the aircraft index, direct named ADS-B fixes with adequate position quality, 60–180 seconds between fixes, plausible displacement, direction and speed. A fix fitting any nonconsecutive airport pair is ambiguous. Require separate observations and enough connection time for a second leg. No tail or fix propagates across a stop. These matches use observed status. No new service or credential.
+- The existing strict low climb/descent path remains intact. Review the most recent completed v3 day once without reclassifying existing segments. Retain competing aircraft in private archive caches so a repeat rejects the same conflicts. Leave pending and prior values intact when an assignment cannot be verified. SF50 no longer aliases the Fokker F50.
+- A 48 MiB public archive sample for 28 Dec UTC contained 1,044 complete aircraft traces. The baseline pass returned the same 158 hits. For 28 Dec BJT, 116 new overseas commuter legs and 4 mainland segments passed, including separate HO1108 observations on LHW–LNL and LNL–PVG. A second application changed nothing and all 27,929 prior records compared equal. Do not extrapolate to the complete archive. The public site has also been checked for the 33 revised source labels and all 2,516 live pilot records.
+- All 167 Python and 28 Node tests and a stdlib-only Pages build passed.
+
 ## 2026-12-29 — Daily public snapshots and overseas photo checks
 
 - The 63a349b live pilot was verified by flight, directed segment, type and registration for all 2,516 rows on the public site and PC. The parallel sweep replaced the source on 33 matching airframes with adsb.fi without changing the fields above. Include all four radar sources when status is observed. 42c5d45 ran the new matching step in GitHub and added 84 more legs (14 regional) using three type requests. These are actual counts, not a daily forecast.

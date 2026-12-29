@@ -1,0 +1,84 @@
+from datetime import datetime, timedelta
+
+import archive_regional as regional
+from archive_collect import BJT, VrsBulkRouteIndex
+from backend.aviation_ref import normalize_aircraft_code
+from backend.flight_legs import PENDING
+
+
+DAY = "2026-12-28"
+AT = datetime.fromisoformat(DAY).replace(hour=12,tzinfo=BJT)
+
+
+def index():
+    ref = VrsBulkRouteIndex()
+    ref.positions = {"BAV":(0.,0.,10.), "XIL":(0.,2.,10.), "TNA":(2.,2.,10.)}
+    ref.routes = {"HXA2613": ("BAV","XIL","TNA"), "PDT300":("BAV","XIL")}
+    return ref
+
+
+def fix(t, lon, lat=0, heading=90, cs="HXA2613", nic=8):
+    return [t,lat,lon,19000,300,heading,0,0,dict(type="adsb_icao",nic=nic,flight=cs)]
+
+
+def hits(points, ref=None, domestic=True, wrong=False):
+    r = ref or index()
+    hx, reg = ("780001","B-1234") if domestic else ("A345AC","N12345")
+    data = dict(icao=hx,r=reg,t="CRJ9",timestamp=AT.timestamp(),trace=points)
+    airports = set(r.positions) if domestic else {"LXA"}
+    return list(regional.trace_rows(data,r,airports,{hx:(reg,"E145" if wrong else "CRJ9")}))
+
+
+def test_distinct_segment_only_and_evidence_per_leg():
+    first = [fix(60,.9),fix(165,1.05)]
+    second = [fix(4200,2,.9,0),fix(4305,2,1.05,0)]
+    row, = hits(first)
+    assert (row["flight_no"],row["origin"],row["destination"]) == ("G52613","BAV","XIL")
+    assert row["source"]=="adsb_trace" and row["status"]=="observed" and "arr_time_actual" not in row
+    assert [r["origin"] for r in hits(first+second)] == ["BAV","XIL"]
+    assert not hits(first+[fix(180,2,.9,0),fix(285,2,1.05,0)])
+    assert not hits(first,wrong=True)
+    for end in [fix(70,1.05),fix(270,1.05),fix(165,.9),fix(165,.75),fix(165,1.05,heading=270),
+                fix(165,1.05,cs="HXA2614"),fix(165,1.05,nic=1)]:
+        assert not hits([first[0],end])
+    assert not hits([first[0],fix(90,1,cs="HXA2614"),first[1]])
+    assert not hits([first[0],[85,0,1,"ground",0,0,0,0,None],first[1]])
+
+
+def test_no_assumed_connection_when_nonstop_would_fit():
+    ref = index()
+    ref.positions["TNA"] = (0.,4.,20.)
+    assert not hits([fix(60,.9),fix(165,1.05)],ref)
+    ref.routes["HXA2613"] = ("BAV","XIL","BAV")
+    assert not hits([fix(60,.9),fix(165,1.05)],ref)
+
+
+def test_overseas_archive_requires_correct_registry_and_no_alternative_aircraft():
+    points = [fix(60,.9,cs="PDT300"),fix(165,1.05,cs="PDT300")]
+    row, = hits(points,domestic=False)
+    assert row["capture_method"]=="archive_regional" and row["flight_no"]=="PT300"
+    assert not hits(points,domestic=False,wrong=True)
+    assert not hits(points)
+    assert regional.regional_header(b'{"t": "SF34",')
+    assert not regional.regional_header(b'{"t":"SF50",')
+    assert normalize_aircraft_code("SF50") == "SF50"
+    assert regional.append_verified([], [row], DAY) == [row]
+    assert regional.append_verified([row],[row], DAY)==[row]
+    other = dict(row,registration="N98765",icao_hex="A99999")
+    assert not regional.append_verified([], [row,other,row], DAY)
+    assert not regional.append_verified([], [row,dict(other,origin="CCC")], DAY)
+    overnight = dict(row,captured_at=(AT-timedelta(hours=2)).isoformat())
+    assert not regional.append_verified([], [row],DAY,[overnight])
+    assert not regional.append_verified([], [row],"2026-12-29")
+
+
+def test_no_overwrites_and_old_pending_observation_retained():
+    row, = hits([fix(60,.9),fix(165,1.05)])
+    original = dict(row,status="landed",destination="TNA",source="airline_3u")
+    assert regional.append_verified([original], [row],DAY)==[original]
+    old = dict(original,status=PENDING,source="adsb_fi")
+    improved, = regional.append_verified([old],[row],DAY)
+    assert improved["destination"] == "XIL" and improved["prior_observations"]==[old]
+    assert regional.append_verified([improved],[row],DAY)==[improved]
+    foreign = dict(row, registration="B-9876",icao_hex="781234")
+    assert regional.append_verified([old],[foreign],DAY)==[old]

@@ -13,10 +13,11 @@ from pathlib import Path
 
 import httpx
 
+import archive_regional
 from backend.aviation_ref import extract_airline_iata, get_airline_info, normalize_aircraft_code, normalize_flight_no
-from backend.services.cloud_git import read_rows, save_rows
+from backend.services.cloud_git import read_rows, save_rows, write_snapshot
 from backend.services.collector import is_valid_commercial_callsign
-from backend.services.providers import VrsBulkRouteIndex
+from backend.services.providers import Tar1090AircraftIndex, VrsBulkRouteIndex
 from radar_buffer import AUTO, BJT, automatic_counts, mainland_airports
 
 ROOT = Path("cloud_data")
@@ -170,8 +171,10 @@ def trace_hits(data, lookup, airports):
         yield row
 
 
-def read_archive(stream, lookup, airports):
+def read_archive(stream, lookup, airports, aircraft=None):
     rows = []
+    index = getattr(lookup, "__self__", None)
+    extra = []
     with tarfile.open(fileobj=stream, mode="r|", bufsize=1024 * 1024) as tar:
         for m in tar:
             if not m.isfile() or not re.search(r"/trace_full_[0-9a-fA-F]{6}\.json(?:\.gz)?$", m.name):
@@ -181,17 +184,30 @@ def read_archive(stream, lookup, airports):
             with gzip.GzipFile(fileobj=tar.extractfile(m)) as f:
                 head = f.read(512)
                 # B- includes mainland, Taiwan and Hong Kong registered aircraft.
-                if not re.search(rb'"(?:r"\s*:\s*"B-|icao"\s*:\s*"(?:78|79|7a|7b|899))', head, re.I):
+                domestic = re.search(rb'"(?:r"\s*:\s*"B-|icao"\s*:\s*"(?:78|79|7a|7b|899))', head, re.I)
+                if not domestic and not (aircraft and archive_regional.regional_header(head)):
                     continue
                 raw = head + f.read(32_000_000)
             if len(raw) < 32_000_000:
-                rows.extend(trace_hits(json.loads(raw), lookup, airports))
+                try:
+                    data = json.loads(raw)
+                except (UnicodeError, ValueError):
+                    if domestic:
+                        raise
+                    continue
+                if domestic:
+                    rows.extend(trace_hits(data, lookup, airports))
+                if aircraft and index:
+                    try:
+                        extra.extend(archive_regional.trace_rows(data, index, airports, aircraft))
+                    except (AttributeError, TypeError, KeyError, ValueError, OverflowError, OSError):
+                        continue
     if not rows:
         raise ValueError("No mainland traces in archive")
-    return rows
+    return rows + extra
 
 
-def daily(client, day, lookup, airports):
+def daily(client, day, lookup, airports, aircraft=None):
     path = CACHE / f"legs-{day}.json"
     if path.exists():
         return json.loads(path.read_bytes())
@@ -214,9 +230,12 @@ def daily(client, day, lookup, airports):
                 for chunk in part.iter_bytes(1024 * 1024):
                     stream.write(chunk)
         stream.seek(0)
-        rows = read_archive(stream, lookup, airports)
+        rows = read_archive(stream, lookup, airports, aircraft)
     CACHE.mkdir(exist_ok=True, parents=True)
-    save_rows(path, rows)
+    if aircraft:
+        # This is an evidence cache, not a published snapshot. Preserve
+        # conflicting aircraft so subsequent replays reject the same cases.
+        write_snapshot(path, json.dumps(rows, ensure_ascii=False, separators=(",", ":")))
     print(day, len(rows), "airborne matches", flush=True)
     return rows
 
@@ -278,7 +297,7 @@ def main():
     # Recheck the latest legacy archive once on upgrade. Reuse both UTC
     # caches in the next normal run. Do not advance or roll back the date.
     review = (not day and last == (today - timedelta(days=1)).isoformat()
-              and previous.get("leg_version", 0) < 3)
+              and previous.get("leg_version", 0) < 4)
     if review:
         day = today - timedelta(days=1)
     elif not day:
@@ -291,12 +310,17 @@ def main():
     if not asyncio.run(index.load(timeout=60)):
         raise RuntimeError("No route index")
     airports = mainland_airports(index.cache_dir / "airports.csv")
+    tar = Tar1090AircraftIndex()
+    if not asyncio.run(tar.load(timeout=60)):
+        print("::warning::Aircraft registry unavailable. Retaining the original mainland archive pass.")
+        if review:
+            return
     with httpx.Client(follow_redirects=True, timeout=90) as client:
-        candidates = daily(client, day, index.lookup, airports)
+        candidates = daily(client, day, index.lookup, airports, tar.aircraft)
         if candidates is None:
             print(f"::notice::{day} UTC archive has not been published. Keeping coverage unchanged for retry.")
             return
-        candidates += daily(client, day - timedelta(days=1), index.lookup, airports)
+        candidates += daily(client, day - timedelta(days=1), index.lookup, airports, tar.aircraft)
         try:
             ref = hk_reference(client, label, airports)
         except (httpx.HTTPError, ValueError, KeyError):
@@ -309,9 +333,22 @@ def main():
     before = read_rows(path.read_bytes(), label) if path.exists() else []
     if review and not before:
         raise ValueError("Missing snapshot during archive review")
-    after = merge(mark_unresolved(before, index), candidates, label)
+    extra = [r for r in candidates if r.get("capture_method") in archive_regional.METHODS]
+    regular = [r for r in candidates if r.get("capture_method") not in archive_regional.METHODS]
+    after = (before if review and previous.get("leg_version") == 3
+             else merge(mark_unresolved(before, index), regular, label))
+    if extra:
+        adjacent = []
+        for delta in (-1, 1):
+            other = path.with_name((day + timedelta(days=delta)).isoformat() + ".json")
+            if other.exists():
+                adjacent.extend(read_rows(other.read_bytes(), other.stem))
+        after = archive_regional.append_verified(after, extra, label, adjacent)
+        after.sort(key=lambda r: (r["flight_no"], r["origin"]))
     stats = report(label, before, after, airports, ref)
-    stats["leg_version"] = 3
+    stats["leg_version"] = 4 if tar.aircraft else 3
+    for method in archive_regional.METHODS:
+        stats[method] = sum(r.get("capture_method") == method for r in after)
     stats["traced_segments"] = sum(r.get("source") == "adsb_trace" for r in after)
     stats["added"] = len(after) - len(before)
     if review:

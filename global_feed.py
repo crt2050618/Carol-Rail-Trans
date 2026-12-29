@@ -41,16 +41,21 @@ def bearing(a, b):
 
 def on_route(ac, start, end):
     """Reject stale positions, ground traffic and geographically unlikely routes."""
+    seen, pos_age = ac.get("seen_sec"), ac.get("seen_pos")
+    return (_number(seen) and _number(pos_age) and 0 <= seen <= 45 and 0 <= pos_age <= 45
+            and fits_leg(ac, start, end))
+
+
+def fits_leg(ac, start, end):
+    """Geometry shared by live fixes and dated archive points."""
     if len(start) != 3 or len(end) != 3:
         return False
     lat, lon, track = (ac.get(k) for k in ("lat", "lon", "track"))
     alt, speed = ac.get("alt_baro"), ac.get("ground_speed")
-    seen, pos_age = ac.get("seen_sec"), ac.get("seen_pos")
-    if (not all(map(_number, (lat, lon, track, alt, speed, seen, pos_age, *start, *end)))
+    if (not all(map(_number, (lat, lon, track, alt, speed, *start, *end)))
             or not (-90 <= lat <= 90 and -180 <= lon <= 180 and 0 <= track <= 360)
             or not all(-90 <= point[0] <= 90 and -180 <= point[1] <= 180 for point in (start, end))
-            or not (300 <= alt <= 49000 and 70 < speed <= 760)
-            or not (0 <= seen <= 45 and 0 <= pos_age <= 45)):
+            or not (300 <= alt <= 49000 and 70 < speed <= 760)):
         return False
     current = (lat, lon)
     km = distance(start, end)
@@ -83,6 +88,12 @@ def operator(cs):
     return prefix[:2]
 
 
+def plausible_model(model, altitude, speed, km):
+    if model in {"C208", "DHC6", "Y12", "Y12F"}:
+        return altitude <= 25000 and speed <= 300 and km <= 1200
+    return model not in SHORT_HAUL or (altitude <= 30000 and speed <= 420 and km <= 1650)
+
+
 def candidate(ac, index, mainland, aircraft, now):
     cs = ac.get("callsign") or ""
     reg = normalize_registration(ac.get("registration"))
@@ -107,12 +118,8 @@ def candidate(ac, index, mainland, aircraft, now):
     a, b = route
     if a == b or not on_route(ac, index.positions[a], index.positions[b]):
         return None
-    if model in SHORT_HAUL and (ac["alt_baro"] > 30000 or ac["ground_speed"] > 420
-                                or distance(index.positions[a], index.positions[b]) > 1650):
-        return None
-    if model in {"C208", "DHC6", "Y12", "Y12F"} and (
-            ac["alt_baro"] > 25000 or ac["ground_speed"] > 300
-            or distance(index.positions[a], index.positions[b]) > 1200):
+    if not plausible_model(model, ac["alt_baro"], ac["ground_speed"],
+                           distance(index.positions[a], index.positions[b])):
         return None
     hit = aircraft.get(hx)
     if hit:

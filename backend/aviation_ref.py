@@ -638,7 +638,9 @@ def normalize_aircraft_code(raw: str | None) -> str:
         if len(alias) >= 4 and (alias in compact or alias in no_space):
             return AIRCRAFT_ALIASES[alias]
     for code in AIRCRAFT_TYPES:
-        if code in no_space:
+        # Do not reinterpret an unrelated four-character designator
+        # (e.g. Cirrus SF50) as an embedded three-letter one (Fokker F50).
+        if code in no_space and (len(code) >= 4 or re.search(r"\b" + re.escape(code) + r"\b", compact)):
             return code
     return no_space[:10]
 

@@ -924,6 +924,9 @@
     if (cov.day) {
       const label = cov.prior_report ? "归档复核（已排除待核航段）" : "归档补采";
       lines.push(`${cov.day} ${label} · 大陆境内 ${cov.before.domestic_auto_today} → ${cov.after.domestic_auto_today} 班`);
+      if (cov.archive_segment || cov.archive_regional) {
+        lines.push(`归档多点匹配 · 国内经停航段 ${Number(cov.archive_segment || 0)} 条，海外支线 ${Number(cov.archive_regional || 0)} 条。仅核实空中飞行。`);
+      }
       if (cov.hkg_total) {
         const pct = n => (100 * n / cov.hkg_total).toFixed(1) + "%";
         lines.push(`香港往返大陆客运覆盖 · ${cov.hkg_before}/${cov.hkg_total}（${pct(cov.hkg_before)}）→ ${cov.hkg_after}/${cov.hkg_total}（${pct(cov.hkg_after)}）`);
