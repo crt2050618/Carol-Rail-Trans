@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Verified airline and SYX backfill against 8a34ca6
+
+- Dec 20–29 Beijing time, counted by date, normalized flight number and ordered mainland endpoints with a known aircraft type. 65,203 → 65,557 legs (+354), western pairs 3,197 → 3,292 (+95), distinct directional domestic routes 3,230 → 3,280. No previously queryable leg lost. Attribution of the newly visible legs is SYX 164, 3U 108, HNA group 78, TV 4. All 354 have individual registrations. The regional subset was unchanged in this batch. No total-schedule denominator is claimed.
+- 150 distinct dated searches were saved and combined with all existing observations, 406 validated airport events and the first 80 HNA events. Dated airline evidence now has 1,157 identified of 1,613 checked arrivals in the trial, 456 awaiting aircraft. Retained all prior fields or their individual prior observations, including the CGZ7106/GY7106 alias. The two midnight fixes retain the earlier aircraft. No alteration of the current day's live snapshot.
+- Checked all 32 reference legs and all prior raw records. An isolated SQLite replay preserved 286,874 IDs, integrity OK, first pass 256 new / 338 updated, second pass zero changes. All 1,657 audited observations and pending sets agreed with Pages. Additional HNA lookups and archive-v5 replays are measured separately.
+
 ## 2026-12-30 — Reduce desktop export memory and quarantine conflicting service dates
 
 - SQLite now orders export by indexed service date. Stream one day at a time and release its flight rows, keys and lookups before the next day. Keep the duplicate-merge path when repeated raw keys exist. Identical outputs from the prior and updated code against the same 286k-record database copy, including 2,481 additions to an isolated folder. Windows peak working set dropped from 503.6 to 191.0 MiB for this export, 4.4 s to 3.2 s. This measures the export process only.
