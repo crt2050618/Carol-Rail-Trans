@@ -1,12 +1,12 @@
 {
   "day": "2026-12-28",
   "before": {
-    "mainland_auto_today": 9672,
-    "domestic_auto_today": 7132
+    "mainland_auto_today": 9694,
+    "domestic_auto_today": 7152
   },
   "after": {
-    "mainland_auto_today": 9674,
-    "domestic_auto_today": 7132
+    "mainland_auto_today": 9694,
+    "domestic_auto_today": 7152
   },
   "hkg_total": 219,
   "hkg_before": 217,
@@ -25,37 +25,49 @@
       48
     ],
     "CTU-PEK": [
-      27,
-      27
+      28,
+      28
     ],
     "CAN-CTU": [
       0,
       0
     ]
   },
-  "leg_version": 5,
+  "leg_version": 6,
   "net_legs": {
-    "total": 28159,
+    "total": 2574,
     "domestic": 0,
     "western": 0,
-    "regional": 58,
-    "overseas": 28157
+    "regional": 1417,
+    "overseas": 2574
   },
-  "archive_segment": 284,
-  "archive_regional": 7767,
-  "archive_global": 28099,
+  "observed_terminals": 1980,
+  "archive_segment": 283,
+  "archive_regional": 9184,
+  "archive_global": 29256,
   "archive_international": 2,
-  "traced_segments": 284,
-  "added": 28159,
+  "traced_segments": 283,
+  "added": 2574,
   "reviews": {
     "2026-12-28": {
-      "version": 5,
-      "added": 28159,
-      "total": 28159,
+      "version": 6,
+      "added": 2574,
+      "total": 2574,
       "domestic": 0,
       "western": 0,
-      "regional": 58,
-      "overseas": 28157
+      "regional": 1417,
+      "overseas": 2574,
+      "history": [
+        {
+          "version": 5,
+          "added": 28159,
+          "total": 28159,
+          "domestic": 0,
+          "western": 0,
+          "regional": 58,
+          "overseas": 28157
+        }
+      ]
     },
     "2026-12-27": {
       "version": 5,
@@ -133,12 +145,12 @@
   "prior_report": {
     "day": "2026-12-28",
     "before": {
-      "mainland_auto_today": 9292,
-      "domestic_auto_today": 6752
+      "mainland_auto_today": 9672,
+      "domestic_auto_today": 7132
     },
     "after": {
-      "mainland_auto_today": 9596,
-      "domestic_auto_today": 7056
+      "mainland_auto_today": 9674,
+      "domestic_auto_today": 7132
     },
     "hkg_total": 219,
     "hkg_before": 217,
@@ -165,20 +177,31 @@
         0
       ]
     },
-    "leg_version": 4,
-    "archive_segment": 304,
-    "archive_regional": 7709,
-    "traced_segments": 304,
-    "added": 7943,
-    "prior_report": {
+    "leg_version": 5,
+    "net_legs": {
+      "total": 28159,
+      "domestic": 0,
+      "western": 0,
+      "regional": 58,
+      "overseas": 28157
+    },
+    "archive_segment": 284,
+    "archive_regional": 7767,
+    "archive_global": 28099,
+    "archive_international": 2,
+    "traced_segments": 284,
+    "added": 28159
+  },
+  "prior_reports": [
+    {
       "day": "2026-12-28",
       "before": {
-        "mainland_auto_today": 9016,
-        "domestic_auto_today": 6477
+        "mainland_auto_today": 9292,
+        "domestic_auto_today": 6752
       },
       "after": {
-        "mainland_auto_today": 9146,
-        "domestic_auto_today": 6606
+        "mainland_auto_today": 9596,
+        "domestic_auto_today": 7056
       },
       "hkg_total": 219,
       "hkg_before": 217,
@@ -205,9 +228,50 @@
           0
         ]
       },
-      "leg_version": 3,
-      "traced_segments": 0,
-      "added": 153
+      "leg_version": 4,
+      "archive_segment": 304,
+      "archive_regional": 7709,
+      "traced_segments": 304,
+      "added": 7943,
+      "prior_report": {
+        "day": "2026-12-28",
+        "before": {
+          "mainland_auto_today": 9016,
+          "domestic_auto_today": 6477
+        },
+        "after": {
+          "mainland_auto_today": 9146,
+          "domestic_auto_today": 6606
+        },
+        "hkg_total": 219,
+        "hkg_before": 217,
+        "hkg_after": 217,
+        "routes": {
+          "PEK-SHA": [
+            38,
+            38
+          ],
+          "PEK-CAN": [
+            20,
+            20
+          ],
+          "SHA-SZX": [
+            48,
+            48
+          ],
+          "CTU-PEK": [
+            27,
+            27
+          ],
+          "CAN-CTU": [
+            0,
+            0
+          ]
+        },
+        "leg_version": 3,
+        "traced_segments": 0,
+        "added": 153
+      }
     }
-  }
+  ]
 }
