@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Small-aircraft photo reliability on both web clients
+
+- Registration cards now try up to three distinct same-tail Planespotters thumbnails, then ADSBdb and finally licensed Wikimedia Commons thumbnails via the exact aircraft category and an independent filename check. Never match by aircraft family. Strict origins, title, author, rights and width checks. The final JetPhotos link remains when there is no eligible thumbnail. No bulk picture storage, new Worker/KV requests or build dependencies.
+- Tested 7 real additions in Chrome at 1366 and 390 pixels. Initially neither view could display XE202 N958JX (Dec 28 DAL → LAS). Verified the [Liam Thompson reference photo](https://commons.wikimedia.org/wiki/File:N958JX_(55207615397).jpg) with linked CC BY-SA 4.0 on flight and tail views, 500px, plus failover from an intentionally broken large XA-MXC image to a correct 200px image. No layout overflow. 246 Python and 31 Node tests passed. Stdlib Pages package checked.
+
 ## 2026-12-30 — Meilan terminal evidence and direct airline lookups
 
 - Production check after 79ee3e8 found all 11 published day hashes identical to the local build. Confirmed each of 354 mainland and 28,159 Dec 28 archive additions on the published site and desktop SQLite. Desktop automatic sync added 28,809 rows, updated 366 and uploaded none. The archive rebase preserved both sides including prior observations.

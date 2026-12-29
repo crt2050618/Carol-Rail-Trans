@@ -24,6 +24,45 @@ test("regional jet and turboprop photos require the full registration and truste
     assert.equal(matchedPhoto([...bad,correct],reg).photo,correct);
   }
 });
+test("retry other sizes and images only for the exact registered aircraft", () => {
+  const {matchedPhoto} = context.window.AeroLibrary;
+  const one = {link:"https://www.planespotters.net/photo/1/xa-mxc-embraer",
+    thumbnail_large:{src:"https://t.plnspttrs.net/a.jpg"}, thumbnail:{src:"https://t.plnspttrs.net/b.jpg"}};
+  const two = {...one, thumbnail:{src:"https://t.plnspttrs.net/c.jpg"}};
+  const other = {...one, link:one.link.replace("xa-mxc","xa-mxca"), thumbnail:{src:"https://t.plnspttrs.net/d.jpg"}};
+  const items = [one, other, two], tried = new Set();
+  for (const name of ["a", "b", "c"]) {
+    const {src} = matchedPhoto(items, "XA-MXC", tried);
+    assert.equal(src, "https://t.plnspttrs.net/" + name + ".jpg");
+    tried.add(src);
+  }
+  assert.equal(matchedPhoto(items, "XA-MXC", tried), null);
+  assert.equal(matchedPhoto([{...one, thumbnail_large:{src:"javascript:void(0)"}}], "XA-MXC").src,
+    one.thumbnail.src);
+});
+
+test("Commons fallback checks the title, thumbnail, author and matching license", () => {
+  const {commonsPhoto} = context.window.AeroLibrary;
+  const meta = {Artist:{value:'<a rel="nofollow">Liam Thompson</a>'}, License:{value:"cc-by-sa-4.0"},
+    LicenseUrl:{value:"https://creativecommons.org/licenses/by-sa/4.0"}, Restrictions:{value:""}};
+  const info = {descriptionurl:"https://commons.wikimedia.org/wiki/File:N958JX_(55207615397).jpg",
+    thumburl:"https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6d/N958JX_%2855207615397%29.jpg/500px-N958JX_%2855207615397%29.jpg",
+    thumbwidth:500, extmetadata:meta};
+  const page = {title:"File:N958JX (55207615397).jpg",ns:6,imageinfo:[info]};
+  const photo = commonsPhoto([null, page],"N958JX");
+  assert.equal(photo.author,"Liam Thompson");
+  assert.equal(photo.label,"CC BY-SA 4.0");
+  assert.equal(photo.license,meta.LicenseUrl.value);
+  assert.equal(photo.link,info.descriptionurl);
+  assert.equal(photo.src,info.thumburl);
+  assert.equal(commonsPhoto([page], "N958J"),null);
+  for (const patch of [{thumbwidth:2400},{thumburl:"https://example.org/test.jpg"},
+      {thumburl:info.thumburl.replace("N958JX","N958JXA")}, {descriptionurl:info.descriptionurl.replace("N958","N911")},
+      {extmetadata:{...meta, Artist:undefined}}, {extmetadata:{...meta, Restrictions:{value:"restricted"}}},
+      {extmetadata:{...meta, License:{value:"cc-by-3.0"}}}, {extmetadata:{...meta, LicenseUrl:{value:"https://wrong.org/"}}}]) {
+    assert.equal(commonsPhoto([{...page, imageinfo:[{...info, ...patch}]}],"N958JX"),null);
+  }
+});
 const row = {flight_date: "2026-12-24", origin: "HAK", destination: "TSN", registration: "B-8331"};
 const midnight = Date.parse("2026-12-23T16:00:00Z");
 const select = (rows, now = midnight) => todayRecord(rows, "HAK", "TSN", now).row;

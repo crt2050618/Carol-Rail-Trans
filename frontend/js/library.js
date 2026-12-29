@@ -190,18 +190,56 @@ window.AeroLibrary = (() => {
   }
   const validReg = reg => /^[A-Z0-9]{1,4}-?[A-Z0-9]{2,6}$/.test(reg || "") &&
     !/^(UNKNOWN|NONE|NULL|NIL|0+)$/.test(reg);
-  function matchedPhoto(photos, reg) {
+  function trustedUrl(raw, hosts) {
+    try {
+      const url = new URL(raw);
+      if (url.protocol === "https:" && !url.username && !url.password && hosts.includes(url.host)) return url;
+    } catch { /* malformed metadata */ }
+    return null;
+  }
+  function matchedPhoto(photos, reg, tried = new Set()) {
     if (!validReg(reg) || !Array.isArray(photos)) return null;
     for (const photo of photos) {
+      const url = trustedUrl(photo?.link, ["www.planespotters.net"]);
+      const slug = url?.pathname.match(/^\/photo\/\d+\/([^/]+)$/)?.[1]?.toUpperCase() || "";
+      if (!(slug.startsWith(reg + "-") || slug.startsWith(compact(reg) + "-"))) continue;
+      for (const item of [photo.thumbnail_large, photo.thumbnail]) {
+        const src = trustedUrl(item?.src, ["t.plnspttrs.net"])?.href;
+        if (src && !tried.has(src)) return {photo, src};
+      }
+    }
+    return null;
+  }
+  function commonsPhoto(pages, reg) {
+    // Only files from the exact registration category with the same identifier
+    // in the filename. A text search for B-1885 also returns people born in 1885.
+    if (!validReg(reg) || !Array.isArray(pages)) return null;
+    const token = new RegExp("(^|[^A-Z0-9])" + reg + "(?=$|[^A-Z0-9])", "i");
+    for (const page of pages) {
+      const info = page?.imageinfo?.[0], meta = info?.extmetadata;
+      if (page?.ns !== 6 || !meta || meta.Restrictions?.value || meta.Attribution?.value ||
+          !/^File:.+\.jpe?g$/i.test(page.title) || !token.test(page.title.slice(5))) continue;
+      const link = trustedUrl(info.descriptionurl, ["commons.wikimedia.org"]);
+      const src = trustedUrl(info.thumburl, ["thumb.wikimedia.org", "upload.wikimedia.org"]);
+      if (!link || !src || !src.pathname.startsWith("/wikipedia/commons/thumb/") ||
+          !Number.isInteger(info.thumbwidth) || info.thumbwidth > 640 || info.thumbwidth < 120) continue;
       try {
-        const url = new URL(photo.link);
-        const match = url.pathname.match(/^\/photo\/\d+\/([^/]+)$/);
-        const slug = match?.[1]?.toUpperCase() || "";
-        if (url.origin !== "https://www.planespotters.net" ||
-            !(slug.startsWith(reg + "-") || slug.startsWith(compact(reg) + "-"))) continue;
-        const src = photo.thumbnail_large?.src || photo.thumbnail?.src;
-        if (new URL(src).origin === "https://t.plnspttrs.net") return {photo, src};
-      } catch { /* try the next item, never guess from another registration */ }
+        const file = page.title.replace(/ /g, "_");
+        if (decodeURIComponent(link.pathname) !== "/wiki/" + file ||
+            decodeURIComponent(src.pathname.split("/").at(-2)) !== file.slice(5)) continue;
+      } catch { continue; }
+      const license = trustedUrl(meta.LicenseUrl?.value, ["creativecommons.org"]);
+      const kind = license?.pathname.match(/^\/licenses\/(by(?:-sa)?)\/(2\.0|2\.5|3\.0|4\.0)\/?$/);
+      const cc0 = /^\/publicdomain\/zero\/1\.0\/?$/.test(license?.pathname);
+      if (!kind && !cc0) continue;
+      const code = cc0 ? "cc-zero" : "cc-" + kind[1] + "-" + kind[2];
+      if (meta.License?.value !== code) continue;
+      // Never insert upstream HTML into the page, including author credits.
+      const author = String(meta.Artist?.value || "").replace(/<[^>]*>/g,"")
+        .replace(/&amp;/g,"&").replace(/&#39;/g,"'").replace(/&quot;/g, '"').trim();
+      if (!author || author.length > 64 || /[<>\r\n]/.test(author)) continue;
+      const label = cc0 ? "CC0 1.0" : "CC " + kind[1].toUpperCase() + " " + kind[2];
+      return {author, label, link:link.href, src:src.href, license:license.href, title:page.title.slice(5)};
     }
     return null;
   }
@@ -218,55 +256,90 @@ window.AeroLibrary = (() => {
     photos.set(key, {data, until: Date.now() + 10 * 60000});
     return data;
   }
+  function displayPhoto(box, src, href, credit, fail, rights) {
+    if (!box.isConnected) return;
+    const a = link("", href);
+    const img = el("img");
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    img.alt = box.dataset.reg + " 注册号照片";
+    img.onerror = () => {
+      if (img.isConnected && box.contains(img)) fail();
+    };
+    a.append(img);
+    if (rights) {
+      a.title = rights.title;
+      const caption = el("small", "lib-license");
+      caption.append(link(credit, href), " · ", link(rights.label, rights.license));
+      box.replaceChildren(a, caption);
+    } else {
+      a.append(el("small", "", credit));
+      box.replaceChildren(a);
+    }
+    img.src = src;
+  }
+  async function commonsFallback(box, reg, fallback) {
+    // One additional on-demand metadata query for a flight or a registration.
+    // No bulk catalogue scans and no claims about a specific livery.
+    if (!box.isConnected || !box.dataset.endpoint) return fallback();
+    const category = "Category:" + reg + " (aircraft)";
+    const url = new URL("https://commons.wikimedia.org/w/api.php");
+    url.search = new URLSearchParams({action:"query", format:"json", formatversion:2, origin:"*", maxlag:5,
+      generator:"categorymembers", gcmtype:"file", gcmtitle:category, gcmlimit:4,
+      prop:"imageinfo", iiprop:"url|extmetadata", iiurlwidth:500,
+      iiextmetadatafilter:"Artist|License|LicenseUrl|Attribution|Restrictions"});
+    const key = "commons:" + reg;
+    try {
+      const result = await photoLookup(key, url.href);
+      if (!box.isConnected) return;
+      const photo = commonsPhoto(result?.query?.pages, reg);
+      if (!photo) return fallback();
+      displayPhoto(box, photo.src, photo.link, "© " + photo.author + " / Commons", fallback, photo);
+    } catch {
+      photos.delete(key);
+      fallback();
+    }
+  }
   async function alternatePhoto(box) {
     if (!box.isConnected) return;
     const reg = box.dataset.reg;
-    const fallback = () => box.replaceChildren(link("在 JetPhotos 查看 " + reg + " ↗",
-      "https://www.jetphotos.com/registration/" + encodeURIComponent(reg)));
+    const fallback = () => {
+      if (box.isConnected) box.replaceChildren(link("在 JetPhotos 查看 " + reg + " ↗",
+        "https://www.jetphotos.com/registration/" + encodeURIComponent(reg)));
+    };
+    const commons = () => commonsFallback(box, reg, fallback);
     try {
       const key = "db:" + reg;
       const data = await photoLookup(key, "https://api.adsbdb.com/v0/aircraft/" + encodeURIComponent(reg));
       if (!box.isConnected) return;
       const aircraft = data?.response?.aircraft;
-      if (!aircraft || compact(aircraft.registration) !== compact(reg)) return fallback();
-      const src = new URL(aircraft.url_photo);
-      if (src.origin !== "https://image.airport-data.com" || !/^\/aircraft\/\d+\.jpg$/.test(src.pathname)) return fallback();
-      const a = link("", src.href);
-      const img = el("img");
-      img.decoding = "async";
-      img.referrerPolicy = "no-referrer";
-      img.alt = reg + " 注册号照片";
-      img.onerror = fallback;
-      img.src = src.href;
-      a.append(img, el("small", "", "机号参考 · Airport-Data.com / ADSBdb"));
-      box.replaceChildren(a);
+      if (!aircraft || compact(aircraft.registration) !== compact(reg)) return commons();
+      const src = trustedUrl(aircraft.url_photo, ["image.airport-data.com"]);
+      if (!src || !/^\/aircraft\/\d+\.jpg$/.test(src.pathname)) return commons();
+      displayPhoto(box, src.href, src.href, "机号参考 · Airport-Data.com / ADSBdb", commons);
     } catch {
       photos.delete("db:" + reg);
-      fallback();
+      commons();
     }
   }
   async function showPhoto(box) {
     const reg = box.dataset.reg;
     const url = box.dataset.endpoint || "https://api.planespotters.net/pub/photos/reg/" + encodeURIComponent(reg);
-    const fail = () => alternatePhoto(box);
     try {
       const result = await photoLookup(url, url);
-      if (!box.isConnected) return;
-      const matched = matchedPhoto(result?.photos, reg);
-      if (!matched) return fail();
-      const {photo, src} = matched;
-      const a = link("", photo.link);
-      const img = el("img");
-      img.decoding = "async";
-      img.referrerPolicy = "no-referrer";
-      img.alt = reg + " 注册号照片";
-      img.onerror = fail;
-      img.src = src;
-      a.append(img, el("small", "", "机号参考 · © " + photo.photographer + " / Planespotters.net"));
-      box.replaceChildren(a);
+      const tried = new Set();
+      const next = () => {
+        if (!box.isConnected) return;
+        const matched = tried.size < 3 && matchedPhoto(result?.photos, reg, tried);
+        if (!matched) return alternatePhoto(box);
+        const {photo, src} = matched;
+        tried.add(src);
+        displayPhoto(box, src, photo.link, "机号参考 · © " + photo.photographer + " / Planespotters.net", next);
+      };
+      next();
     } catch {
       photos.delete(url);
-      fail();
+      alternatePhoto(box);
     }
   }
   const observer = typeof IntersectionObserver === "undefined" ? null :
@@ -592,5 +665,5 @@ window.AeroLibrary = (() => {
     }
   }
   return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, renderToday, todayRecord,
-    registration, mountPhoto, matchedPhoto, addFlightLogo, addFlightLogos};
+    registration, mountPhoto, matchedPhoto, commonsPhoto, addFlightLogo, addFlightLogos};
 })();
