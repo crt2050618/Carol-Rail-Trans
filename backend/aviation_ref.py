@@ -692,6 +692,8 @@ def normalize_registration(raw: str | None) -> str:
 _AIRFRAME_CORRECTIONS = {
     ("B-30D8", "781866", "A20N"): (
         "A21N", "https://www.planespotters.net/airframe/airbus-a321neo-b-30d8-sichuan-airlines/rmdl1g"),
+    ("B-30EE", "781919", "A20N"): (
+        "A21N", "https://www.planespotters.net/airframe/airbus-a321neo-b-30ee-china-southern-airlines/3wvnjq"),
     ("B-329Y", "781DB9", "A319"): (
         "A19N", "https://www.flightradar24.com/data/aircraft/b-329y"),
 }

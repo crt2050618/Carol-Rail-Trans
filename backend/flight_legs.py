@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from math import asin, cos, radians, sin, sqrt
 
 from backend.aviation_ref import (REGIONAL_TYPES, extract_airline_iata, flight_identity, flight_no_to_callsign,
@@ -10,7 +10,8 @@ from backend.aviation_ref import (REGIONAL_TYPES, extract_airline_iata, flight_i
 
 RADAR = {"adsb_lol", "adsb_fi", "airplanes_live", "opensky"}
 WESTERN_AIRLINES = {"airline_3u", "airline_cz", "airline_tv"}
-EVIDENCE = WESTERN_AIRLINES | {"airline_hna", "airport_hyn", "airport_ctu", "adsb_trace", "verified_history"}
+EVIDENCE = WESTERN_AIRLINES | {"airline_hna", "airport_hyn", "airport_ctu", "airport_syx",
+                               "adsb_trace", "verified_history"}
 PENDING = "route_pending"
 
 
@@ -121,6 +122,34 @@ def remember(best, other):
     return dict(best, prior_observations=prior)
 
 
+def _airport_update(old, row):
+    """Resolve only compatible hits or a radar sighting from a previous night."""
+    if old.get("source") not in RADAR | {"demo"}:
+        return False
+    if old.get("source") == "demo":
+        return True
+    if old.get("destination") and old["destination"] != row["destination"] and old.get("status") != PENDING:
+        return False
+    if not old.get("registration"):
+        return not old.get("icao_hex") or old["icao_hex"] == row["icao_hex"]
+    if normalize_registration(old["registration"]) == row["registration"]:
+        return not old.get("icao_hex") or old["icao_hex"] == row["icao_hex"]
+    # A midnight fix can be the preceding evening's departing aircraft.
+    # Require an exact direction, a large separation and no later radar fixes.
+    if old.get("destination") != row["destination"] or row.get("status") != "departed":
+        return False
+    try:
+        zone = timezone(timedelta(hours=8))
+        dep = datetime.fromisoformat(row["dep_date_actual"] + "T" + row["dep_time_actual"]).replace(tzinfo=zone)
+        times = [datetime.fromisoformat(old["captured_at"])]
+        times.extend(datetime.fromtimestamp(t, zone) for t, source in old.get("radar_times", []))
+        return all(t.tzinfo is not None and t.astimezone(zone).hour < 6
+                   and t.astimezone(zone).date().isoformat() == row["flight_date"]
+                   and dep - t > timedelta(hours=12) for t in times)
+    except (TypeError, ValueError, KeyError, OSError, OverflowError):
+        return False
+
+
 def apply_evidence(rows, events):
     """Merge one day by normalized flight and origin. No tail is copied across legs."""
     from backend.database import SOURCE_PRIORITY
@@ -147,6 +176,8 @@ def apply_evidence(rows, events):
         if key is not None:
             old = result[key]
             if old.get("source") not in RADAR | EVIDENCE | {"demo", "airport_tpe"}:
+                continue
+            if source == "airport_syx" and not _airport_update(old, row):
                 continue
             upgrade = (source in WESTERN_AIRLINES and source == old.get("source")
                        and row.get("registration") and not old.get("registration")
@@ -177,7 +208,7 @@ def apply_evidence(rows, events):
             # An airline confirmation takes precedence over a stale callsign route.
             # Preserve the observation itself, even for changed itineraries.
             if (not old.get("origin") or not old.get("destination")
-                    or (source in WESTERN_AIRLINES | {"airline_hna"} and old.get("registration")
+                    or (source in WESTERN_AIRLINES | {"airline_hna", "airport_syx"} and old.get("registration")
                         and normalize_registration(old["registration"]) == row["registration"]
                         and old.get("destination") == row["destination"])):
                 result[i] = remember(dict(old, status=PENDING), old)

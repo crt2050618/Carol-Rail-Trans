@@ -10,6 +10,7 @@ import json
 import re
 
 import httpx
+import sanya_feed
 import western_feed
 from western_feed import PLATEAU, WEST
 from backend import movement_history as history
@@ -619,8 +620,12 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
             await western_feed.collect(client, name, state, now, directory, index, airports, tails, events)
         await run(name, lookup)
 
+    async def sanya(client, state):
+        await sanya_feed.collect(client, state, now, airports, tails, events)
+
     if airports:
         await asyncio.gather(run("airline_hna", airline), run("airport_hyn", taizhou),
+                             run(sanya_feed.SOURCE, sanya),
                              run("airport_ctu", chengdu), western("airline_3u"),
                              western("airline_cz"), western("airline_tv"))
     else:

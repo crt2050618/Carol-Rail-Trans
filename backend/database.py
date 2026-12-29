@@ -33,6 +33,7 @@ SOURCE_PRIORITY: dict[str, float] = {
     "airport_ctu": 3.2,
     "verified_history": 3.25,
     "adsb_trace": 3.3,
+    "airport_syx": 3.35,
     "airline_tv": 3.4,
     "airline_cz": 3.4,
     "airline_3u": 3.5,

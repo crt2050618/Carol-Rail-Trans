@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Sanya airport movement evidence
+
+- `sanya_feed.py` reads [SYX domestic arrivals](https://www.sanyaairport.com/ddhb) and departures with the existing cloud collector. Yesterday's two boards advance independently from 02:00 BJT, one page per direction per run. One late first-page check follows at 10:00. Deferred page retries and host backoff apply. No new service, credentials, Node build or client polling.
+- Require an actual directional status, the operating flight, an unambiguous adjacent leg, a matching registration and compatible registry model. Preserve displaced evidence. Protect manual, airline and conflicting same-day hits. Two 00:xx radar sightings on Dec 29 (PN6214 and CZ6747) matched the Dec 28 23:xx departures and identified different aircraft from the Dec 29 departures. Only allow that correction for the same direction with a gap over 12 hours. Correct [B-30EE](https://www.planespotters.net/airframe/airbus-a321neo-b-30ee-china-southern-airlines/3wvnjq) only on the specific 781919/A20N discrepancy.
+- Both clients label airport evidence. Dec 29 partial trial, pages 1–15 plus the next arrival page, found 181 accepted movements and 69 additional visible legs with no loss. Full board review follows separately. Verified 206 Python tests, 29 Node tests and stdlib Pages build.
+
 ## 2026-12-29 — Dated airline arrivals and western follow-up
 
 - The 32 original misses are 30 distinct number/direction combinations. Track these in backend/movement_history.py. The public CZ, TV and 3U searches cover 20 directly. The remaining ten are monitored against incoming identified observations. Missing pair results get a by-number fallback. Bounded rechecks cover missed searches up to day seven. The daily arrival store supplies an additional rotating 14-day check against later aircraft evidence. No new service, paid API, Worker traffic or resident process.
