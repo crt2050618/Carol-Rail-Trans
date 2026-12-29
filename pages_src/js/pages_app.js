@@ -511,7 +511,7 @@
                   <td class="mono">${r.origin && r.destination ? esc(r.origin) + "→" + esc(r.destination) : "航段待核"}</td>
                   <td><strong class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</strong> ${r.is_widebody ? `<span class="badge badge-real">宽体</span>` : ""}</td>
                   <td>${r.registration ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}">${esc(r.registration)}</button>` : "-"}</td>
-                  <td>${esc(({airline_hna:"航司动态",airline_3u:"川航实况",airline_cz:"南航实况",airline_tv:"藏航联合核验",verified_history:"历史实飞核验",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",adsb_trace:"归档轨迹"})[r.source] || "云端记录")}</td>
+                  <td>${esc(({airline_hna:"航司动态",airline_3u:"川航实况",airline_cz:"南航实况",airline_tv:"藏航联合核验",verified_history:"历史实飞核验",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",adsb_trace:"归档轨迹",adsb_lol:"ADS-B 空中观测"})[r.source] || "云端记录")}</td>
                 </tr>`
                 )
                 .join("")}
@@ -525,7 +525,7 @@
       fn:d.flight_no, iata:d.airline_iata, icao:state.bundle.airline_icao?.[d.airline_iata], name:d.airline_name,
       legs:d.legs, origin:d.origin, destination:d.dest, from:apName(d.origin), to:apName(d.dest),
       rows:d.rows, days, sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
-      source:"云端记录 · "+d.total+" 条", base:state.authApiBase
+      source:"云端记录 · "+d.total+" 条", base:state.authApiBase, publicSnapshot:true
     }, selected => renderFlight(fn, false, selected));
     area.querySelectorAll("[data-jump-reg]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -903,6 +903,11 @@
 
     const cov = state.bundle.archive_coverage || {};
     const lines = [];
+    if (cs.global_feed) {
+      const world = cs.global_feed;
+      lines.push(`海外航段补采 · 今日 ${Number(world.today || 0)} 条，覆盖 ${Number(world.routes_today || 0)} 个方向，其中支线机型 ${Number(world.regional_today || 0)} 条。本轮新增 ${Number(world.added || 0)} 条。`);
+      if (world.error) lines.push("本轮海外航段匹配暂不可用，已保留之前的记录。");
+    }
     if (cs.movement_feed) {
       const feeds = cs.movement_feed;
       const boards = [["airline_hna","海航系"],["airline_3u","川航"],["airline_tv","藏航"],
@@ -930,6 +935,7 @@
     }
     document.getElementById("archiveCoverage").innerHTML = lines.map(line => `<p class="mt-6">${esc(line)}</p>`).join("");
     const zoneNames = {
+      global: "海外航段补采",
       cn_north: "华北",
       cn_northwest: "西北走廊",
       cn_central: "华中",

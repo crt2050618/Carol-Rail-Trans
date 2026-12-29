@@ -1,0 +1,169 @@
+"""Airborne matches must not invent landings, stops or marketing flight numbers."""
+import asyncio
+import json
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pytest
+
+import global_feed as g
+from backend.aviation_ref import (REGIONAL_TYPES, flight_identity, flight_no_to_callsign,
+                                  get_aircraft_info, get_airline_info, normalize_aircraft_code)
+from backend.services.providers import (
+    AdsbLolProvider, CHINA_FLEET_TYPE_BATCHES, CLOUD_FLEET_TYPE_BATCHES, VrsBulkRouteIndex,
+)
+from backend.services.cloud_git import merge_rows, refresh_status, save_rows
+
+NOW = datetime(2026, 12, 29, 0, 25, tzinfo=timezone(timedelta(hours=8)))
+TAR = {"A123AB": ("N123AB", "E145")}
+FIX = dict(hex="A123AB", callsign="PDT0123", registration="N123AB", aircraft_icao="E145",
+           lat=0., lon=1., track=90., alt_baro=14000, ground_speed=300.,
+           seen_sec=2, seen_pos=3, source="adsb_lol", snapshot_time=NOW.timestamp()+4)
+
+
+@pytest.fixture
+def index(tmp_path):
+    ref = VrsBulkRouteIndex(cache_dir=tmp_path)
+    ref.positions = {"AAA": (0., 0., 25.), "BBB": (0., 2., 100.)}
+    ref.routes = {"PDT0123": ("AAA", "BBB")}
+    return ref
+
+
+def match(index, planes=(FIX,), today=(), yesterday=(), mainland=frozenset({"CTU"}), tar=TAR):
+    return g.supplement(planes, today, yesterday, index, mainland, tar, NOW)
+
+
+def test_airborne_only_and_idempotent(index):
+    rows, stats = match(index)
+    assert stats == dict(checked=1, matched=1, added=1, regional=1, overnight=0)
+    row, = rows
+    assert (row["flight_no"], row["callsign"], row["airline_iata"]) == ("PT123", "PDT0123", "PT")
+    assert (row["origin"], row["destination"], row["registration"]) == ("AAA", "BBB", "N123AB")
+    assert row["status"] == "observed" and row["source"] == "adsb_lol"
+    assert row["capture_method"] == "global" and "lat" not in row and "arr_time_actual" not in row
+    assert row["captured_at"] == "2026-12-29T00:25:04+08:00"
+    assert not match(index, today=rows)[0]
+    for source in ("manual_import", "airline_3u", "adsb_lol"):
+        existing = dict(flight_no="PT0123", origin="CCC", source=source, status="route_pending")
+        assert not match(index, today=[existing])[0]
+        assert existing["origin"] == "CCC" and existing["status"] == "route_pending"
+    other = dict(row, captured_at=(NOW-timedelta(hours=1)).isoformat())
+    assert match(index, yesterday=[other])[1]["overnight"] == 1
+    assert match(index, yesterday=[dict(other, captured_at=(NOW-timedelta(days=1)).isoformat())])[0]
+    assert match(index, yesterday=[dict(other, origin="CCC")])[0]
+
+
+def test_ambiguous_calls_signals_and_references(index):
+    for different in ({"hex": "A124AB", "registration": "N124AB"},
+                      {"callsign": "PDT124", "registration": "N124AB"},
+                      {"callsign": "PDT124", "hex": "A124AB"}):
+        assert not match(index, planes=[FIX, dict(FIX, **different)])[0]
+    assert not match(index, mainland={"AAA"})[0]
+    assert not match(index, mainland=set())[0]
+    assert not match(index, tar={})[0]
+    assert not match(index, tar={"A123AB": ("N123AB", "E135")})[0]
+    assert not match(index, tar={"A123AB": ("N999XY", "E145")})[0]
+    for route in ((), ("AAA", "AAA"), ("AAA", "CCC", "BBB"), ("AAA", "ZZZ")):
+        index.routes["PDT0123"] = route
+        assert not match(index)[0]
+
+
+def test_global_merge_recounts_without_hiding_provenance(index, tmp_path):
+    row, = match(index)[0]
+    other = dict(row, registration="N500XY", icao_hex="A555AB", captured_at=NOW.isoformat())
+    merged, = merge_rows([other], [row])
+    assert merged["prior_observations"] == [other]
+    folder = tmp_path / "flights"
+    folder.mkdir()
+    pending = dict(row, flight_no="PT125", status="route_pending")
+    save_rows(folder/"2026-12-29.json", [merged, pending])
+    refresh_status(folder, [{"global_feed": {"added": 0, "today": 10}}])
+    status = json.loads((tmp_path / "latest_status.json").read_bytes())
+    assert status["global_feed"] == dict(added=0, today=1, routes_today=1, regional_today=1)
+
+
+@pytest.mark.parametrize("change", [
+    {"track": 270}, {"track": float("nan")}, {"lat": 2.4}, {"lon": 2.3},
+    {"lat": None}, {"ground_speed": 50.}, {"alt_baro": "ground"}, {"alt_baro": None},
+    {"seen_sec": 160}, {"seen_pos": 55}, {"seen_pos": None}, {"snapshot_time": None},
+    {"snapshot_time": NOW.timestamp()-3600}, {"registration": "UNKNOWN"}, {"hex": "FFFFFF"},
+    {"aircraft_icao": "UNKNOWN"}, {"source": "demo"}, {"hex": "781234"}, {"registration": "B-1234"},
+])
+def test_bad_fix_cannot_create_leg(index, change):
+    assert not match(index, planes=[dict(FIX, **change)], tar={"unused": None})[0]
+
+
+def test_short_route_and_dateline():
+    a, b = (0., 179.65, 1300.), (0., -179.65, 890.)
+    assert g.on_route(dict(FIX, lon=-180., alt_baro=3500), a, b)
+    assert not g.on_route(dict(FIX, lon=-180., alt_baro=1050), a, b)
+    assert not g.on_route(dict(FIX, lon=-180.), b, a)
+
+
+def test_commuter_operating_callsigns_and_implausible_legs(index):
+    assert flight_no_to_callsign("GF110") == "GFA110"
+    assert get_airline_info("GBA")["name_en"] == "Barrier Air"
+    assert flight_identity("OGN364") == "OG364"
+    assert flight_identity("JSX123") == "XE123"
+    assert flight_identity("QLK1278") == "QLK1278"
+    ac = dict(FIX, callsign="GBA110", aircraft_icao="C208", registration="ZK-SDD", ground_speed=140)
+    index.routes["GBA110"] = ("AAA", "BBB")
+    row, = match(index, planes=[ac], tar={"unused": None})[0]
+    assert row["flight_no"] == "GBA110" and row["airline_name"] == "Barrier Air"
+    assert not match(index, planes=[dict(ac, alt_baro=35000)], tar={"unused": None})[0]
+    index.positions["BBB"] = (0., 20., 0.)
+    assert not match(index, planes=[dict(ac, aircraft_icao="DHC6", lon=10.)], tar={"unused": None})[0]
+
+
+def test_regional_operators_models_and_suffixes():
+    for call, code in dict(PDT="PT", ENY="MQ", RPA="YX", SKW="OO", EDV="9E", QXE="QX", JIA="OH").items():
+        assert g.operator(call + "123") == code
+        assert flight_identity(call + "0123") == code + "123"
+    assert g.operator("EIN9WM") == "EI" and flight_identity("EIN9WM") == "EIN9WM"
+    for bad in ("", "PDT", "PDT000", "PDT01234", "FDX123", "UPS15", "N123AB"):
+        assert not g.operator(bad)
+    for title, code in (("DHC-6", "DHC6"), ("Y-12", "Y12"), ("Y-12F", "Y12F"),
+                        ("CRJ1000", "CRJX"), ("ERJ-145", "E145"), ("CRJ100", "CRJ1")):
+        assert normalize_aircraft_code(title) == code and code in REGIONAL_TYPES
+        assert not get_aircraft_info(code)["is_widebody"]
+    assert get_aircraft_info("A306")["is_widebody"]
+    assert get_aircraft_info("A310")["is_widebody"]
+
+
+def test_cloud_reuses_type_batches_and_stops_on_429(monkeypatch):
+    assert len(CLOUD_FLEET_TYPE_BATCHES) == 3
+    types = sum(CLOUD_FLEET_TYPE_BATCHES, [])
+    assert len(set(types)) == len(types) and REGIONAL_TYPES <= set(types)
+    assert set(sum(CHINA_FLEET_TYPE_BATCHES, [])) == set(types)
+    monkeypatch.setattr(AdsbLolProvider, "_lol_last_ts", 0.)
+    monkeypatch.setattr(AdsbLolProvider, "_lol_lock", None)
+    seen = []
+    async def query(url, **kwargs):
+        seen.append(url)
+        return (429, [], 90.) if len(seen) == 4 else (200, [], 0.)
+    async def no_sleep(seconds):
+        pass
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    async def run():
+        for count in (3, 1):
+            provider = AdsbLolProvider(cloud=True)
+            monkeypatch.setattr(provider, "_fetch_json_list", query)
+            await provider.lookup_china_fleet_by_types()
+            assert not await provider.lookup_by_types(["CRJ9"])
+            assert provider.lol_requests == count
+            assert bool(provider.retry_at) == (count == 1)
+    asyncio.run(run())
+    assert len(seen) == 4
+
+
+def test_old_payload_cannot_look_like_a_live_fix(monkeypatch):
+    stamp = NOW.timestamp()
+    async def get(self, url):
+        return httpx.Response(200, json={"now": stamp*1000, "ac": [{"seen": 1, "seen_pos": 2}]})
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    monkeypatch.setattr("backend.services.providers.time.time", lambda: NOW.timestamp())
+    provider = AdsbLolProvider(cloud=True)
+    for expected in (stamp, None):
+        status, batch, _ = asyncio.run(provider._fetch_json_list("https://example.invalid/", 1, "adsb_lol"))
+        assert status == 200 and batch[0]["seen_pos"] == 2 and batch[0]["snapshot_time"] == expected
+        stamp -= 3600

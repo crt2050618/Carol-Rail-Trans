@@ -18,14 +18,17 @@ from pathlib import Path
 from typing import Any
 
 import airport_feed
+import global_feed
 import movement_feed
-from backend.flight_legs import PENDING, EVIDENCE, conflicts, merge_radar_times, remember
+from backend.flight_legs import PENDING, EVIDENCE, conflicts, global_counts, merge_radar_times, remember
 import radar_buffer
 from backend.services.cloud_git import read_rows
 from backend.aviation_ref import (
     extract_airline_iata,
+    flight_no_to_callsign,
     get_airline_info,
     normalize_flight_no,
+    normalize_registration,
 )
 from backend.database import SOURCE_PRIORITY
 from backend.services.collector import (
@@ -38,7 +41,6 @@ from backend.services.providers import (
     AdsbDbProvider,
     AdsbLolProvider,
     AirplanesLiveProvider,
-    CompositeLiveRadarService,
     OpenSkyChinaProvider,
     Tar1090AircraftIndex,
     VrsBulkRouteIndex,
@@ -153,7 +155,7 @@ async def run_cloud_collection() -> dict[str, Any]:
                                         registration_source=rec.get("source"))
             return "updated"
         # Never let a sighting without a leg update an arbitrary segment.
-        if existing and (existing.get("source") in EVIDENCE or
+        if existing and (existing.get("source") in EVIDENCE or existing.get("capture_method") == "global" or
                          (existing.get("status") == PENDING and not ambiguous)):
             return "skipped"
 
@@ -204,35 +206,25 @@ async def run_cloud_collection() -> dict[str, Any]:
         by_key[f"{fn}|{merged_ori}"] = merged
         return st
 
-    # 1. Watchlist targeted probes
-    radar = CompositeLiveRadarService()
-    watch_hits = 0
-    watch_candidates = []
+    # Match watch targets against all four feeds in memory. Avoid spending
+    # a second set of API requests on aircraft already in the type sweeps.
+    watch_calls, watch_regs, targets = set(), set(), set()
     for item in watchlist:
-        try:
-            if item.get("watch_type") == "registration":
-                res = await radar.probe_registration(item.get("target_value", ""), timeout=10.0)
-            else:
-                res = await radar.probe_flight(
-                    item.get("target_value", ""),
-                    callsign_override=item.get("callsign_override", ""),
-                    timeout=10.0,
-                )
-            cand = res.get("record_candidate")
-            if res.get("is_airborne") and cand:
-                watch_hits += 1
-                if res.get("live") and res["live"].get("hex"):
-                    cand["icao_hex"] = res["live"]["hex"]
-                watch_candidates.append(cand)
-        except Exception:
-            continue
+        value = item.get("target_value", "")
+        if item.get("watch_type") == "registration":
+            watch_regs.add(normalize_registration(value))
+        elif value:
+            watch_calls.update(((item.get("callsign_override") or flight_no_to_callsign(value)).upper(),
+                                normalize_flight_no(value)))
+    watch_regs.discard("")
 
     # 2. 4-source complementary sweep:
-    #    - adsb.lol 4-batch global China fleet-type sweep (zero geographic blind spots)
+    #    - adsb.lol three batches shared between domestic and international coverage
     #    - adsb.fi v3 20-point China full grid + global widebody hubs
     #    - OpenSky Network China bounding box (best-effort)
     #    - Airplanes.live 8 China hubs (best-effort, instant circuit-breaker on 403/429)
-    adsb_lol = AdsbLolProvider()
+    adsb_lol = AdsbLolProvider(cloud=True)
+    adsb_lol.retry_at = previous.get("adsb_lol_retry_at", 0)
     adsbdb = AdsbDbProvider()
     opensky = OpenSkyChinaProvider()
     airplanes_live = AirplanesLiveProvider()
@@ -242,14 +234,8 @@ async def run_cloud_collection() -> dict[str, Any]:
         for zid in zone_ids:
             zcfg = RADAR_ZONES[zid]
             keep_all = bool(zcfg.get("keep_all", True))
-            is_cn_zone = zid.startswith("cn_")
             for lat, lon, dist in zcfg["points"]:
-                if is_cn_zone:
-                    batch = await adsb_lol.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
-                else:
-                    batch = await adsb_lol.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
-                    if not batch:
-                        batch = await adsb_lol.lookup_by_point(lat, lon, dist, timeout=10.0, dual_merge=False)
+                batch = await adsb_lol.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
                 out.append((zid, keep_all, batch))
         return out
 
@@ -283,8 +269,6 @@ async def run_cloud_collection() -> dict[str, Any]:
     airports = radar_buffer.mainland_airports(vrs_index.cache_dir / "airports.csv")
     movement_task = asyncio.create_task(movement_feed.fetch_batch(
         now_bjt, previous, airports, vrs_index, tar1090_index.aircraft, FLIGHTS_DIR))
-    for cand in watch_candidates:
-        _merge_record(cand)
     unique_planes: dict[str, dict[str, Any]] = {}
     plane_keep_all: dict[str, bool] = {}
     zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
@@ -296,6 +280,9 @@ async def run_cloud_collection() -> dict[str, Any]:
         ac_type = (ac.get("aircraft_icao") or "").strip().upper()
         if not cs or not is_valid_commercial_callsign(cs):
             return
+        if cs in watch_calls or ac.get("registration") in watch_regs:
+            require_cn, keep_all = False, True
+            targets.add(cs)
         if require_cn and not is_china_related(cs, ac.get("registration", ""), icao_hex=ac.get("hex", "")):
             # Foreign airlines can also be flying into or out of a mainland airport.
             hit = vrs_index.itinerary(cs)
@@ -333,6 +320,7 @@ async def run_cloud_collection() -> dict[str, Any]:
         _ingest_ac(ac, "cn_airplanes_live", keep_all=True, require_cn=False)
     for ac in opensky_list:
         _ingest_ac(ac, "cn_opensky", keep_all=True, require_cn=False)
+    watch_hits = len(targets.intersection(unique_planes))
 
     # 3. Backfill any existing missing routes in today's file using 630k VRS routes.csv!
     backfilled = 0
@@ -486,7 +474,24 @@ async def run_cloud_collection() -> dict[str, Any]:
     reconciled, movements = movement_feed.reconcile(
         now_bjt, FLIGHTS_DIR, list(by_key.values()), vrs_index, batch, retention_days)
     print("[Movements]", {k: (s.get("checked"), s.get("written"), s.get("error")) for k, s in movements.items()})
+    # This optional pass must not block or replace existing mainland results.
+    try:
+        prior_date = (now_bjt - timedelta(days=1)).date().isoformat()
+        yesterday = _load_json(FLIGHTS_DIR / f"{prior_date}.json", []) if now_bjt.hour < 20 else []
+        extra_rows, world = global_feed.supplement(lol_fleet, reconciled, yesterday, vrs_index,
+                                                    airports, tar1090_index.aircraft, now_bjt)
+        reconciled.extend(extra_rows)
+        inserted += len(extra_rows)
+        kept_count += len(extra_rows)
+        routes_matched += len(extra_rows)
+        zone_counts["global"] = len(extra_rows)
+        source_counts["adsb_lol"] = source_counts.get("adsb_lol", 0) + len(extra_rows)
+        print("[Global]", world)
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
+        world = {"error": type(exc).__name__, "added": 0}
+        print(f"::warning::Global route matching unavailable: {type(exc).__name__}")
     sorted_rows = sorted(deduplicate(reconciled), key=lambda r: (r["flight_no"], r.get("origin", "")))
+    world.update(global_counts(sorted_rows))
     today_with_route = sum(1 for r in sorted_rows if r.get("status") != PENDING
                            and r.get("origin") and r.get("destination"))
     china_flights_today = sum(
@@ -513,6 +518,9 @@ async def run_cloud_collection() -> dict[str, Any]:
         **buffer_stats,
         **radar_buffer.automatic_counts(sorted_rows, airports),
         "movement_feed": movements,
+        "global_feed": world,
+        "adsb_lol_requests": adsb_lol.lol_requests,
+        "adsb_lol_retry_at": adsb_lol.retry_at if adsb_lol.retry_at > now_bjt.timestamp() else 0,
         "pending_route_observations": sum(r.get("status") == PENDING for r in sorted_rows),
         "trigger": os.environ.get("GITHUB_EVENT_NAME", "local"),
         "last_run_bjt": now_bjt.isoformat(timespec="seconds"),

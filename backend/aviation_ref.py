@@ -126,6 +126,28 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "DL": ("DAL", "达美航空", "Delta Air Lines"),
     "AA": ("AAL", "美国航空", "American Airlines"),
     "AC": ("ACA", "加拿大航空", "Air Canada"),
+    # Operating carriers, including regional subcontractors. Historical
+    # airline lists still assign e.g. PI to PDT and RW to RPA.
+    "9E": ("EDV", "奋进航空", "Endeavor Air"),
+    "MQ": ("ENY", "使节航空", "Envoy Air"),
+    "OH": ("JIA", "PSA 航空", "PSA Airlines"),
+    "PT": ("PDT", "皮德蒙特航空", "Piedmont Airlines"),
+    "YX": ("RPA", "共和航空", "Republic Airways"),
+    "OO": ("SKW", "天西航空", "SkyWest Airlines"),
+    "QX": ("QXE", "地平线航空", "Horizon Air"),
+    "QK": ("JZA", "加拿大爵士航空", "Jazz Aviation"),
+    "F8": ("FLE", "Flair 航空", "Flair Airlines"),
+    "VY": ("VLG", "伏林航空", "Vueling Airlines"),
+    "VB": ("VIV", "墨西哥 Viva 航空", "Viva Aerobus"),
+    "XN": ("MXA", "墨西哥航空公司 Mexicana", "Mexicana de Aviación"),
+    "MX": ("MXY", "微风航空", "Breeze Airways"),
+    "PA": ("ABQ", "巴基斯坦蓝色航空", "Airblue"),
+    "G3": ("GLO", "巴西戈尔航空", "GOL Linhas Aéreas"),
+    "OG": ("OGN", "新西兰 Originair", "Originair"),
+    "XE": ("JSX", "JSX 航空", "JSX"),
+    "QS": ("TVS", "捷克智慧航空", "Smartwings"),
+    "VF": ("TKJ", "土耳其 AJet 航空", "AJet"),
+    "SM": ("MSC", "开罗航空", "Air Cairo"),
     "QF": ("QFA", "澳洲航空", "Qantas"),
     "NZ": ("ANZ", "新西兰航空", "Air New Zealand"),
     "5X": ("UPS", "UPS 联合包裹货航", "UPS Airlines"),
@@ -138,6 +160,13 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
 }
 
 ICAO_TO_IATA_AIRLINE: dict[str, str] = {v[0]: k for k, v in AIRLINES.items()}
+
+# Keep the actual operating designator for regional services without a
+# distinct, reliable two-letter identifier. Do not guess a marketing flight.
+ICAO_OPERATORS = {
+    "GBA": "Barrier Air", "QLK": "QantasLink", "NWK": "Network Aviation",
+    "ROU": "Air Canada Rouge",
+}
 
 # Standardized ICAO aircraft code -> metadata
 AIRCRAFT_TYPES: dict[str, dict[str, Any]] = {
@@ -176,7 +205,7 @@ AIRCRAFT_TYPES: dict[str, dict[str, Any]] = {
 for _maker, _zh, _models in (
     ("Airbus", "空客", {
         "A318": "A318", "A19N": "A319neo", "BCS1": "A220-100", "BCS3": "A220-300",
-        "A338": "A330-800", "A342": "A340-200", "A343": "A340-300",
+        "A306": "A300-600", "A310": "A310", "A338": "A330-800", "A342": "A340-200", "A343": "A340-300",
         "A345": "A340-500", "A346": "A340-600",
     }),
     ("Boeing", "波音", {
@@ -188,16 +217,30 @@ for _maker, _zh, _models in (
     ("Embraer", "巴航工业", {
         "E170": "E170", "E75L": "E175", "E75S": "E175", "E195": "E195",
         "E290": "E190-E2", "E295": "E195-E2",
+        "E120": "EMB 120 Brasilia", "E135": "ERJ 135 / Legacy", "E145": "ERJ 145",
     }),
     ("ATR", "ATR", {"AT43": "42-300", "AT45": "42-500", "AT46": "42-600",
                     "AT72": "72-200", "AT75": "72-500", "AT76": "72-600"}),
-    ("Bombardier", "庞巴迪", {"CRJ2": "CRJ-200", "CRJ7": "CRJ-700", "CRJX": "CRJ-1000"}),
+    ("Bombardier", "庞巴迪", {"CRJ1": "CRJ-100", "CRJ2": "CRJ-200", "CRJ7": "CRJ-700", "CRJX": "CRJ-1000"}),
     ("De Havilland", "德哈维兰", {"DH8A": "Dash 8-100", "DH8B": "Dash 8-200",
-                              "DH8C": "Dash 8-300", "DH8D": "Dash 8-400"}),
+                              "DH8C": "Dash 8-300", "DH8D": "Dash 8-400", "DHC6": "DHC-6 Twin Otter"}),
+    ("AVIC Harbin", "中航哈飞", {"Y12": "运-12", "Y12F": "运-12F"}),
+    ("Saab", "萨博", {"SF34": "Saab 340", "SB20": "Saab 2000"}),
+    ("Fokker", "福克", {"F50": "Fokker 50", "F70": "Fokker 70", "F100": "Fokker 100"}),
+    ("British Aerospace", "英国宇航", {
+        "B461": "BAe 146-100", "B462": "BAe 146-200", "B463": "BAe 146-300",
+        "RJ70": "Avro RJ70", "RJ85": "Avro RJ85", "RJ1H": "Avro RJ100",
+        "JS32": "Jetstream 32", "JS41": "Jetstream 41",
+    }),
+    ("Dornier", "多尼尔", {"D228": "Dornier 228", "D328": "Dornier 328", "J328": "Dornier 328JET"}),
+    ("Let", "莱特", {"L410": "L-410 / L-420 Turbolet"}),
+    ("Beechcraft", "比奇", {"B190": "Beechcraft 1900"}),
+    ("Cessna", "塞斯纳", {"C208": "208 Caravan 系列"}),
+    ("Pilatus", "皮拉图斯", {"PC12": "PC-12"}),
     ("McDonnell Douglas", "麦道", {"MD11": "MD-11"}),
 ):
     for _code, _model in _models.items():
-        _wide = _code.startswith(("A33", "A34", "B74", "B76", "B77", "MD1"))
+        _wide = _code in {"A306", "A310"} or _code.startswith(("A33", "A34", "B74", "B76", "B77", "MD1"))
         AIRCRAFT_TYPES[_code] = {
             "name": f"{_zh} {_model}", "short": f"ATR {_model}" if _maker == "ATR" else _model,
             "manufacturer": _maker, "is_widebody": _wide, "tier": "宽体" if _wide else "窄体/支线",
@@ -206,6 +249,8 @@ for _maker, _zh, _models in (
 REGIONAL_TYPES = frozenset("""
 C909 MA60 E170 E75L E75S E190 E195 E290 E295 CRJ2 CRJ7 CRJ9 CRJX
 AT43 AT45 AT46 AT72 AT75 AT76 DH8A DH8B DH8C DH8D
+Y12 Y12F E120 E135 E145 CRJ1 SF34 SB20 DHC6 F50 F70 F100 D228 D328 J328
+B461 B462 B463 RJ70 RJ85 RJ1H JS32 JS41 L410 B190 C208 PC12
 """.split())
 
 # Boeing lists -700/-800/-900 under 737 NG and -7/-8/-9/-10 under MAX.
@@ -256,7 +301,9 @@ AIRCRAFT_ALIASES: dict[str, str] = {
     "739": "B739", "737-900": "B739",
     "752": "B752", "757-200": "B752",
     "E90": "E190", "E190": "E190",
-    "CR9": "CRJ9", "CRJ900": "CRJ9",
+    "CR9": "CRJ9", "CRJ900": "CRJ9", "CRJ100": "CRJ1", "CRJ1000": "CRJX",
+    "Y-12": "Y12", "Y-12F": "Y12F", "DHC-6": "DHC6", "PC-12": "PC12",
+    "ERJ135": "E135", "ERJ-135": "E135", "ERJ145": "E145", "ERJ-145": "E145",
 }
 
 # Airport IATA -> (ICAO, Chinese Name, City)
@@ -443,6 +490,9 @@ def _load_world_airlines() -> dict[str, dict[str, list[str]]]:
         if p.exists():
             try:
                 _WORLD_AIRLINES_CACHE = json.loads(p.read_text(encoding="utf-8"))
+                # Historical reference mistakenly routes Gulf Air (GF) to
+                # Barrier Air's GBA. Preserve existing raw GFA observations.
+                _WORLD_AIRLINES_CACHE["by_iata"]["GF"] = ["GFA", "Gulf Air", "Bahrain"]
             except Exception:
                 _WORLD_AIRLINES_CACHE = {"by_icao": {}, "by_iata": {}}
         else:
@@ -473,6 +523,8 @@ def normalize_flight_no(raw: str) -> str:
     m_icao = re.match(r"^([A-Z]{3})(\d+[A-Z]?)$", cleaned)
     if m_icao:
         prefix, num = m_icao.group(1), m_icao.group(2)
+        if prefix in ICAO_OPERATORS:
+            return cleaned
         if prefix in ICAO_TO_IATA_AIRLINE:
             return f"{ICAO_TO_IATA_AIRLINE[prefix]}{num}"
         wa = _load_world_airlines().get("by_icao", {}).get(prefix)
@@ -515,6 +567,8 @@ def extract_airline_iata(flight_no: str) -> str:
     m3 = re.match(r"^([A-Z]{3})\d+[A-Z]?$", norm)
     if m3:
         code3 = m3.group(1)
+        if code3 in ICAO_OPERATORS:
+            return code3
         if code3 in ICAO_TO_IATA_AIRLINE:
             return ICAO_TO_IATA_AIRLINE[code3]
         wa = _load_world_airlines().get("by_icao", {}).get(code3)
@@ -528,6 +582,8 @@ def extract_airline_iata(flight_no: str) -> str:
 
 def get_airline_info(code: str) -> dict[str, str]:
     c = (code or "").strip().upper()
+    if c in ICAO_OPERATORS:
+        return {"iata": c, "icao": c, "name_zh": ICAO_OPERATORS[c], "name_en": ICAO_OPERATORS[c]}
     if c in ICAO_TO_IATA_AIRLINE:
         c = ICAO_TO_IATA_AIRLINE[c]
     if c in AIRLINES:

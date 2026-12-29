@@ -99,6 +99,10 @@ window.AeroView = (() => {
     const meta = el("div","av-meta");
     meta.append(el("span","",d.source),el("span","mono",d.rows.at(-1).flight_date+" — "+d.rows[0].flight_date));
     info.append(meta);
+    if (d.rows.some(r => r.source === "adsb_lol" && (d.publicSnapshot || r.status === "observed"))) {
+      info.append(el("p", "muted text-xs mt-8",
+        "含 ADS-B 空中观测，按北京时间归档。航段按呼号、位置与航向匹配，未核实落地。执飞编号可能与客票航班号不同。"));
+    }
     hero.prepend(head);
     const active = head.querySelector('[aria-pressed="true"]');
     if (active) active.parentNode.scrollLeft = active.offsetLeft - 10;

@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from backend.database import SOURCE_PRIORITY
-from backend.flight_legs import EVIDENCE, PENDING, RADAR, conflicts, merge_radar_times, remember
+from backend.flight_legs import EVIDENCE, PENDING, RADAR, conflicts, global_counts, merge_radar_times, remember
 from backend.services.collector import is_china_related
 
 STATUS = "cloud_data/latest_status.json"
@@ -56,7 +56,8 @@ def merge_rows(*groups):
                 best["status"] = PENDING
             if (conflicts(best, other) or (best.get("status") == PENDING) != (other.get("status") == PENDING)):
                 if (best.get("source") in EVIDENCE or best.get("status") == PENDING
-                        or other.get("source") in EVIDENCE or other.get("status") == PENDING):
+                        or other.get("source") in EVIDENCE or other.get("status") == PENDING
+                        or "global" in (best.get("capture_method"), other.get("capture_method"))):
                     best = remember(best, other)
                 continue
             if best.get("source") in EVIDENCE and other.get("source") in RADAR:
@@ -111,6 +112,8 @@ def refresh_status(directory, versions=None):
         raise SyncError("缺少每日航班快照，无法重算状态")
     daily = files[-1]
     rows = read_rows(daily.read_bytes(), daily.stem)
+    if "global_feed" in status or any(r.get("capture_method") == "global" for r in rows):
+        status.setdefault("global_feed", {}).update(global_counts(rows))
     routed = sum(1 for r in rows if r.get("status") != PENDING and r.get("origin") and r.get("destination"))
     china = sum(is_china_related(r.get("callsign"), r.get("registration"), r.get("origin"),
                                  r.get("destination"), icao_hex=r.get("icao_hex")) for r in rows)

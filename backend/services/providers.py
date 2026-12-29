@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import math
+import time
 from abc import ABC, abstractmethod
 from datetime import date
 from functools import lru_cache
@@ -23,15 +25,17 @@ from backend.config import load_settings
 
 USER_AGENT = "AeroPattern/0.2 (Personal Aviation Enthusiast Tool)"
 
-# Keep the same four requests, including regional jets and turboprops.
-# Receiver coverage, callsign quality and the provider still limit detection.
+# Preserve the domestic designators. The scheduled cloud job combines the
+# two smaller batches, which keeps a normal day at 3 * 144 type requests.
 CHINA_FLEET_TYPE_BATCHES: list[list[str]] = [
-    ["A320", "A20N", "A321", "A21N", "A319", "A19N", "C909", "E170", "E75L", "E75S", "E290", "E295"],
-    ["B738", "B38M", "B737", "B739", "C919", "AJ27", "E190", "E195", "CRJ9", "AT76", "MA60", "CRJ2", "CRJ7", "CRJX"],
-    ["A359", "A35K", "A333", "A332", "A339", "B789", "B788", "B78X", "B77W", "B772", "B748", "B744", "A388"],
-    ["B77L", "B763", "B752", "B74Y", "A306", "A310", "B734", "B733",
-     "AT43", "AT45", "AT46", "AT72", "AT75", "DH8A", "DH8B", "DH8C", "DH8D"],
+    "A320 A20N A319 A19N A318 A321 A21N BCS1 BCS3 E170 E75L E75S E290 E295 E190 E195 E135 E145 E120 "
+    "C909 AJ27 MA60 Y12 Y12F D228 D328 J328 L410".split(),
+    "B738 B38M B737 B739 B39M B37M B736 B735 B734 B733 B732 C919 CRJ1 CRJ9 CRJ2 CRJ7 CRJX "
+    "AT43 AT45 AT46 AT72 AT75 AT76 DH8A DH8B DH8C DH8D DHC6 C208 PC12 B190 JS32 JS41".split(),
+    "A359 A35K A333 A332 A338 A339 A342 A343 A345 A346 B789 B788 B78X B77W B772 B773 B748 B744 A388".split(),
+    "B77L B763 B752 B753 B762 B764 B74Y A306 A310 B461 B462 B463 RJ85 RJ1H RJ70 F50 F70 F100 SF34 SB20".split(),
 ]
+CLOUD_FLEET_TYPE_BATCHES = [*CHINA_FLEET_TYPE_BATCHES[:2], CHINA_FLEET_TYPE_BATCHES[2] + CHINA_FLEET_TYPE_BATCHES[3]]
 
 
 @lru_cache(maxsize=1)
@@ -141,6 +145,11 @@ class AdsbLolProvider:
     _lol_last_ts: float = 0.0
     _fi_last_ts: float = 0.0
 
+    def __init__(self, *, cloud=False):
+        self.cloud = cloud
+        self.lol_requests = 0
+        self.retry_at = 0
+
     @classmethod
     def _get_lol_lock(cls) -> asyncio.Lock:
         if cls._lol_lock is None:
@@ -174,6 +183,7 @@ class AdsbLolProvider:
             "squawk": ac.get("squawk") or "",
             "desc": ac.get("desc") or "",
             "seen_sec": ac.get("seen"),
+            "seen_pos": ac.get("seen_pos"),
             "source": source_name,
         }
 
@@ -193,21 +203,39 @@ class AdsbLolProvider:
                     return resp.status_code, [], retry_after
                 payload = resp.json()
                 items = payload.get("ac") or payload.get("aircraft") or []
-                return 200, [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)], 0.0
+                batch = [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)]
+                if self.cloud and source_name == "adsb_lol":
+                    # The provider's clock is in milliseconds. A fresh-looking
+                    # seen_pos from an old cached response is still a stale fix.
+                    stamp = payload.get("now")
+                    if isinstance(stamp, (int, float)) and stamp > 1e12:
+                        stamp /= 1000
+                    if not isinstance(stamp, (int, float)) or not -15 <= time.time()-stamp <= 60:
+                        stamp = None
+                    for item in batch:
+                        item["snapshot_time"] = stamp
+                return 200, batch, 0.0
         except Exception:
             return 0, [], 0.0
 
     async def _query_lol_paced(self, lol_endpoint: str, timeout: float = 10.0) -> tuple[int, list[dict[str, Any]]]:
-        import time
 
         url = f"{self.BASE_URL}/{lol_endpoint}"
         async with self._get_lol_lock():
+            if self.retry_at > time.time() or (self.cloud and self.lol_requests >= len(CLOUD_FLEET_TYPE_BATCHES)):
+                return 429, []
             elapsed = time.monotonic() - self.__class__._lol_last_ts
             if elapsed < 1.5:
                 await asyncio.sleep(1.5 - elapsed)
             self.__class__._lol_last_ts = time.monotonic()
+            self.lol_requests += 1
             status, items, retry_after = await self._fetch_json_list(url, timeout=timeout, source_name="adsb_lol")
             if status == 429:
+                if not math.isfinite(retry_after):
+                    retry_after = 0
+                if self.cloud or retry_after > 15:
+                    self.retry_at = int(time.time() + max(retry_after, 60)) + 1
+                    return status, []
                 wait_s = min(max(retry_after, 3.0), 15.0)
                 await asyncio.sleep(wait_s)
                 self.__class__._lol_last_ts = time.monotonic()
@@ -220,7 +248,6 @@ class AdsbLolProvider:
         timeout: float = 10.0,
         base_url: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
-        import time
 
         target_base = (base_url or self.FALLBACK_BASE_URL).rstrip("/")
         async with self._get_fi_lock():
@@ -266,9 +293,9 @@ class AdsbLolProvider:
         return items
 
     async def lookup_china_fleet_by_types(self, timeout: float = 14.0) -> list[dict[str, Any]]:
-        """4-batch global aircraft-type sweep covering the Chinese passenger & cargo fleet."""
+        """Global type sweep shared by the mainland and overseas collectors."""
         merged: dict[str, dict[str, Any]] = {}
-        for batch_types in CHINA_FLEET_TYPE_BATCHES:
+        for batch_types in CLOUD_FLEET_TYPE_BATCHES if self.cloud else CHINA_FLEET_TYPE_BATCHES:
             items = await self.lookup_by_types(batch_types, timeout=timeout)
             for item in items:
                 key = item.get("hex") or item.get("callsign") or item.get("registration")
@@ -380,7 +407,6 @@ class VrsBulkRouteIndex:
         """Download (or reuse fresh local cache of) airports.csv + routes.csv and index into memory."""
         import csv
         import io
-        import time
 
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         ap_file = self.cache_dir / "airports.csv"
@@ -469,7 +495,6 @@ class Tar1090AircraftIndex:
     async def load(self, max_age_hours: int = 168, timeout: float = 25.0) -> int:
         """Download (or reuse cached) tar1090 aircraft.csv.gz and index into memory."""
         import gzip
-        import time
 
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         db_file = self.cache_dir / "tar1090_aircraft.csv.gz"

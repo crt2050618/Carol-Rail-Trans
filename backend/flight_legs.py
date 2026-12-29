@@ -5,13 +5,22 @@ from collections import defaultdict
 from datetime import datetime
 from math import asin, cos, radians, sin, sqrt
 
-from backend.aviation_ref import (extract_airline_iata, flight_identity, flight_no_to_callsign,
+from backend.aviation_ref import (REGIONAL_TYPES, extract_airline_iata, flight_identity, flight_no_to_callsign,
                                   get_airline_info, normalize_registration)
 
 RADAR = {"adsb_lol", "adsb_fi", "airplanes_live", "opensky"}
 WESTERN_AIRLINES = {"airline_3u", "airline_cz", "airline_tv"}
 EVIDENCE = WESTERN_AIRLINES | {"airline_hna", "airport_hyn", "airport_ctu", "adsb_trace", "verified_history"}
 PENDING = "route_pending"
+
+
+def global_counts(rows):
+    """Recompute the overseas subset after both collection and snapshot merging."""
+    extra = [r for r in rows if r.get("capture_method") == "global"
+             and r.get("status") == "observed" and r.get("origin") and r.get("destination")]
+    return dict(today=len(extra),
+                routes_today=len({(r["origin"], r["destination"]) for r in extra}),
+                regional_today=sum(r.get("actual_aircraft") in REGIONAL_TYPES for r in extra))
 
 
 def observed(fn, day, a, b, model, source, now, reg="", hx="", **extra):
