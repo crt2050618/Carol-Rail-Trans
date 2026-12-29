@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — Registration consistency at the pause
+
+- The 5f4c7db publication was verified against the live site and the desktop DB. All 1,267 checked records including 385 additions matched. All 8,013 archive observations matched by flight, date, route, type and tail, including six promoted to airline evidence. 239,469 pre-work SQLite IDs were retained. The two clients had identical sets of 213,647 unique typed complete segments for 20–28 Dec. Twenty older observations used unhyphenated B registrations in the public file. The Pages build now formats them with the existing SQLite normalizer in both the daily files and the legacy bundle, leaving the source snapshots byte-for-byte intact.
+- The last additional sweep has stopped as requested. Of the dated airline results checked so far, 406 movements remained outside the typed view at this checkpoint. 402 had no model field, three had only a family label and one could not be safely reconciled with the existing unassigned tail. This is separate from the 152 pending lookup candidates below. Do not infer a missing registration. For example, B-32TN currently has no matching thumbnail in either public photo API. The JetPhotos link remains available.
+- 175 Python and 28 Node tests and the standard-library build passed. On the public mobile viewport and local desktop, the two 3U8229 segments showed the expected separate endpoints. TV9996, CZ6951 and 3U6139 all had matching registration photos.
+
 ## 2026-12-29 — Paused at the western airline checkpoint
 
 - The user requested a stop after this stage. Do not resume the one-off backfill until asked. Existing production jobs, including airline queries, daily archives, site deployment and Windows synchronization, remain enabled. No new service, subscription or secret.

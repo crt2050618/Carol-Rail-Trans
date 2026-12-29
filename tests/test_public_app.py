@@ -31,6 +31,23 @@ def test_public_data_and_cache_boundaries(tmp_path):
     assert not list(output.rglob("*.p12"))
 
 
+def test_registration_matches_sqlite_without_editing_raw_snapshots(tmp_path):
+    day = datetime.now(BJT).date().isoformat()
+    flights, out = tmp_path / "flights", tmp_path / "public"
+    flights.mkdir()
+    rows = [dict(flight_no=f"GJ880{i}", origin="HGH", destination="SZX",
+                 actual_aircraft="A21N", flight_date=day, registration=reg, source="adsb_lol")
+            for i, reg in enumerate(("B32JX", "B-32JX", "B18112", "ZK-SDD", "N123AB", ""))]
+    path = flights / (day + ".json")
+    original = json.dumps(rows).encode()
+    path.write_bytes(original)
+    build_pages(out, flights)
+    for filename in ("bundle.json", f"days/{day}.json"):
+        output = json.loads((out / "data" / filename).read_bytes())
+        assert [r[5] for r in output["records"]] == ["B-32JX","B-32JX","B-18112","ZK-SDD","N123AB",""]
+    assert path.read_bytes() == original
+
+
 def test_airborne_provenance_survives_source_changes(tmp_path):
     day = datetime.now(BJT).date().isoformat()
     archive, out = tmp_path / "flights", tmp_path / "public"

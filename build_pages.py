@@ -29,6 +29,7 @@ from backend.aviation_ref import (
     get_airline_info,
     get_airport_info,
     normalize_flight_no,
+    normalize_registration,
 )
 from backend.seed_data import FLEET_REFERENCE
 
@@ -164,7 +165,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
                 continue
             ori = (r.get("origin") or "").strip().upper()
             dst = (r.get("destination") or "").strip().upper()
-            reg = (r.get("registration") or "").strip().upper()
+            reg = normalize_registration(r.get("registration"))
             airline = (r.get("airline_iata") or fn[:2]).strip().upper()
             if re.fullmatch(r"CGZ\d+[A-Z]?", fn):
                 fn, airline = normalize_flight_no(fn), "GY"
