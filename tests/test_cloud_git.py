@@ -15,6 +15,27 @@ FILE = f"cloud_data/flights/{DAY}.json"
 BASE = {"flight_no": "CA101", "origin": "PEK", "actual_aircraft": "A320", "source": "adsb_lol"}
 
 
+def test_slow_snapshot_catchup_bounds_stalled_downloads(tmp_path, monkeypatch):
+    monkeypatch.delenv("GIT_HTTP_LOW_SPEED_LIMIT", raising=False)
+    monkeypatch.delenv("GIT_HTTP_LOW_SPEED_TIME", raising=False)
+    def inspect(command, **kwargs):
+        if command[1] in ("fetch", "clone"):
+            assert 60 < kwargs["timeout"] < 540
+            assert kwargs["env"]["GIT_HTTP_LOW_SPEED_LIMIT"] == "256"
+            assert kwargs["env"]["GIT_HTTP_LOW_SPEED_TIME"] == os.getenv("GIT_HTTP_LOW_SPEED_TIME", "50")
+        else:
+            assert kwargs["timeout"] == 60
+            assert "GIT_HTTP_LOW_SPEED_LIMIT" not in kwargs["env"]
+        assert kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
+        return subprocess.CompletedProcess(command, 0, b"ok")
+    monkeypatch.setattr(subprocess, "run", inspect)
+    repo = SnapshotGit(tmp_path, "git")
+    assert repo.run("fetch", "origin", "main") == "ok"
+    monkeypatch.setenv("GIT_HTTP_LOW_SPEED_TIME", "110")
+    assert repo.run("clone", "origin") == "ok"
+    assert repo.run("status") == "ok"
+
+
 def git(root, *args):
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True,
                           encoding="utf-8", errors="replace").stdout.strip()

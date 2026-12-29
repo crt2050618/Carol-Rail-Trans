@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — Desktop catch-up on slow links
+
+- The user resumed the western, regional and global work. The 10-minute cloud jobs were succeeding while desktop fetches timed out on a multi-hour backlog. The snapshot client's fetch and clone can now take up to six minutes with a 50-second low-speed guard. Other commands keep the 60-second limit. No change to the two-way merge or scheduler.
+- The actual 23:36 BJT AutoSync run succeeded with 17,789 inserts, 1,516 updates and zero outbound changes. 176 Python and 28 Node tests and the stdlib Pages build passed. Investigating CTU source health separately.
+
 ## 2026-12-29 — Registration consistency at the pause
 
 - The 5f4c7db publication was verified against the live site and the desktop DB. All 1,267 checked records including 385 additions matched. All 8,013 archive observations matched by flight, date, route, type and tail, including six promoted to airline evidence. 239,469 pre-work SQLite IDs were retained. The two clients had identical sets of 213,647 unique typed complete segments for 20–28 Dec. Twenty older observations used unhyphenated B registrations in the public file. The Pages build now formats them with the existing SQLite normalizer in both the daily files and the legacy bundle, leaving the source snapshots byte-for-byte intact.

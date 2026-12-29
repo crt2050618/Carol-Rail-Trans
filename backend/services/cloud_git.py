@@ -129,10 +129,19 @@ class SnapshotGit:
         self.exe = exe
 
     def run(self, *args):
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
+        # After a PC has been offline, the first pack can contain hours of
+        # snapshots. Allow progress on a slow link, but stop a stalled HTTP
+        # transfer before the Windows task reaches its nine-minute limit.
+        timeout = 60
+        if args[0] in ("fetch", "clone"):
+            timeout = 360
+            env.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "256")
+            env.setdefault("GIT_HTTP_LOW_SPEED_TIME", "50")
         try:
-            p = subprocess.run([self.exe, *args], cwd=self.root, capture_output=True, timeout=60,
+            p = subprocess.run([self.exe, *args], cwd=self.root, capture_output=True, timeout=timeout,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"})
+                               env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SyncError(f"Git {args[0]} 无法运行或超时") from exc
         if p.returncode:
