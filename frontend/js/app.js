@@ -36,9 +36,16 @@
       loadSpecialLiveries(),
       loadWatchlist(),
     ]);
-    const firstFlight = state.currentFlight || AeroLibrary.latest() || flightsData?.flights?.[0]?.flight_no || "";
+    const params = new URLSearchParams(location.search);
+    const initial = (params.get("flight") || "").toUpperCase();
+    const selected = !state.currentFlight && /^[A-Z0-9]{2,12}$/.test(initial) ? initial : "";
+    const origin = (params.get("from") || "").toUpperCase();
+    const destination = (params.get("to") || "").toUpperCase();
+    const leg = selected && /^[A-Z]{3}$/.test(origin) && /^[A-Z]{3}$/.test(destination)
+      ? {origin, destination} : null;
+    const firstFlight = state.currentFlight || selected || AeroLibrary.latest() || flightsData?.flights?.[0]?.flight_no || "";
     if (firstFlight) {
-      await searchFlight(firstFlight);
+      await searchFlight(firstFlight, false, leg);
     } else {
       document.getElementById("flightResultContainer").innerHTML = `
         <div class="card empty-state">

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from backend.flight_legs import EVIDENCE, visible_rows
+from backend.flight_legs import EVIDENCE, RADAR, visible_rows
 from backend.flight_dedupe import deduplicate
 import re
 import shutil
@@ -174,7 +174,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
             wb = int(info["is_widebody"])
 
             # Compact tuple: [flight_no, flight_date, origin, dest, aircraft, reg, airline_iata, is_widebody]
-            if r.get("source") in EVIDENCE or (r.get("source") == "adsb_lol" and r.get("capture_method") == "global"):
+            if r.get("source") in EVIDENCE or (r.get("source") in RADAR and r.get("status") == "observed"):
                 leg_sources[len(records_compact)] = r["source"]
             records_compact.append([fn, fdate, ori, dst, ac, reg, airline, wb])
             if ori and dst and ac != "UNKNOWN":

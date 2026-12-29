@@ -23,11 +23,26 @@ def test_public_data_and_cache_boundaries(tmp_path):
     worker = (output / "sw.js").read_text("utf8")
     assert "SHELL_VERSION" not in worker
     shell = json.loads(worker.split("const shell = ")[1].split(";")[0])
-    assert "./js/snapshots.js?v=2" in shell
+    assert "./js/snapshots.js?v=3" in shell
+    assert "./js/flight-store.js?v=1" in shell
     assert all(not x.startswith(("./data/", "./api/", "./download/")) for x in shell)
     day_list = json.loads((output / "data/preview.json").read_text("utf8"))["days"]
     assert len(day_list) == 7 and day_list[-1] == [day, "A359"]
     assert not list(output.rglob("*.p12"))
+
+
+def test_airborne_provenance_survives_source_changes(tmp_path):
+    day = datetime.now(BJT).date().isoformat()
+    archive, out = tmp_path / "flights", tmp_path / "public"
+    archive.mkdir()
+    reports = ["adsb_lol", "adsb_fi", "airplanes_live", "opensky"]
+    rows = [dict(flight_no=f"OG36{i}", origin="PMR", destination="NSN", actual_aircraft="JS32",
+                 registration="ZK-ECJ", source=source, capture_method="global", status="observed",
+                 flight_date=day) for i, source in enumerate(reports)]
+    (archive / (day + ".json")).write_text(json.dumps(rows), encoding="utf-8")
+    build_pages(out, archive)
+    part = json.loads((out / "data/days" / (day + ".json")).read_bytes())
+    assert part["leg_sources"] == {str(i): s for i, s in enumerate(reports)}
 
 
 def test_daily_updates_rebuild_identical_records_and_provenance(tmp_path):

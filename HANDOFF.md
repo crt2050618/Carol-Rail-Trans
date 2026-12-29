@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — Daily public snapshots and overseas photo checks
+
+- The 63a349b live pilot was verified by flight, directed segment, type and registration for all 2,516 rows on the public site and PC. The parallel sweep replaced the source on 33 matching airframes with adsb.fi without changing the fields above. Include all four radar sources when status is observed. 42c5d45 ran the new matching step in GitHub and added 84 more legs (14 regional) using three type requests. These are actual counts, not a daily forecast.
+- Confirmed exact-tail thumbnails on the public mobile viewport and the local desktop for ZK-SDD, ZK-SDB, ZK-ECJ, VH-ZRN, VH-FKF and JA01JC. GBA110 links now work on local FastAPI too. These are reference photos by registration, not dated proof of a particular flight. The original desktop test had been landing on its default flight.
+- Modern web clients validate raw daily bytes, pack at most two days concurrently and reuse unchanged days. Cache only public, hash-keyed parts, commit the index after all data arrives, retain v1 offline migration and a full-bundle fallback. Preserve the version-one files for installed apps. Full-inventory prefix suggestions replace first-600 truncation. Profiled the same 243,391 records at 390 and 1366 CSS pixels in isolated Chrome. After garbage collection, the initial query used 15.1 MiB JS heap plus 6.9 MiB backing storage vs 62.4 + 1.1 before. This measurement excludes native UI and network memory. Verified flight, route, registration, theme change, offline recovery, source-only changes, invalid hashes and blocked cache writes.
+- 163 Python and 28 Node tests passed, plus the stdlib-only Pages build. All 2,516 pilot records now carry the correct airborne evidence in the generated daily file.
+
 ## 2026-12-29 — International airborne coverage and commuter aircraft
 
 - Three live sweeps around 12:17, 12:35 and 12:44 BJT added 2,516 distinct overseas keys to ad93d74 for 29 Dec, including 447 regional legs across 21 equipment codes. They cover 2,068 directed airport pairs, of which 1,901 were new for the day. Airports on the added legs carry 117 distinct country or territory codes in the reference table. All 13,080 previous rows compare equal by key. The original cloud run timestamp is unchanged. Examples include GBA110 ZK-SDD, OG364 ZK-ECJ and ZL4377 VH-ZRN. Treat these as observations and directed pairs, never a percentage of worldwide schedules.

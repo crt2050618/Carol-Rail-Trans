@@ -1,89 +1,173 @@
-// Only the public flight bundle can be persisted here. No credentials or API responses.
+// Only public snapshots are cached. User records, credentials and API replies stay separate.
 window.AeroSnapshots = (() => {
   const cacheName = "aeropattern-public-data-v1";
   const resource = new URL("./data/bundle.json", location.href);
+  const manifest = new URL("./data/index.json", location.href);
   const auth = "https://aeropattern-auth.cloud-auth-worker.workers.dev";
-  function valid(data, current) {
+  const Store = window.AeroFlightStore;
+  const canPack = Store && window.crypto?.subtle;
+  const packed = data => Store && data?.records instanceof Store;
+  const version = response => Date.parse(response?.headers.get("X-Aero-Date")) || 0;
+  const path = d => "./data/days/" + d.day + ".json?v=" + d.sha256;
+  const key = d => new URL(path(d), location.href).href;
+
+  function validHeader(data, current) {
     const time = Date.parse(data?.generated_at_bjt);
-    const rows = data?.records;
-    if (!Number.isFinite(time) || data.schema_version !== 1 || !Array.isArray(rows)
-        || !rows.length || rows.length !== data.stats?.total_records
-        || !Array.isArray(data.stats.top_aircraft) || !data.aircraft_ref || !data.airports
-        || !data.airlines || !data.fleet || (data.auth_api_base && data.auth_api_base !== auth)) return false;
-    const run = Date.parse(data.cloud_status?.last_run_bjt);
-    if (current && (time < Date.parse(current.generated_at_bjt)
-        || (Number.isFinite(Date.parse(current.cloud_status?.last_run_bjt))
-          && !(run >= Date.parse(current.cloud_status.last_run_bjt))))) return false;
-    return rows.every(row => Array.isArray(row) && row.length === 8
+    const run = Date.parse(data?.cloud_status?.last_run_bjt);
+    return Number.isFinite(time) && data.schema_version === 1 && data.stats?.total_records > 0
+      && Array.isArray(data.stats.top_aircraft) && data.aircraft_ref && data.airports
+      && data.airlines && data.fleet && (!data.auth_api_base || data.auth_api_base === auth)
+      && (!current || (time >= Date.parse(current.generated_at_bjt)
+        && (!Number.isFinite(Date.parse(current.cloud_status?.last_run_bjt))
+          || run >= Date.parse(current.cloud_status.last_run_bjt))));
+  }
+  function validRow(row) {
+    return Array.isArray(row) && row.length === 8
       && typeof row[0] === "string" && row[0] && /^\d{4}-\d{2}-\d{2}$/.test(row[1])
       && typeof row[2] === "string" && typeof row[3] === "string" && typeof row[4] === "string"
-      && typeof row[5] === "string" && typeof row[6] === "string" && (row[7] === 0 || row[7] === 1));
+      && typeof row[5] === "string" && typeof row[6] === "string" && (row[7] === 0 || row[7] === 1);
   }
-  async function request(url, ms) {
+  function valid(data, current) {
+    return Boolean(validHeader(data, current) && data.records?.length === data.stats.total_records
+      && (packed(data) || (Array.isArray(data.records) && data.records.every(validRow))));
+  }
+  async function request(url, ms, bytes = false) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ms);
     try {
       const response = await fetch(url, {cache:"no-store", signal:controller.signal});
       if (!response.ok) throw new Error("HTTP " + response.status);
-      return await response.json();
+      return bytes ? await response.arrayBuffer() : await response.json();
     } finally { clearTimeout(timer); }
   }
   async function restore() {
     try {
       const cache = await caches.open(cacheName);
-      const response = await cache.match(resource);
-      if (!response) return null;
-      const data = await response.json();
+      const old = await cache.match(resource);
+      const index = canPack && await cache.match(manifest);
+      if (index && version(index) >= version(old)) {
+        try { return await daily(null, null, await index.json()); }
+        catch { /* A cache eviction must not expose a partial archive. */ }
+      }
+      if (!old) return null;
+      const data = await old.json();
       return valid(data) ? data : null;
     } catch { return null; }
   }
   async function persist(data) {
-    try {
+    async function save() {
+      if (!valid(data)) return;
       const cache = await caches.open(cacheName);
-      const old = await cache.match(resource);
-      if (Date.parse(old?.headers.get("X-Aero-Date")) >= Date.parse(data.generated_at_bjt)) return;
-      await cache.put(resource, new Response(JSON.stringify(data), {
-        headers:{"Content-Type":"application/json","X-Aero-Date":data.generated_at_bjt}
-      }));
+      const old = await cache.match(resource), index = await cache.match(manifest);
+      if (Math.max(version(old),version(index)) >= Date.parse(data.generated_at_bjt)) return;
+      const headers = {"Content-Type":"application/json","X-Aero-Date":data.generated_at_bjt};
+      if (!packed(data)) {
+        await cache.put(resource, new Response(JSON.stringify(data), {headers}));
+        return;
+      }
+      // Point to the new immutable days only after every part was cached.
+      const {records, ...meta} = data;
+      const next = new Set(meta.days.map(key));
+      const stored = new Set((await cache.keys()).map(req => req.url));
+      if (meta.days.length !== records.parts.length || [...next].some(url => !stored.has(url))) return;
+      await cache.put(manifest, new Response(JSON.stringify(meta), {headers}));
+      if (old) await cache.delete(resource);
+      // Never clear the cache or remove another tab's in-progress writes.
+      if (index) {
+        for (const day of (await index.json()).days) {
+          if (!next.has(key(day))) await cache.delete(key(day));
+        }
+      }
+    }
+    try {
+      if (window.navigator?.locks) await window.navigator.locks.request(cacheName, save);
+      else await save();
     } catch { /* Private browsing or low disk space: keep the live session. */ }
   }
-  async function digest(part) {
-    const raw = new TextEncoder().encode(JSON.stringify(part));
-    const bytes = await window.crypto.subtle.digest("SHA-256", raw);
-    return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
+  async function digest(bytes) {
+    const hash = await window.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
   }
-  async function daily(current, info) {
-    const version = Date.parse(info.generated_at_bjt);
-    const {days, ...data} = await request("./data/index.json?t=" + version, 30000);
-    if (!Array.isArray(days) || !days.length || data.generated_at_bjt !== info.generated_at_bjt
-        || data.cloud_status?.last_run_bjt !== info.last_run_bjt
-        || data.stats?.total_records !== info.records) throw new Error("索引正在更新");
-    // Existing version-one caches work too. Index locally, never edit a saved record.
-    const old = new Map();
-    current.records.forEach((row, i) => {
-      if (!old.has(row[1])) old.set(row[1], {records:[], leg_sources:{}});
-      const part = old.get(row[1]);
-      if (current.leg_sources?.[i]) part.leg_sources[part.records.length] = current.leg_sources[i];
-      part.records.push(row);
-    });
-    data.records = [];
-    data.leg_sources = {};
-    let previous = "";
+  async function daily(current, info, offline) {
+    const {days, ...data} = offline || await request("./data/index.json?t=" +
+      (Date.parse(info?.generated_at_bjt) || Date.now()), 30000);
+    if (!validHeader(data, current) || !Array.isArray(days) || !days.length
+        || (info && (data.generated_at_bjt !== info.generated_at_bjt
+          || data.cloud_status?.last_run_bjt !== info.last_run_bjt
+          || data.stats.total_records !== info.records))) throw new Error("索引正在更新");
+    let previous = "", total = 0;
     for (const {day, count, sha256} of days) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day <= previous || !/^[a-f0-9]{64}$/.test(sha256)
           || !Number.isSafeInteger(count) || count < 1) throw new Error("日期索引无效");
       previous = day;
-      let part = old.get(day);
-      if (part?.records.length !== count || await digest(part) !== sha256) {
-        part = await request("./data/days/" + day + ".json?v=" + sha256, 45000);
-        if (part?.records?.length !== count || !part.records.every(row => row[1] === day)
-            || await digest(part) !== sha256) throw new Error("单日快照校验失败");
+      total += count;
+    }
+    if (total !== data.stats.total_records) throw new Error("总记录数不符");
+    const old = new Map();
+    if (packed(current)) {
+      for (const p of current.records.parts) old.set(p.day, p);
+    } else if (current) {
+      // Migrate a single-file cache once. Preserve local row indices for sources.
+      current.records.forEach((row, i) => {
+        if (!old.has(row[1])) old.set(row[1], {records:[], leg_sources:{}});
+        const part = old.get(row[1]);
+        if (current.leg_sources?.[i]) part.leg_sources[part.records.length] = current.leg_sources[i];
+        part.records.push(row);
+      });
+    }
+    let cache;
+    if (canPack) {
+      try { cache = await caches.open(cacheName); } catch { /* CacheStorage optional */ }
+    }
+    async function load(dayInfo) {
+      const {day, count, sha256} = dayInfo;
+      const prior = old.get(day);
+      if (prior?.sha256 === sha256 && prior.values.length === count * 7) return prior;
+      let raw, fromDisk = false;
+      if (prior?.records?.length === count) {
+        const bytes = new TextEncoder().encode(JSON.stringify(prior));
+        if (await digest(bytes) === sha256) raw = bytes;
       }
-      for (const [i, source] of Object.entries(part.leg_sources)) {
-        if (!/^\d+$/.test(i) || +i >= count) throw new Error("航段来源索引无效");
-        data.leg_sources[data.records.length + Number(i)] = source;
+      if (!raw && cache) {
+        try {
+          const bytes = await (await cache.match(key(dayInfo)))?.arrayBuffer();
+          if (bytes && await digest(bytes) === sha256) { raw = bytes; fromDisk = true; }
+        } catch { /* Fetch the affected day when online. */ }
       }
-      for (const row of part.records) data.records.push(row);
+      if (!raw) {
+        if (offline) throw new Error("离线快照不完整");
+        raw = await request(path(dayInfo), 45000, true);
+        if (await digest(raw) !== sha256) throw new Error("单日快照校验失败");
+      }
+      const part = await new Response(raw).json();
+      if (!Array.isArray(part?.records) || part.records.length !== count
+          || !part.records.every(row => validRow(row) && row[1] === day)
+          || !part.leg_sources || typeof part.leg_sources !== "object"
+          || !Object.entries(part.leg_sources).every(([i,s]) =>
+            /^(0|[1-9]\d*)$/.test(i) && +i < count && typeof s === "string"))
+        throw new Error("航班数据或来源索引无效");
+      if (cache && !fromDisk) {
+        try { await cache.put(key(dayInfo), new Response(raw)); } catch { /* Still usable in memory. */ }
+      }
+      return canPack ? Store.pack(part, day, sha256) : part;
+    }
+    // Keep at most two decoded daily files in flight. No full-array copy on refresh.
+    const parts = [];
+    for (let i = 0; i < days.length; i += 2) {
+      parts.push(...await Promise.all(days.slice(i, i+2).map(load)));
+    }
+    if (canPack) {
+      data.days = days;
+      data.records = new Store(parts);
+    } else {
+      data.records = [];
+      data.leg_sources = {};
+      for (const part of parts) {
+        for (const [i, source] of Object.entries(part.leg_sources)) {
+          data.leg_sources[data.records.length + Number(i)] = source;
+        }
+        for (const row of part.records) data.records.push(row);
+      }
     }
     if (!valid(data, current)) throw new Error("增量快照不完整");
     return data;
@@ -94,7 +178,7 @@ window.AeroSnapshots = (() => {
       try {
         info = await request("./data/health.json?t=" + Date.now(), 15000);
       } catch (error) {
-        if (checkOnly) throw error; // a manual refresh can still try the full bundle
+        if (checkOnly) throw error;
       }
     }
     const published = Date.parse(info?.generated_at_bjt);
@@ -102,11 +186,11 @@ window.AeroSnapshots = (() => {
       if (!Number.isFinite(published)) throw new Error("无效发布时间");
       if (published < Date.parse(current.generated_at_bjt)) throw new Error("索引更新滞后");
       if (published === Date.parse(current.generated_at_bjt)) return null;
-      if (info.daily_version === 1 && window.crypto?.subtle) {
-        onUpdate("同步中");
-        try { return await daily(current, info); }
-        catch { /* A deployment can change while reading. Verify a whole snapshot instead. */ }
-      }
+    }
+    if ((!current && canPack) || (info?.daily_version === 1 && window.crypto?.subtle)) {
+      onUpdate(current ? "同步中" : "首次加载中");
+      try { return await daily(current, info); }
+      catch { /* The site may have changed during download. Verify a complete snapshot. */ }
     }
     onUpdate(current ? "完整同步中" : "首次加载中");
     const data = await request(resource.href + "?t=" + Date.now(), 120000);

@@ -28,7 +28,9 @@
 
   const state = {
     bundle: null,
-    records: [], // decoded objects
+    records: new AeroFlightStore(),
+    flightNumbers: new Set(),
+    regCounts: new Map(),
     activeTab: "flight",
     currentFlight: "",
     currentReg: "",
@@ -221,18 +223,7 @@
     state.bundle = data;
     AeroLibrary.setModels(data.aircraft_ref);
     state.authApiBase = (data.auth_api_base || "").trim().replace(/\/+$/, "");
-    // Decode compact tuple: [fn, date, ori, dst, ac, reg, airline, is_wb]
-    state.records = (data.records || []).map((t, i) => ({
-      source: data.leg_sources?.[i],
-      flight_no: t[0],
-      flight_date: t[1],
-      origin: t[2],
-      destination: t[3],
-      actual_aircraft: t[4],
-      registration: t[5],
-      airline_iata: t[6],
-      is_widebody: Boolean(t[7]),
-    }));
+    state.records = AeroFlightStore.from(data);
 
     showFreshness();
     populateDatalists();
@@ -247,7 +238,7 @@
     const params = new URLSearchParams(location.search);
     const initial = params.get("flight");
     const selected = !state.currentFlight && /^[A-Z0-9]{2,12}$/.test(initial || "") ? initial : null;
-    const firstFlight = state.currentFlight || selected || AeroLibrary.latest() || getFilteredFlights()[0]?.flight_no || state.records[0]?.flight_no;
+    const firstFlight = state.currentFlight || selected || AeroLibrary.latest() || firstSuggestion();
     if (firstFlight) renderFlight(firstFlight, false,
       selected && params.has("from") && params.has("to")
         ? {origin:params.get("from"), destination:params.get("to")} : null);
@@ -255,11 +246,30 @@
   }
 
   function populateDatalists() {
-    const flights = [...new Set(state.records.map((r) => r.flight_no))].sort();
-    document.getElementById("flightDatalist").innerHTML = flights.slice(0, 600).map((f) => `<option value="${esc(f)}">`).join("");
-
-    const regs = [...new Set([...Object.keys(state.bundle.fleet || {}), ...state.records.map((r) => r.registration).filter(Boolean)])].sort();
-    document.getElementById("regDatalist").innerHTML = regs.slice(0, 600).map((r) => `<option value="${esc(r)}">`).join("");
+    state.flightNumbers = new Set();
+    state.regCounts = new Map(Object.keys(state.bundle.fleet || {}).map(reg => [reg, 0]));
+    state.records.forEach((fn, o, d, ac, reg) => {
+      state.flightNumbers.add(fn);
+      if (reg) state.regCounts.set(reg, (state.regCounts.get(reg) || 0) + 1);
+    });
+    // Match against the complete inventory, while keeping the DOM small.
+    function suggestions(prefix, values) {
+      const field = document.getElementById(prefix + "Input");
+      const list = document.getElementById(prefix + "Datalist");
+      const sorted = [...values].sort();
+      field.oninput = () => {
+        const needle = field.value.toUpperCase().replace(/[\s-]/g, "");
+        const options = [];
+        for (const value of sorted) {
+          if (!needle || value.replace("-", "").startsWith(needle)) options.push(value);
+          if (options.length === 60) break;
+        }
+        list.innerHTML = options.map(v => `<option value="${esc(v)}">`).join("");
+      };
+      field.oninput();
+    }
+    suggestions("flight", state.flightNumbers);
+    suggestions("reg", state.regCounts.keys());
 
     const aps = Object.entries(state.bundle.airports || {});
     document.getElementById("airportDatalist").innerHTML = aps
@@ -268,44 +278,36 @@
   }
 
   // ==================== Tab 1: Flight Analysis ====================
-  function getFilteredFlights() {
+  function firstSuggestion() {
     const map = new Map();
-    for (const r of state.records) {
-      let item = map.get(r.flight_no);
+    state.records.forEach((fn, origin, destination, ac, reg, airline, wb) => {
+      let item = map.get(fn);
       if (!item) {
-        item = {
-          flight_no: r.flight_no,
-          airline: r.airline_iata,
-          origin: r.origin,
-          destination: r.destination,
-          count: 0,
-          wb: 0,
-          latestAc: r.actual_aircraft,
-        };
-        map.set(r.flight_no, item);
+        item = {airline, origin, destination, count:0, wb:0};
+        map.set(fn, item);
       }
       item.count++;
-      if (r.is_widebody) item.wb++;
-      if (!item.origin && r.origin) { item.origin = r.origin; item.destination = r.destination; }
-    }
-    let arr = [...map.values()];
-
-    arr.sort((a, b) => {
-      const aTier = cnRouteTier(a.origin, a.destination);
-      const bTier = cnRouteTier(b.origin, b.destination);
-      const aScore = (a.origin ? 20 : 0) + aTier * 25 + (CN_AIRLINES.has(a.airline) ? 18 : 0) + (a.wb > 0 ? 8 : 0) + a.count * 5;
-      const bScore = (b.origin ? 20 : 0) + bTier * 25 + (CN_AIRLINES.has(b.airline) ? 18 : 0) + (b.wb > 0 ? 8 : 0) + b.count * 5;
-      return bScore - aScore || a.flight_no.localeCompare(b.flight_no);
+      item.wb += wb;
+      if (!item.origin && origin) { item.origin = origin; item.destination = destination; }
     });
-    return arr;
+    let best = "", high = -1;
+    for (const [fn, a] of map) {
+      const score = (a.origin ? 20 : 0) + cnRouteTier(a.origin, a.destination) * 25
+        + (CN_AIRLINES.has(a.airline) ? 18 : 0) + (a.wb ? 8 : 0) + a.count * 5;
+      if (score > high || (score === high && fn.localeCompare(best) < 0)) {
+        high = score; best = fn;
+      }
+    }
+    return best;
   }
 
   function analyzeFlightLocal(flightNo, days, leg = null, records = state.records) {
     const fn = (flightNo || "").trim().toUpperCase().replace(/\s+/g, "");
     const today = AeroView.dayAt(0), cutoff = AeroView.dayAt(1-days);
-    const all = records
-      .filter(r => r.flight_no === fn && r.flight_date >= cutoff && r.flight_date <= today)
-      .sort((a,b) => b.flight_date.localeCompare(a.flight_date));
+    const all = records instanceof AeroFlightStore
+      ? records.select(number => number === fn, cutoff, today)
+      : records.filter(r => r.flight_no === fn && r.flight_date >= cutoff && r.flight_date <= today);
+    all.sort((a,b) => b.flight_date.localeCompare(a.flight_date));
     const {legs,rows} = AeroView.choose(all,leg);
 
     if (!rows.length) return { found:false, flight_no:fn, legs };
@@ -394,7 +396,7 @@
   function renderFlight(flightNo, record = false, leg = null) {
     let fn = (flightNo || "").trim().toUpperCase().replace(/\s+/g, "");
     const call = fn.match(/^([A-Z]{3})(\d{1,5}[A-Z]?)$/);
-    if (call && !state.records.some(r => r.flight_no === fn)) {
+    if (call && !state.flightNumbers.has(fn)) {
       const aliases = Object.entries(state.bundle?.airline_icao || {}).filter(([iata, icao]) =>
         icao === call[1] && iata.length === 2);
       if (aliases.length === 1) fn = aliases[0][0] + call[2];
@@ -511,7 +513,7 @@
                   <td class="mono">${r.origin && r.destination ? esc(r.origin) + "→" + esc(r.destination) : "航段待核"}</td>
                   <td><strong class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</strong> ${r.is_widebody ? `<span class="badge badge-real">宽体</span>` : ""}</td>
                   <td>${r.registration ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}">${esc(r.registration)}</button>` : "-"}</td>
-                  <td>${esc(({airline_hna:"航司动态",airline_3u:"川航实况",airline_cz:"南航实况",airline_tv:"藏航联合核验",verified_history:"历史实飞核验",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",adsb_trace:"归档轨迹",adsb_lol:"ADS-B 空中观测"})[r.source] || "云端记录")}</td>
+                  <td>${esc(({airline_hna:"航司动态",airline_3u:"川航实况",airline_cz:"南航实况",airline_tv:"藏航联合核验",verified_history:"历史实飞核验",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",adsb_trace:"归档轨迹",adsb_lol:"ADS-B 空中观测",adsb_fi:"ADS-B 空中观测",airplanes_live:"ADS-B 空中观测",opensky:"ADS-B 空中观测"})[r.source] || "云端记录")}</td>
                 </tr>`
                 )
                 .join("")}
@@ -625,15 +627,15 @@
   // ==================== Tab 2: Route Comparison ====================
   function renderHotRoutes() {
     const rtMap = new Map();
-    for (const r of state.records) {
-      if (!r.origin || !r.destination) continue;
-      const key = `${r.origin}-${r.destination}`;
+    state.records.forEach((fn, origin, dest, ac, reg, airline, wide) => {
+      if (!origin || !dest) return;
+      const key = `${origin}-${dest}`;
       let it = rtMap.get(key);
-      if (!it) { it = { origin: r.origin, dest: r.destination, flights: new Set(), count: 0, wb: 0 }; rtMap.set(key, it); }
-      it.flights.add(r.flight_no);
+      if (!it) { it = {origin, dest, flights:new Set(), count:0, wb:0}; rtMap.set(key, it); }
+      it.flights.add(fn);
       it.count++;
-      if (r.is_widebody) it.wb++;
-    }
+      it.wb += wide;
+    });
     const sorted = [...rtMap.values()]
       .sort((a, b) => {
         const ta = cnRouteTier(a.origin, a.dest);
@@ -693,11 +695,8 @@
     const dstSet = new Set(expandCityAirports(dst, sameCity));
 
     const start = AeroView.dayAt(-29), end = AeroView.dayAt(0);
-    const matched = state.records.filter((r) => r.flight_date >= start && r.flight_date <= end && (
-      bidir
-        ? (oriSet.has(r.origin) && dstSet.has(r.destination)) || (dstSet.has(r.origin) && oriSet.has(r.destination))
-        : oriSet.has(r.origin) && dstSet.has(r.destination))
-    );
+    const matched = state.records.select((fn, from, to) =>
+      (oriSet.has(from) && dstSet.has(to)) || (bidir && dstSet.has(from) && oriSet.has(to)), start, end);
     const area = document.getElementById("routeResultArea");
     if (!matched.length) {
       area.innerHTML = `<div class="card empty-box">近 30 天云端暂未捕获 ${esc([...oriSet].join("/"))} ${bidir ? "⇄" : "→"} ${esc([...dstSet].join("/"))} 的匹配记录，可点击上方热门航线查看。</div>`;
@@ -769,16 +768,15 @@
   // ==================== Tab 3: Aircraft & Liveries ====================
   function renderRecentRegs() {
     const samples = new Map(), wide = new Set();
-    for (let i=state.records.length-1; i>=0; i--) {
-      const row = state.records[i];
-      if (!row.registration) continue;
-      if (row.is_widebody && wide.size < 16) wide.add(row.registration);
-      if (!state.bundle.aircraft_ref[row.actual_aircraft]?.regional) continue;
-      const prev = samples.get(row.actual_aircraft);
-      if (!prev || (!prev.startsWith("B-") && row.registration.startsWith("B-"))) {
-        samples.set(row.actual_aircraft, row.registration);
+    state.records.forEach((fn, o, d, ac, reg, airline, wb) => {
+      if (!reg) return;
+      if (wb && wide.size < 16) wide.add(reg);
+      if (!state.bundle.aircraft_ref[ac]?.regional) return;
+      const prev = samples.get(ac);
+      if (!prev || (!prev.startsWith("B-") && reg.startsWith("B-"))) {
+        samples.set(ac, reg);
       }
-    }
+    }, true);
     const regional = [...samples].sort((a,b) => Number(b[1].startsWith("B-")) - Number(a[1].startsWith("B-"))).slice(0, 6);
     const regs = [...new Set([...regional.map(([,reg]) => reg), ...wide])].slice(0, 16);
     const wrap = document.getElementById("recentRegsWrap");
@@ -798,7 +796,7 @@
     const gallery = document.getElementById("liveryGallery");
     gallery.innerHTML = fleet
       .map((f) => {
-        const cnt = state.records.filter((r) => r.registration === f.registration).length;
+        const cnt = state.regCounts.get(f.registration) || 0;
         return `
           <div class="reg-tile special" data-reg="${esc(f.registration)}">
             <div class="reg-tile-top">
@@ -828,7 +826,7 @@
     const fl = state.bundle.fleet?.[reg] || null;
     const alt = reg.startsWith("B-") ? reg.replace("-", "") : reg;
     const rows = state.records
-      .filter((r) => r.registration === reg || r.registration === alt)
+      .select((fn, o, d, registration) => registration === reg || registration === alt)
       .sort((a, b) => b.flight_date.localeCompare(a.flight_date));
     const area = document.getElementById("regResultArea");
 
