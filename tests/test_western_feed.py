@@ -287,6 +287,26 @@ def test_public_forms_isolated_and_fixed():
     assert len(counter) == 5
 
 
+def test_archive_and_legacy_unassigned_cgz_use_one_sqlite_key_with_both_observations():
+    old = dict(HIT, origin="", destination="", callsign="CGZ7169", flight_no="CGZ7169",
+               source="adsb_fi", airline_iata="CGZ")
+    latest = dict(old, flight_no="GY7169", airline_iata="GY", source="adsb_lol",
+                  captured_at=DATE+"T11:31:00+08:00", capture_method="archive")
+    row, = deduplicate([latest, old])
+    assert row["flight_no"] == "GY7169" and row["source"] == "adsb_fi"
+    assert row["status"] == PENDING and not row["origin"]
+    assert old in row["prior_observations"] and latest in row["prior_observations"]
+    assert deduplicate([row]) == [row] and deduplicate([old, latest]) == [row]
+    assert len(deduplicate([latest, dict(old, registration="B-123A")])) == 2
+    assert len(deduplicate([latest, dict(old, status="active")])) == 2
+    a = dict(old, origin="KWE", destination="ZUH", status="landed")
+    b = dict(a, flight_no="GY7169", airline_iata="GY", airline_name="Gabon Airlines",
+             captured_at=DATE+"T12:08:00+08:00")
+    fixed, = deduplicate([a, b])
+    assert fixed["airline_name"] == "多彩贵州航空"
+    assert b in fixed["prior_observations"] and a in fixed["prior_observations"]
+
+
 def test_cgz_alias_migration_is_idempotent_retains_all_ids(tmp_path):
     assert flight_identity("CGZ7101") == "GY7101" and flight_no_to_callsign("GY7101") == "CGZ7101"
     db = tmp_path/"a.db"

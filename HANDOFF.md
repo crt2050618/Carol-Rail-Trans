@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — First domestic publication for 20–28 Dec
+
+- Against 8e7c370, distinct typed mainland segments rose from 57,458 to 58,268 (+810). Those with both endpoints in WEST rose from 2,288 to 2,730 (+442). Regional equipment rose from 1,411 to 1,766 (+355, E190, E195 and C909). These subsets overlap. No existing mainland key disappeared. Against the original 8c94d76, including intervening live and archive sweeps, the increases were 980, 470 and 366 respectively. Count by date, normalized operating number and directed airport pair. These are observed volumes.
+- The 38-way targeted western check previously matched 6 legs by date, number, both airports and registration. All 38 now match. Of the last 32, six have the aircraft directly from Sichuan Airlines, 16 combine a timed airline movement with a dated independent registration and ten use independently verified historical records. The daily files link the individual historical checks. Of the 810 added keys, 778 are outside this sample. Keep externally verified history distinct from scheduled data collection.
+- Reconciled four previously unassigned CGZ/GY spelling pairs in the archive with identical aircraft. Original rows remain as prior observations. Regression tests cover the two pending observations that kept changing the same local record on a second import. All 227,727 previous raw observations were preserved in place or as prior values, including obsolete labels. The SQLite trial kept all 240,410 original IDs, passed integrity_check, matched all 873 selected observations in the Pages bundle and made zero changes on repeat import. The new archive recovered 129 domestic records for 28 Dec relative to its input. 135 Python and 24 Node tests passed.
+
 ## 2026-12-29 — Timed observations across stops
 
 - Preserve discrete CSN/TBA radar fixes in daily snapshots through live collection, buffer replay, rebase and archive recovery. Merge only matching callsign, registration, transponder, model and day. A sighting before takeoff and a sighting after landing cannot establish the aircraft between them. A trial using earlier snapshots of the same days matched 10 more Southern registrations, including nine movements that otherwise lacked a usable model.

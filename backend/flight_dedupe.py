@@ -29,10 +29,11 @@ def combine(group):
     names = [r["flight_no"] for r in group]
     best["flight_no"] = min(names, key=lambda n: (n != normalize_flight_no(n), len(n), n))
     if len(set(names)) > 1 and any(n.startswith("CGZ") for n in names):
-        for record in group:
+        # The winning GY row itself can still carry the obsolete operator.
+        best.update(airline_iata="GY", airline_name="多彩贵州航空")
+        for record in ordered:
             if record != best:
                 best = remember(best, record)
-        best.update(airline_iata="GY", airline_name="多彩贵州航空")
     for other in ordered[1:]:
         if other.get("source") == "demo":
             continue
@@ -60,5 +61,15 @@ def combine(group):
 def deduplicate(rows, day=""):
     groups = {}
     for i, row in enumerate(rows):
-        groups.setdefault(leg_key(row, day) or i, []).append(row)
+        key = leg_key(row, day)
+        # A fresh archive can use the IATA spelling while an older radar hit
+        # still has the ICAO one. Both address the same SQLite row even when
+        # the segment is unresolved. Never collapse unrelated unknown routes.
+        if (not key and row.get("status") == PENDING and row.get("source") in RADAR
+                and not row.get("origin") and not row.get("destination")
+                and row.get("callsign") and row.get("registration") and row.get("icao_hex")
+                and (row.get("flight_date") or day)):
+            key = ("pending", row.get("flight_date") or day, normalize_flight_no(row["flight_no"]),
+                   row["callsign"], row["registration"], row["icao_hex"], row.get("actual_aircraft"))
+        groups.setdefault(key or i, []).append(row)
     return [combine(group) if len(group) > 1 else group[0] for group in groups.values()]
