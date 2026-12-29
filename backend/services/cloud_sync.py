@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 from datetime import date, timedelta
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -157,14 +158,8 @@ async def backfill_local_routes(db_path: Path = DB_PATH) -> dict[str, int]:
     return {"loaded": loaded, "updated": updated}
 
 
-def _export_local_real_flights_to_cloud_files(
-    retention_days: int,
-    db_path: Path = DB_PATH,
-    flights_dir: Path = FLIGHTS_DIR,
-    *, automatic=False,
-) -> tuple[int, list[str]]:
-    """Merge local SQLite real flights back into cloud_data/flights/YYYY-MM-DD.json so PC & Phone stay 100% synced."""
-    cutoff_str = (date.today() - timedelta(days=retention_days)).isoformat() if retention_days > 0 else ""
+def _export_days(db_path, cutoff_str, automatic):
+    """Iterate one service day at a time from a consistent SQLite read."""
     with get_conn(db_path) as conn:
         sql = """
             SELECT f.flight_no, f.callsign, f.airline_iata, f.airline_name, f.flight_date,
@@ -182,22 +177,30 @@ def _export_local_real_flights_to_cloud_files(
             sql += """ AND f.source IN ('adsb_lol','adsb_fi','opensky','airplanes_live','airport_tpe')
                        AND f.actual_aircraft NOT IN ('','UNKNOWN') AND f.flight_date <= ?"""
             params.append(date.today().isoformat())
-        local_rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        cursor = conn.execute(sql + " ORDER BY f.flight_date, f.id", params)
+        for day, group in groupby(cursor, key=lambda r: (r["flight_date"] or "")[:10]):
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                yield day, [dict(r) for r in group]
 
-    by_date: dict[str, list[dict[str, Any]]] = {}
-    for r in local_rows:
-        d = (r["flight_date"] or "")[:10]
-        if re.match(r"^\d{4}-\d{2}-\d{2}$", d):
-            by_date.setdefault(d, []).append(r)
 
+def _export_local_real_flights_to_cloud_files(
+    retention_days: int,
+    db_path: Path = DB_PATH,
+    flights_dir: Path = FLIGHTS_DIR,
+    *, automatic=False,
+) -> tuple[int, list[str]]:
+    """Merge local SQLite real flights back into cloud_data/flights/YYYY-MM-DD.json."""
+    cutoff_str = (date.today() - timedelta(days=retention_days)).isoformat() if retention_days > 0 else ""
     flights_dir.mkdir(parents=True, exist_ok=True)
     added_to_cloud = 0
     paths = []
 
-    for d_str, rows in sorted(by_date.items()):
+    for d_str, rows in _export_days(db_path, cutoff_str, automatic):
         fpath = flights_dir / f"{d_str}.json"
         existing = read_rows(fpath.read_bytes(), d_str) if fpath.exists() else []
-        by_key = {(r["flight_no"], r.get("origin", "")): r for r in merge_rows(existing)}
+        by_key = {(r["flight_no"], r.get("origin", "")): r for r in existing}
+        if len(by_key) != len(existing):
+            by_key = {(r["flight_no"], r.get("origin", "")): r for r in merge_rows(existing)}
 
         known = {key[0] for key in by_key}
         if automatic:
@@ -252,6 +255,10 @@ def _export_local_real_flights_to_cloud_files(
         if changed:
             save_rows(fpath, [by_key[k] for k in sorted(by_key)])
             paths.append("cloud_data/flights/" + fpath.name)
+        # Release this snapshot before the iterator materializes the next day.
+        del existing, by_key, known, rows
+        if automatic:
+            del known_routes, legs
 
     if paths:
         refresh_status(flights_dir)

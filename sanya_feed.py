@@ -44,14 +44,18 @@ def _matches(label, model):
 def _board_day(item, board, day):
     # The arrival board is indexed by scheduled arrival. Its planDate may
     # be the previous departure date, even on a mixed page of codeshares.
-    if (item["flightAttr"] != board or item["type"] != BOARDS[board][0]
-            or str(_time(item["sdtDate"]).date()) != day):
+    if not _belongs(item, board, day):
         return False
     if item["planDate"] == day + " 00:00:00":
         return True
     previous = str(datetime.fromisoformat(day).date() - timedelta(days=1))
     return (board == "21" and item["planDate"] == previous + " 00:00:00"
-            and str(_time(item["arrsdtDate"]).date()) == previous)
+            and str(item.get("arrsdtDate") or "").startswith(previous + " "))
+
+
+def _belongs(item, board, day):
+    return (item["flightAttr"] == board and item["type"] == BOARDS[board][0]
+            and str(_time(item["sdtDate"]).date()) == day)
 
 
 def movement(item, board, day, airports, tails, now):
@@ -132,7 +136,8 @@ def page_data(payload, board, day, page):
             or type(count) is not int or (count + 19) // 20 != total
             or len(items) != min(20, count - 20 * (page - 1))
             or data["first"] is not (page == 1) or data["last"] is not (page == total)
-            or not all(_board_day(r, board, day) for r in items)):
+            or not all(_belongs(r, board, day) for r in items)
+            or not any(_board_day(r, board, day) for r in items)):
         raise ValueError("Unexpected Sanya board")
     return items, total
 

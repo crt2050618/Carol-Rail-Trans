@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Reduce desktop export memory and quarantine conflicting service dates
+
+- SQLite now orders export by indexed service date. Stream one day at a time and release its flight rows, keys and lookups before the next day. Keep the duplicate-merge path when repeated raw keys exist. Identical outputs from the prior and updated code against the same 286k-record database copy, including 2,481 additions to an isolated folder. Windows peak working set dropped from 503.6 to 191.0 MiB for this export, 4.4 s to 3.2 s. This measures the export process only.
+- SYX Dec 29 page 31 contained a single inconsistent service date. Reject that individual entry while retaining the other 19. Require every scheduled arrival and direction to belong to this board. Successfully parsed all 65 pages, 406 actual movements. Verified 216 Python tests, 29 Node tests and stdlib Pages build.
+
 ## 2026-12-30 — Archive v5 and overnight arrival boards
 
 - Reuse the same two UTC ADSB.lol releases per Beijing service day for mainland segments, dated airline checks and global coverage. Unrouted TBA/CSN/CSC fixes stay private to the short-lived Actions cache. Only a registered aircraft with its own exact callsign inside the airline's actual takeoff and landing window can resolve a missing leg. No propagation across a stop or publication of bare timestamps.

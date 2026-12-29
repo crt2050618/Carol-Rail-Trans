@@ -105,6 +105,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
 
             CREATE INDEX IF NOT EXISTS idx_fr_flight_date
                 ON flight_records(flight_no, flight_date DESC);
+            CREATE INDEX IF NOT EXISTS idx_fr_date ON flight_records(flight_date);
             CREATE INDEX IF NOT EXISTS idx_fr_route_date
                 ON flight_records(origin, destination, flight_date DESC);
             CREATE INDEX IF NOT EXISTS idx_fr_reg_date

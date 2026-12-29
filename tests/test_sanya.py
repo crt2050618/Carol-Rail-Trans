@@ -89,6 +89,10 @@ def test_syx_mixed_plan_dates_must_match_arrival_board_and_own_departure():
     items["data"]["content"][0] = overnight
     page, _ = s.page_data(items, "21", DAY, 1)
     assert parse(page, "21")[0]["flight_date"] == "2026-12-28"
+    # An inconsistent service date quarantines this flight alone.
+    items["data"]["content"][1] = dict(overnight, arrsdtDate=DAY + " 00:05:00", flightNumber="Y87988")
+    page, _ = s.page_data(items, "21", DAY, 1)
+    assert [r["flight_no"] for r in parse(page, "21")] == ["CZ1122"]
     for bad in (dict(overnight, planDate="2026-12-27 00:00:00"),
                 dict(overnight, arrsdtDate="2026-12-29 00:10:00"),
                 dict(overnight, sdtDate="2026-12-28 23:56:00")):

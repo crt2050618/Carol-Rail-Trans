@@ -2,7 +2,7 @@
 import json
 import os
 import subprocess
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -156,6 +156,31 @@ def test_priority_and_exact_keys():
     demo = dict(BASE, source="demo", registration="FAKE")
     assert merge_rows([demo, BASE], [real]) == [real]
     assert len(merge_rows([BASE], [dict(BASE, origin="")])) == 2
+
+
+def test_export_streams_days_in_order_without_changing_eligibility(tmp_path):
+    db = tmp_path / "local.db"
+    init_db(db)
+    days = [str(date.today() - timedelta(days=n)) for n in (2, 1, 0)]
+    with get_conn(db) as conn:
+        for day in reversed(days):
+            for fn, source, status in (("CA101", "adsb_lol", "landed"), ("CA102", "adsb_fi", "observed"),
+                                       ("CA103", "manual_import", "landed"), ("CA104", "demo", "landed"),
+                                       ("CA105", "adsb_fi", "route_pending")):
+                upsert_flight_record(conn, dict(BASE, flight_no=fn, flight_date=day, destination="HKG",
+                                                source=source, status=status))
+    stream = cloud_sync._export_days(db, days[1], True)
+    assert iter(stream) is stream
+    assert [(d, [r["flight_no"] for r in rows]) for d, rows in stream] == [
+        (day, ["CA101", "CA102"]) for day in days[1:]]
+    assert [(d, len(rows)) for d, rows in cloud_sync._export_days(db, "", False)] == [(d, 3) for d in days]
+    folder = tmp_path / "flights"
+    count, _ = cloud_sync._export_local_real_flights_to_cloud_files(30, db, folder, automatic=True)
+    assert count == 6
+    before = {f.name: f.read_bytes() for f in folder.glob("*.json")}
+    assert len(before) == len(days)
+    assert cloud_sync._export_local_real_flights_to_cloud_files(30, db, folder, automatic=True) == (0, [])
+    assert before == {f.name: f.read_bytes() for f in folder.glob("*.json")}
 
 
 @pytest.mark.parametrize("failure", ["commit", "pull", "push", "race", None])
