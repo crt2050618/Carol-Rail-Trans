@@ -24,6 +24,7 @@ from backend.aviation_ref import (
     AIRCRAFT_TYPES,
     AIRLINES,
     AIRPORTS,
+    REGIONAL_TYPES,
     get_aircraft_info,
     get_airline_info,
     get_airport_info,
@@ -209,6 +210,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
             "short": meta["short"],
             "series": meta.get("series", ""),
             "is_widebody": bool(meta["is_widebody"]),
+            "regional": code in REGIONAL_TYPES,
             "tier": meta["tier"],
         }
         for code, meta in AIRCRAFT_TYPES.items()

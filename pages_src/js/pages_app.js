@@ -392,7 +392,13 @@
   }
 
   function renderFlight(flightNo, record = false, leg = null) {
-    const fn = (flightNo || "").trim().toUpperCase();
+    let fn = (flightNo || "").trim().toUpperCase().replace(/\s+/g, "");
+    const call = fn.match(/^([A-Z]{3})(\d{1,5}[A-Z]?)$/);
+    if (call && !state.records.some(r => r.flight_no === fn)) {
+      const aliases = Object.entries(state.bundle?.airline_icao || {}).filter(([iata, icao]) =>
+        icao === call[1] && iata.length === 2);
+      if (aliases.length === 1) fn = aliases[0][0] + call[2];
+    }
     if (!fn) return;
     if (record) AeroLibrary.remember(fn);
     if (!leg && !record && fn === state.currentFlight) leg = state.currentLeg;
@@ -762,10 +768,25 @@
 
   // ==================== Tab 3: Aircraft & Liveries ====================
   function renderRecentRegs() {
-    const regs = [...new Set(state.records.filter((r) => r.registration && r.is_widebody).map((r) => r.registration))].slice(0, 16);
+    const samples = new Map(), wide = new Set();
+    for (let i=state.records.length-1; i>=0; i--) {
+      const row = state.records[i];
+      if (!row.registration) continue;
+      if (row.is_widebody && wide.size < 16) wide.add(row.registration);
+      if (!state.bundle.aircraft_ref[row.actual_aircraft]?.regional) continue;
+      const prev = samples.get(row.actual_aircraft);
+      if (!prev || (!prev.startsWith("B-") && row.registration.startsWith("B-"))) {
+        samples.set(row.actual_aircraft, row.registration);
+      }
+    }
+    const regional = [...samples].sort((a,b) => Number(b[1].startsWith("B-")) - Number(a[1].startsWith("B-"))).slice(0, 6);
+    const regs = [...new Set([...regional.map(([,reg]) => reg), ...wide])].slice(0, 16);
     const wrap = document.getElementById("recentRegsWrap");
     wrap.innerHTML = regs
-      .map((reg) => `<button class="pill mono" data-reg="${esc(reg)}" type="button">${esc(reg)}</button>`)
+      .map((reg) => {
+        const code = regional.find(([,r]) => r === reg)?.[0];
+        return `<button class="pill mono" data-reg="${esc(reg)}" type="button">${code ? esc(AeroLibrary.model(code)) + " · " : ""}${esc(reg)}</button>`;
+      })
       .join("");
     wrap.querySelectorAll("[data-reg]").forEach((b) =>
       b.addEventListener("click", () => renderReg(b.dataset.reg))
@@ -800,19 +821,21 @@
   }
 
   function renderReg(rawReg) {
-    const reg = (rawReg || "").trim().toUpperCase();
+    const reg = AeroLibrary.registration(rawReg);
     if (!reg) return;
     state.currentReg = reg;
     document.getElementById("regInput").value = reg;
     const fl = state.bundle.fleet?.[reg] || null;
+    const alt = reg.startsWith("B-") ? reg.replace("-", "") : reg;
     const rows = state.records
-      .filter((r) => r.registration === reg)
+      .filter((r) => r.registration === reg || r.registration === alt)
       .sort((a, b) => b.flight_date.localeCompare(a.flight_date));
     const area = document.getElementById("regResultArea");
 
     const acCode = fl?.aircraft_icao || rows[0]?.actual_aircraft || "";
     area.innerHTML = `
       <div class="card">
+        <div class="reg-identity">
         <div class="hero-route">
           <div>
             <span class="flight-big mono">${esc(reg)}</span>
@@ -820,6 +843,7 @@
             ${fl?.is_special_livery ? `<span class="badge badge-gold" style="margin-left:4px;"><ap-icon name="paint"></ap-icon> ${esc(fl.livery_name)}</span>` : ""}
           </div>
           <span class="badge badge-real">云端捕获 ${rows.length} 班</span>
+        </div>
         </div>
 
         ${fl ? `<div class="callout mt-10"><strong>${esc(fl.airline_name)}</strong> · ${esc(fl.cabin_layout || "")} · 机龄 ${fl.age_years ?? "未知"} 年 ${fl.has_wifi ? "· 📶 Wi-Fi" : ""}<div class="text-xs muted mt-4">${esc(fl.notes || "")}</div></div>` : ""}
@@ -853,6 +877,7 @@
         }
       </div>
     `;
+    if (fl || rows.length) AeroLibrary.mountPhoto(area.querySelector(".reg-identity"), reg, state.authApiBase);
     AeroLibrary.addFlightLogos(area, rows, state.bundle.airline_icao);
     area.querySelectorAll("[data-jump-fn]").forEach((b) =>
       b.addEventListener("click", () => {

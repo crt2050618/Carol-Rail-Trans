@@ -78,6 +78,19 @@ def test_cz_requires_leg_and_real_times_not_seat_code():
     assert not parse("airline_cz", [dict(CZ, ocFltNr="CZ1235")], "CZ1234")
 
 
+def test_cz_ambiguous_32n_needs_independent_registration():
+    item = dict(CZ, acfleet="A321NEO", smplAcfleet="32N")
+    leg, = parse("airline_cz", [item], "URCKHG")
+    assert w.identify(leg, {}, TAILS, NOW) is None
+    hit = dict(HIT, callsign="CSN1234", flight_no="CZ1234", icao_hex="780001",
+               captured_at=DATE+"T23:31:00+08:00", registration="B-123A", actual_aircraft="A20N")
+    event = w.identify(leg, w.radar_index([hit]), TAILS, NOW)
+    assert event["actual_aircraft"] == "A20N"
+    old = dict(event, registration="", icao_hex="", actual_aircraft="A21N", model_source="airline_cz")
+    improved, = apply_evidence([old], [event])
+    assert improved["actual_aircraft"] == "A20N" and improved["prior_observations"] == [old]
+
+
 def test_tibet_only_correlates_unique_callsign_inside_segment():
     first = dict(TV, DepartureAirport={"LocationCode":"CTU"}, ArrivalAirport={"LocationCode":"XNN"},
                  DepartureDateTime={"Scheduled":DATE+" 08:00","Actual":DATE+" 08:10"},
@@ -195,7 +208,21 @@ def test_failed_lookup_retries_and_does_not_pin_airport(monkeypatch, tmp_path):
         assert state["cursor"] == expected
 
 
-def test_public_forms_isolated_and_fixed(monkeypatch):
+def test_cz_known_empty_does_not_mask_real_errors():
+    async def check():
+        for code in ("60402", "UNAVAILABLE"):
+            async def handler(req):
+                return httpx.Response(200, json={"success":False, "errorCode":code})
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                if code == "60402":
+                    assert await w.request_status(client, "airline_cz", "URCKHG", DATE) == []
+                else:
+                    with pytest.raises(ValueError):
+                        await w.request_status(client, "airline_cz", "URCKHG", DATE)
+    asyncio.run(check())
+
+
+def test_public_forms_isolated_and_fixed():
     counter = []
     async def handler(req):
         assert "authorization" not in req.headers

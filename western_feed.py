@@ -106,9 +106,15 @@ def _leg(source, item):
                 or item["fltNr"] != item["ocFltNr"]
                 or item["actDepArp"] != item["depArp"] or item["actArvArp"] != item["arvArp"]):
             return None
+        model = item.get("acfleet") or ""
+        # Observed 32N responses label both A320neo and A321neo as A321NEO.
+        # Never use that label (or the cabin code) as a model. An airborne
+        # registration inside this exact segment can still identify the type.
+        if item.get("smplAcfleet") == "32N" or model == "XXX":
+            model = ""
         return Leg(source, item["fltNr"], item["depArp"], item["arvArp"],
                    _stamp(item["schDepDt"]), _stamp(item["actDepDt"]), _stamp(item["actArvDt"]),
-                   item.get("acfleet") or "")
+                   model)
     if source == "airline_tv":
         # Do not depend on translated status strings. Both Actual fields
         # are mandatory and come from this specific FlightLegInfo entry.
@@ -271,6 +277,8 @@ async def request_status(client, source, query, day):
         obj = await _json(client, "GET", CZ + "/portal/flight/flightDynamic",
                           headers={"Referer": CZ + "/cn/status/"},
                           params={**fields, "date": day.replace("-", ""), "lang": "zh-cn"})
+        if obj.get("success") is False and str(obj.get("errorCode")) == "60402":
+            return []  # China Southern's explicit no-flight result, not an outage.
         return obj["data"] if obj.get("success") is True else _empty(obj)
     raise ValueError("Invalid board")
 

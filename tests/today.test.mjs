@@ -7,6 +7,23 @@ import worker from "../cloud_auth_worker/src/index.js";
 const context = {window: {}, URL, document: {currentScript: {src: "https://example.org/js/library.js"}}};
 vm.runInNewContext(readFileSync(new URL("../frontend/js/library.js", import.meta.url), "utf8"), context);
 const {todayRecord} = context.window.AeroLibrary;
+
+test("regional jet and turboprop photos require the full registration and trusted hosts", () => {
+  const {matchedPhoto,registration} = context.window.AeroLibrary;
+  assert.equal(registration(" b32qf "), "B-32QF");
+  assert.equal(registration("b3181"), "B-3181");
+  for (const [reg, name] of [["B-3181","e190"],["B-3267","e195"],["B-3252","crj-900"],
+                             ["PK-TJD","c909"],["VT-IRQ","atr-72"],["S2-AKE","dash-8"]]) {
+    const correct = {link:"https://www.planespotters.net/photo/52/" + reg.toLowerCase() + "-" + name,
+      thumbnail:{src:"https://t.plnspttrs.net/example.jpg"}};
+    const bad = [{}, {link:"invalid"}, {...correct,link:correct.link.replace("/52/","/52/x")},
+      {...correct,link:correct.link.replace("-" + name,"a-" + name)},
+      {...correct,link:correct.link.replace(".net/",".net.invalid/")},
+      {...correct,thumbnail:{src:"https://example.invalid/test.jpg"}}];
+    assert.equal(matchedPhoto(bad,reg),null);
+    assert.equal(matchedPhoto([...bad,correct],reg).photo,correct);
+  }
+});
 const row = {flight_date: "2026-12-24", origin: "HAK", destination: "TSN", registration: "B-8331"};
 const midnight = Date.parse("2026-12-23T16:00:00Z");
 const select = (rows, now = midnight) => todayRecord(rows, "HAK", "TSN", now).row;

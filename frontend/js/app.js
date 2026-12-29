@@ -1052,7 +1052,7 @@
   }
 
   async function searchRegistration(rawReg) {
-    const reg = (rawReg || "").trim().toUpperCase();
+    const reg = AeroLibrary.registration(rawReg);
     if (!reg) return showToast("请输入飞机注册号", "error");
     state.currentReg = reg;
     document.getElementById("regInput").value = reg;
@@ -1062,9 +1062,11 @@
 
     try {
       const d = await window.AeroAPI.getAircraftHistory(reg, 90, state.includeDemo);
+      if (state.currentReg !== reg) return;
       const fl = d.fleet;
       container.innerHTML = `
         <div class="card">
+          <div class="reg-identity">
           <div class="flight-hero">
             <div class="route-display">
               <span class="flight-code-big mono">${esc(d.registration)}</span>
@@ -1074,6 +1076,7 @@
             <div class="muted text-sm mono">
               ${fl?.icao_hex ? `Mode-S Hex: ${esc(fl.icao_hex)}` : "提示：点击上方「实时雷达定位」可从免费 adsbdb 自动补全机号档案"}
             </div>
+          </div>
           </div>
 
           ${
@@ -1156,6 +1159,9 @@
         </div>
       `;
 
+      if (fl || d.records.some(r => r.source !== "demo")) {
+        AeroLibrary.mountPhoto(container.querySelector(".reg-identity"), d.registration);
+      }
       AeroLibrary.addFlightLogos(container, d.records);
       container.querySelectorAll("[data-jump-flight]").forEach((btn) => {
         btn.addEventListener("click", () => {

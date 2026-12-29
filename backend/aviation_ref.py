@@ -623,6 +623,6 @@ def normalize_registration(raw: str | None) -> str:
         return ""
     s = re.sub(r"[^A-Z0-9\-]", "", raw.strip().upper())
     # Common Chinese registration without dash: B919A -> B-919A
-    if re.match(r"^B\d{3,4}[A-Z0-9]?$", s):
+    if re.fullmatch(r"B(?:\d{3,4}[A-Z0-9]?|\d[A-Z0-9]{3})", s):
         s = f"B-{s[1:]}"
     return s

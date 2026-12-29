@@ -184,6 +184,27 @@ window.AeroLibrary = (() => {
   // Query only cards in the viewport. The API returns a photo of the
   // registration, which may show a different paint scheme or previous owner.
   const photos = new Map();
+  function registration(raw) {
+    const text = String(raw || "").trim().toUpperCase();
+    return /^B(?:\d{3,4}[A-Z0-9]?|\d[A-Z0-9]{3})$/.test(text) ? "B-" + text.slice(1) : text;
+  }
+  const validReg = reg => /^[A-Z0-9]{1,4}-?[A-Z0-9]{2,6}$/.test(reg || "") &&
+    !/^(UNKNOWN|NONE|NULL|NIL|0+)$/.test(reg);
+  function matchedPhoto(photos, reg) {
+    if (!validReg(reg) || !Array.isArray(photos)) return null;
+    for (const photo of photos) {
+      try {
+        const url = new URL(photo.link);
+        const match = url.pathname.match(/^\/photo\/\d+\/([^/]+)$/);
+        const slug = match?.[1]?.toUpperCase() || "";
+        if (url.origin !== "https://www.planespotters.net" ||
+            !(slug.startsWith(reg + "-") || slug.startsWith(compact(reg) + "-"))) continue;
+        const src = photo.thumbnail_large?.src || photo.thumbnail?.src;
+        if (new URL(src).origin === "https://t.plnspttrs.net") return {photo, src};
+      } catch { /* try the next item, never guess from another registration */ }
+    }
+    return null;
+  }
   function photoLookup(key, url) {
     const hit = photos.get(key);
     if (hit?.until > Date.now()) return hit.data;
@@ -231,14 +252,9 @@ window.AeroLibrary = (() => {
     try {
       const result = await photoLookup(url, url);
       if (!box.isConnected) return;
-      const photo = result?.photos?.find(p => {
-        const url = new URL(p.link);
-        const slug = url.pathname.split("/")[3] || "";
-        return url.origin === "https://www.planespotters.net" &&
-          (slug.toUpperCase().startsWith(reg + "-") || slug.toUpperCase().startsWith(compact(reg) + "-"));
-      });
-      const src = photo?.thumbnail_large?.src || photo?.thumbnail?.src;
-      if (!src || new URL(src).origin !== "https://t.plnspttrs.net") return fail();
+      const matched = matchedPhoto(result?.photos, reg);
+      if (!matched) return fail();
+      const {photo, src} = matched;
       const a = link("", photo.link);
       const img = el("img");
       img.decoding = "async";
@@ -270,16 +286,35 @@ window.AeroLibrary = (() => {
     const day = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
     const matches = rows.filter(r => r.flight_date === day && r.source !== "demo" &&
       (!origin || r.origin === origin) && (!destination || r.destination === destination));
-    const valid = matches.filter(r => /^[A-Z0-9]{1,4}-?[A-Z0-9]{2,6}$/.test(r.registration || "") &&
-      !/^(UNKNOWN|NONE|NULL|NIL|0+)$/.test(r.registration));
+    const valid = matches.filter(r => validReg(r.registration));
     const ids = new Set(valid.map(r => compact(r.registration)));
     const types = new Set(matches.map(r => r.actual_aircraft).filter(code => code && code !== "UNKNOWN"));
     const message = ids.size > 1 ? "多个机号待核实" : !matches.length ? "今日暂未采集到" : "机号待补充";
     return {day, row: ids.size === 1 ? valid[0] : null, message, code: types.size === 1 ? [...types][0] : ""};
   }
-  let flightObserver;
+  // Keep one visible photo per lookup. Historical flights and the aircraft
+  // tab share the same short-lived metadata cache, including regional types.
+  const photoObservers = new Map();
+  function mountPhoto(box, raw, base = "", slot = "registration") {
+    photoObservers.get(slot)?.disconnect();
+    const reg = registration(raw);
+    if (!box || !validReg(reg)) return;
+    const photo = el("div", "lib-photo today-photo", "加载实拍…");
+    photo.dataset.reg = reg;
+    photo.dataset.endpoint = base + "/api/aircraft/" + encodeURIComponent(reg) + "/photo";
+    box.append(photo);
+    if (typeof IntersectionObserver === "undefined") return showPhoto(photo);
+    const view = new IntersectionObserver(entries => {
+      if (photo.isConnected && entries.some(entry => entry.isIntersecting)) {
+        view.disconnect();
+        showPhoto(photo);
+      }
+    });
+    photoObservers.set(slot,view);
+    view.observe(photo);
+  }
   function renderToday(box, rows, origin, destination, base = "", selected) {
-    flightObserver?.disconnect();
+    photoObservers.get("flight")?.disconnect();
     const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
     const {day, row, message, code} = todayRecord(rows, origin, destination,
       selected ? Date.parse(selected) : Date.now());
@@ -294,7 +329,7 @@ window.AeroLibrary = (() => {
       details.append(el("span", "", day === today ? message : message.replace("今日暂未","当日未")));
       return;
     }
-    const reg = row.registration;
+    const reg = registration(row.registration);
     const jump = button(reg, () => onReg(reg), "today-reg mono");
     jump.title = "查看 " + reg + " 的执飞记录";
     const aircraft = el("strong", "", model(code));
@@ -302,18 +337,7 @@ window.AeroLibrary = (() => {
     details.append(jump, aircraft);
     if (code) details.append(el("small", "today-type", [aircraftRef[code]?.series, code].filter(Boolean).join(" · ")));
     details.append(el("small", "", "同机照片，拍摄日期可能不同"));
-    const photo = el("div", "lib-photo today-photo", "加载实拍…");
-    photo.dataset.reg = reg;
-    photo.dataset.endpoint = base + "/api/aircraft/" + encodeURIComponent(reg) + "/photo";
-    box.append(photo);
-    if (typeof IntersectionObserver === "undefined") return showPhoto(photo);
-    flightObserver = new IntersectionObserver(entries => {
-      if (photo.isConnected && entries.some(entry => entry.isIntersecting)) {
-        flightObserver.unobserve(photo);
-        showPhoto(photo);
-      }
-    });
-    flightObserver.observe(photo);
+    return mountPhoto(box, reg, base, "flight");
   }
 
   const states = {
@@ -562,5 +586,6 @@ window.AeroLibrary = (() => {
       loading = false;
     }
   }
-  return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, renderToday, todayRecord, addFlightLogo, addFlightLogos};
+  return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, renderToday, todayRecord,
+    registration, mountPhoto, matchedPhoto, addFlightLogo, addFlightLogos};
 })();

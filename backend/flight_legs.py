@@ -108,7 +108,8 @@ def apply_evidence(rows, events):
             upgrade = (source in WESTERN_AIRLINES and source == old.get("source")
                        and row.get("registration") and not old.get("registration")
                        and old.get("destination") == row["destination"]
-                       and old.get("actual_aircraft") == row.get("actual_aircraft"))
+                       and (old.get("actual_aircraft") == row.get("actual_aircraft")
+                            or (old.get("model_source") == source and row.get("model_source") == "tar1090")))
             if not upgrade and SOURCE_PRIORITY[source] <= SOURCE_PRIORITY[old["source"]]:
                 continue
             if source in WESTERN_AIRLINES and not row.get("registration") and old.get("registration"):
