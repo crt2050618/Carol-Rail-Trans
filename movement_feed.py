@@ -383,33 +383,71 @@ def recent_western_numbers(directory, today):
 
 
 def regional_plan(directory, today, focus=(), gaps=()):
-    """Resolve recent regional aircraft without restricting the lead to major airports."""
+    """Use repeated routes only to decide which dated airline records to request."""
     if not directory:
         return []
     reserved = {(flight_identity(fn), 1) for fn in focus}
     reserved.update((flight_identity(fn), age) for fn, age in gaps)
     pending, other = [], []
+    available, regional, sparse = set(), set(), set()
+    dates = defaultdict(set)
     for age in range(1, 8):
         day = (today - timedelta(days=age)).isoformat()
         try:
             rows = json.loads((directory / f"{day}.json").read_bytes())
-            confirmed = {flight_identity(r["flight_no"]) for r in rows
-                         if r.get("source") == "airline_hna" and r.get("flight_date") == day}
+            if not isinstance(rows, list) or not rows:
+                continue
+            reserved.update((flight_identity(r["flight_no"]), age) for r in rows
+                            if r.get("source") == "airline_hna" and r.get("flight_date") == day)
+            available.add(age)
             for row in rows:
-                number = flight_identity(row.get("flight_no"))
-                if (row.get("flight_date") != day or row.get("source") not in RADAR
-                        or number[:2] not in CARRIERS or not FLIGHT.fullmatch(number)
-                        or number in confirmed or (number, age) in reserved
-                        or normalize_aircraft_code(row.get("actual_aircraft")) not in REGIONAL_TYPES):
+                if (row.get("flight_date") != day
+                        or row.get("source") not in RADAR | {"adsb_trace", "airline_hna"}):
                     continue
-                if row.get("status") == PENDING or not (row.get("origin") and row.get("destination")):
+                number = flight_identity(row.get("flight_no"))
+                if number[:2] not in CARRIERS or not FLIGHT.fullmatch(number):
+                    continue
+                a, b = row.get("origin"), row.get("destination")
+                if row.get("status") == PENDING or not (a and b):
+                    sparse.add((number, age))
+                elif (a != b and row.get("status") not in ("cancelled", "scheduled")
+                      and row.get("actual_aircraft") not in (None, "", "UNKNOWN")):
+                    dates[number, a, b].add(age)
+                if normalize_aircraft_code(row.get("actual_aircraft")) not in REGIONAL_TYPES:
+                    continue
+                regional.add(number)
+                if (number, age) in reserved:
+                    continue
+                if (number, age) in sparse:
                     pending.append([number, age])
                 elif age == 1:
                     other.append([number, age])
                 reserved.add((number, age))
         except (OSError, ValueError, AttributeError, KeyError, TypeError):
             continue
-    return (pending + other)[:144]
+    # Include days with no radar points at all. The adjacent days must
+    # support the same directed leg, never just the same flight number.
+    scores = {}
+    for (number, a, b), seen in dates.items():
+        west = a in WEST and b in WEST
+        if not west and number not in regional:
+            continue
+        for age in available - seen - {1}:
+            job = number, age
+            if job in reserved:
+                continue
+            if job in sparse:
+                rank = 0
+            elif {age - 1, age + 1} <= seen:
+                rank = 1
+            elif len(seen) >= 5:
+                rank = 2
+            else:
+                continue
+            score = (rank, number not in regional, not west, -len(seen), -age, number)
+            scores[job] = min(score, scores.get(job, score))
+    missing = [list(job) for job in sorted(scores, key=scores.get)]
+    return (pending + other + missing)[:144]
 
 
 def query_pools(index, airports, focus=FOCUS):
@@ -489,6 +527,44 @@ def queries(now, state, pools, focus=FOCUS, gaps=(), regional=()):
     return out
 
 
+async def _hna_batch(client, state, plan, airports, tails, now, events):
+    """Share the ten-flight budget with retries without losing unfinished jobs."""
+    deferred = {key: due for key, due in state.get("deferred", {}).items()
+                if key[-10:] >= str(now.date() - timedelta(days=7))}
+    state["deferred"] = deferred
+    retry = next((key for key, due in deferred.items() if due <= now.isoformat()), None)
+    if retry and not any("/".join(job) == retry for job, _ in plan):
+        plan = [(tuple(retry.split("/", 1)), None), *plan[:9]]
+    if not plan:
+        return
+    await _response(client, "GET", HNA + ".do")
+    failures = 0
+    for (fn, target), checkpoint in plan:
+        key = fn + "/" + target
+        await asyncio.sleep(2)
+        try:
+            fresh = await hna_query(client, fn, target, airports, tails, now)
+        except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (502, 503, 504):
+                raise
+            if len(deferred) >= 12 and key not in deferred:
+                raise
+            deferred[key] = (now + timedelta(hours=1)).isoformat(timespec="seconds")
+            if checkpoint is not None:
+                state["cursor"] = checkpoint
+            failures += 1
+            if failures >= 2 or len(plan) == 1:
+                raise
+            continue
+        failures = 0
+        deferred.pop(key, None)
+        if checkpoint is not None:
+            state["cursor"] = checkpoint
+        state["checked"] += 1
+        events.extend(fresh)
+        state["received"] += len(fresh)
+
+
 async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
     """Independent, sequential per-host reads. Failures never cancel radar or other boards."""
     old = previous.get("movement_feed") or {}
@@ -510,20 +586,18 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
                 # Preserve the position of a pre-upgrade checkpoint until midnight.
                 leads = list(dict.fromkeys([*state.get("leads", []), *leads]))[:216]
             regional = regional_plan(directory, now.date(), (*FOCUS, *leads), gaps)
-            state.update(leads_day=day, leads=leads, gaps=gaps, regional_jobs=regional)
+            state.update(leads_day=day, leads=leads, gaps=gaps, regional_jobs=regional, regional_version=2)
+        elif state.get("regional_version") != 2:
+            # Keep this morning's entire queue and its cursor on deployment.
+            original = state["regional_jobs"]
+            jobs = regional_plan(directory, now.date(), (*FOCUS, *state.get("leads", [])), state["gaps"])
+            state.update(regional_jobs=(original + [job for job in jobs if job not in original])[:144],
+                         regional_version=2)
         focus = FOCUS + tuple(state.get("leads", []))
         regional = state["regional_jobs"]
         pools = query_pools(index, airports, set(focus) | {n for n, age in regional if age == 1})
         plan = queries(now, dict(cursor), pools, focus, state["gaps"], regional)
-        if not plan:
-            return
-        await _response(client, "GET", HNA + ".do")
-        for (fn, target), checkpoint in plan:
-            await asyncio.sleep(2)
-            fresh = await hna_query(client, fn, target, airports, tails, now)
-            state.update(cursor=checkpoint, checked=state["checked"]+1)
-            events.extend(fresh)
-            state["received"] += len(fresh)
+        await _hna_batch(client, state, plan, airports, tails, now, events)
 
     async def taizhou(client, state):
         # The rolling board removes completed operations shortly after landing.

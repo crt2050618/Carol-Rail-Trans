@@ -13,6 +13,7 @@ from typing import Any
 
 from backend.aviation_ref import (
     extract_airline_iata,
+    flight_identity,
     get_airline_info,
     normalize_flight_no,
     normalize_registration,
@@ -319,10 +320,18 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                     local = {(r[0], r[1]): tuple(r[2:]) for r in conn.execute(
                         "SELECT flight_no,origin,destination,actual_aircraft,registration,source,status,dep_time_actual,arr_time_actual "
                         "FROM flight_records WHERE flight_date=?", (p.stem,))}
+                    aliases = None
                 for row in rows:
                     if automatic:
                         key = (normalize_flight_no(row["flight_no"]), row.get("origin", ""))
                         prev = local.get(key)
+                        # Match upsert_flight_record: prefer the exact local key,
+                        # then consider W576/W5076 only on a complete leg.
+                        if not prev and key[1] and row.get("destination"):
+                            if aliases is None:
+                                aliases = {(flight_identity(fn), a, v[0]): v for (fn, a), v in local.items()
+                                           if a and v[0]}
+                            prev = aliases.get((flight_identity(key[0]), key[1], row["destination"]))
                         if prev and prev == (row.get("destination", ""), row.get("actual_aircraft", ""),
                                              normalize_registration(row.get("registration")), row.get("source"),
                                              row.get("status") or "landed", row.get("dep_time_actual", ""),

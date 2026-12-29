@@ -211,6 +211,33 @@ def test_sqlite_sync_pending_then_revived_with_new_tail(tmp_path):
     assert len(list(visible_rows([pending, *confirmed], today))) == 2
 
 
+def test_auto_sync_keeps_leading_zero_identity_only_on_complete_legs(tmp_path):
+    today = datetime.now(m.BJT).date().isoformat()
+    db, directory = tmp_path / "db", tmp_path / "flights"
+    init_db(db)
+    base = dict(RADAR, flight_no="W5076", callsign="IRM076", flight_date=today,
+                origin="PVG", destination="IKA", registration="EP-MMU", actual_aircraft="A346")
+    with get_conn(db) as conn:
+        upsert_flight_record(conn, base)
+        upsert_flight_record(conn, dict(base, origin="", destination="", status=PENDING))
+    save_rows(directory / f"{today}.json", [
+        dict(base, flight_no="W576"), dict(base, flight_no="W576", origin="", destination="", status=PENDING),
+        dict(base, flight_no="W576", origin="IKA", destination="PVG")])
+    first = _sync_snapshots(db, directory, automatic=True)
+    assert (first["inserted"], first["updated"]) == (2, 0)
+    second = _sync_snapshots(db, directory, automatic=True)
+    assert (second["inserted"], second["updated"]) == (0, 0)
+    with get_conn(db) as conn:
+        assert conn.execute("SELECT flight_no FROM flight_records WHERE origin='PVG'").fetchone()[0] == "W5076"
+        # Older databases retain some superseded ICAO spellings and IDs.
+        # A second alias must not mask the exact row in the fast path.
+        conn.execute("""INSERT INTO flight_records(flight_no,flight_date,origin,destination,
+                      actual_aircraft,registration,source,created_at,updated_at)
+                      VALUES ('IRM076',?,'PVG','IKA','A340','EP-OLD','adsb_fi',?,?)""", (today, today, today))
+    save_rows(directory / f"{today}.json", [base])
+    assert _sync_snapshots(db, directory, automatic=True)["updated"] == 0
+
+
 def test_query_budget_and_resume():
     pools = [[f"HU{i}{j:03}" for j in range(1, 60)] for i in range(1, 5)]
     query = m.queries(NOW, {}, pools)
@@ -394,6 +421,59 @@ def test_western_plan_includes_later_carriers_and_skips_confirmed_dates(tmp_path
     assert len(leads) == len(set(leads)) == len(numbers) + 1
     assert ["UQ3605", 2] in gaps and ["GS7503", 2] not in gaps
     assert all(age == 2 for _, age in gaps)
+
+
+def test_hna_missing_dates_are_queries_only_and_require_same_route(tmp_path):
+    for age in [1, 2, 3]:
+        day = str(NOW.date() - timedelta(days=age))
+        row = dict(RADAR, flight_date=day)
+        if age == 2:
+            rows = [dict(row, flight_no="UQ1111", status=PENDING),
+                    dict(row, flight_no="GS1116", source="airline_hna")]
+        else:
+            rows = [dict(row, flight_no="UQ1111"), dict(row, flight_no="PN1112"),
+                    dict(row, flight_no="GS1113", origin="SHA", destination="TNA", actual_aircraft="E190"),
+                    dict(row, flight_no="JD1114", origin="SHA", destination="TNA"),
+                    dict(row, flight_no="8L1115", destination="HTN" if age == 1 else "URC"),
+                    dict(row, flight_no="GS1116"), dict(row, flight_no="GS1117", source="demo")]
+        save_rows(tmp_path / f"{day}.json", rows)
+    prior = {f: f.read_bytes() for f in tmp_path.glob("*.json")}
+    jobs = m.regional_plan(tmp_path, NOW.date())
+    assert [fn for fn, age in jobs if age == 2] == ["UQ1111", "GS1113", "PN1112"]
+    assert ["GS1113", 2] not in m.regional_plan(tmp_path, NOW.date(), gaps=[["GS1113", 2]])
+    assert prior == {f: f.read_bytes() for f in tmp_path.glob("*.json")}
+
+
+def test_hna_timeout_retry_shares_budget_and_keeps_progress(monkeypatch):
+    requested, events = [], []
+    state = dict(checked=0, received=0)
+
+    async def ignore(*args):
+        pass
+
+    async def query(client, fn, target, *args):
+        requested.append((fn, target))
+        if len(requested) == 1:
+            raise httpx.ReadTimeout("timeout")
+        return [{"flight_no": fn}]
+
+    monkeypatch.setattr(m, "_response", ignore)
+    monkeypatch.setattr(m.asyncio, "sleep", ignore)
+    monkeypatch.setattr(m, "hna_query", query)
+    jobs = [((f"GS{n}", DAY), {"pos": n}) for n in range(1000, 1020)]
+    asyncio.run(m._hna_batch(None, state, jobs[:10], {}, {}, NOW, events))
+    assert state["cursor"]["pos"] == 1009 and len(events) == 9
+    assert list(state["deferred"]) == ["GS1000/" + DAY]
+    asyncio.run(m._hna_batch(None, state, jobs[10:], {}, {}, NOW + timedelta(hours=1), events))
+    assert requested[10] == requested[0] and len(requested) == 20
+    assert state["cursor"]["pos"] == 1018 and not state["deferred"]
+
+    async def refused(*args):
+        raise httpx.HTTPStatusError("limited", request=None, response=httpx.Response(429))
+    monkeypatch.setattr(m, "hna_query", refused)
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(m._hna_batch(None, state, jobs[-1:], {}, {}, NOW, events))
+    assert state["cursor"]["pos"] == 1018 and not state["deferred"]
 
 
 def test_rotating_plan_covers_all_known_western_numbers_and_resumes_mid_batch():

@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Regional discovery and idempotent PC sync
+
+- `movement_feed.regional_plan` now also checks missing service dates for western pairs and regional aircraft. Only use adjacent-day evidence for the same direction, repeated legs or unresolved sightings to select a query. No synthetic flight records. The Dec 30 upgrade retains the 41 original jobs and their cursor, filling 103 unused slots within the 144-job limit. A dated timeout or gateway error defers that job for an hour, with retries inside the existing ten-flight budget and immediate propagation of 403/429.
+- The auto-sync fast path now recognizes alternate leading-zero spellings on a complete route after preferring exact local keys. W5076/W576 on PVG–IKA no longer causes an update every sync. Never merge unknown endpoints. Keep existing ICAO aliases and database IDs.
+- Replayed a partial batch against a backup of all 285,918 local IDs. No lost IDs, integrity OK, repeat 0 inserts and 0 updates, all 1,411 checked flights identical in SQLite and Pages, 456 pending entries aligned. Validation passed 209 Python tests, 29 Node tests and a stdlib Pages build. The separate evidence batch is still being collected.
+
 ## 2026-12-30 — Sanya airport movement evidence
 
 - `sanya_feed.py` reads [SYX domestic arrivals](https://www.sanyaairport.com/ddhb) and departures with the existing cloud collector. Yesterday's two boards advance independently from 02:00 BJT, one page per direction per run. One late first-page check follows at 10:00. Deferred page retries and host backoff apply. No new service, credentials, Node build or client polling.
