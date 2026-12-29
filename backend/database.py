@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from backend.aviation_ref import (
+    airframe_correction,
     extract_airline_iata,
     flight_identity,
     flight_no_to_callsign,
@@ -294,6 +295,18 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
             return "skipped"
         flag_only = (status == PENDING and source in RADAR and existing["source"] in RADAR
                      and destination == existing["destination"] and origin)
+        correction = airframe_correction(registration, rec.get("icao_hex"), existing["actual_aircraft"])
+        if (correction and correction[0] == actual_aircraft and registration == existing["registration"]
+                and source == existing["source"] and source in RADAR | {"airport_ctu", "adsb_trace"}
+                and status == existing["status"] and destination == existing["destination"]):
+            # A corrected airframe does not change or resolve a pending route.
+            import json
+            conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",
+                         (existing["id"], now, json.dumps(dict(existing), ensure_ascii=False)))
+            conn.execute("UPDATE flight_records SET actual_aircraft=?,aircraft_subtype=?,"
+                         "is_widebody=?,updated_at=? WHERE id=?",
+                         (actual_aircraft, ac_info["name"], int(ac_info["is_widebody"]), now, existing["id"]))
+            return "updated"
         if new_prio < old_prio and not flag_only:
             return "skipped"
         if flag_only and existing["status"] == PENDING:

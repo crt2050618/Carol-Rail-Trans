@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — Airframe reference discrepancies
+
+- B-30D8 / 781866 appears as A20N in the downloaded index but the airline identifies the A321 family. The airframe is an A321-271N (A21N) per https://www.planespotters.net/airframe/airbus-a321neo-b-30d8-sichuan-airlines/rmdl1g and https://www.flightradar24.com/data/aircraft/b-30d8. B-329Y / 781DB9 is an A319-153N (A19N) per https://www.flightradar24.com/data/aircraft/b-329y. Some earlier radar rows showed A319.
+- Correct only the exact registration, ICAO24 and conflicting code together. Preserve prior snapshot values, the SQLite ID and its history. A type correction cannot independently resolve a pending segment. Dec 24 CZ3464 has two separate airline-confirmed movements. Only the later CKG–CAN leg matches B-329Y in flight, so LXA–CKG has a confirmed type and no assigned tail.
+- 174 Python tests, 28 Node tests and the standard-library build passed.
+
 ## 2026-12-29 — Western history queue and full archive verification
 
 - Archive 5cf4996 vs 91de549 for 28 Dec BJT. All 27,930 prior rows survived, including superseded values. 7,943 net rows and 70 previously unresolved legs made 8,013 additional typed segments available. Mainland +304 (22 within WEST, 11 on regional models), other regions +7,709 (30 regional model codes across 3,980 directed airport pairs). These are observed legs. No guarantee of passenger service, ticket number or landing. Replaying the archive made no change. The public daily files and local SQLite matched all 8,013 by date, normalized number, endpoints, model, registration and source, with no missing original IDs. 213,260 typed complete keys for 20–28 Dec matched across both clients at this checkpoint.

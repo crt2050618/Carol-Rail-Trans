@@ -14,7 +14,7 @@ from backend.database import get_conn, init_db, upsert_flight_record
 from backend.flight_dedupe import deduplicate
 from backend.flight_legs import PENDING, apply_evidence, merge_radar_times
 from backend.services.cloud_git import merge_rows, save_rows
-from backend.services.providers import CHINA_FLEET_TYPE_BATCHES, VrsBulkRouteIndex
+from backend.services.providers import CHINA_FLEET_TYPE_BATCHES, Tar1090AircraftIndex, VrsBulkRouteIndex
 
 NOW = datetime(2026, 12, 28, 9, tzinfo=w.BJT)
 DATE = "2026-12-27"
@@ -38,6 +38,45 @@ HIT = dict(source="adsb_lol", callsign="TBA1234", flight_no="TV1234", origin="CT
 
 def parse(source, rows, query):
     return w.parse(source, rows, query, DATE, APS, NOW)
+
+
+def test_airframe_correction_requires_three_matching_fields_and_retains_original(tmp_path):
+    row = dict(HIT, registration="B-30D8", icao_hex="781866", actual_aircraft="A20N")
+    corrected, = deduplicate([row])
+    assert corrected["actual_aircraft"] == "A21N" and corrected["prior_observations"] == [row]
+    assert corrected["model_source"] == "airframe_reference" and "b-30d8" in corrected["model_url"]
+    assert deduplicate([corrected]) == [corrected]
+    for other in (dict(row, registration="B-30D9"), dict(row, icao_hex="781860"),
+                  dict(row, actual_aircraft="A319"), dict(row, source="manual_import")):
+        assert deduplicate([other]) == [other]
+    idx = Tar1090AircraftIndex(tmp_path)
+    idx.aircraft = {"781866": ("B-30D8","A20N")}
+    ac = idx.enrich_aircraft({"hex":"781866", "aircraft_icao":"UNKNOWN"})
+    assert ac["aircraft_icao"] == "A21N" and "321" in ac["aircraft_name"]
+    assert idx.enrich_aircraft(dict(ac, registration="B-30D9",aircraft_icao="A20N"))["aircraft_icao"] == "A20N"
+    sc, = parse("airline_3u", [dict(SC, planeRegNo="30D8", planeType="A321")], "3U1234")
+    proof = w.identify(sc, {}, {"B-30D8": ("A20N","781866")}, NOW)
+    assert proof["actual_aircraft"] == "A21N" and proof["model_url"] == corrected["model_url"]
+    assert not w.identify(sc, {}, {"B-30D8": ("A20N","781860")}, NOW)
+
+
+def test_verified_neo_keeps_pending_status_and_matching_observation_time(tmp_path):
+    row = dict(HIT, registration="B-329Y", icao_hex="781DB9", actual_aircraft="A319")
+    fixed, = deduplicate([row])
+    leg, = parse("airline_tv", [{"FlightLegInfo":[TV]}], "TV1234")
+    proof = w.identify(leg, w.radar_index([fixed]), {"B-329Y": ("A19N","781DB9")}, NOW)
+    assert proof["actual_aircraft"] == "A19N" and proof["registration"] == "B-329Y"
+    db = tmp_path / "types.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        assert upsert_flight_record(conn,row) == "inserted"
+        assert upsert_flight_record(conn,dict(fixed,icao_hex="ABCDEF")) == "skipped"
+        assert upsert_flight_record(conn,fixed) == "updated"
+        assert upsert_flight_record(conn,fixed) == "skipped"
+        current = conn.execute("SELECT actual_aircraft,status FROM flight_records").fetchone()
+        assert tuple(current) == ("A19N",PENDING)
+        prior = conn.execute("SELECT * FROM flight_record_history").fetchall()
+        assert len(prior) == 1 and json.loads(prior[0][2])["actual_aircraft"] == "A319"
 
 
 def test_sichuan_actual_leg_only_normalizes_tail_and_honors_switch():

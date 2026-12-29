@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from backend.aviation_ref import (
+    airframe_correction,
     extract_airline_iata,
     flight_no_to_callsign,
     get_aircraft_info,
@@ -546,7 +547,15 @@ class Tar1090AircraftIndex:
         reg, ac_type = hit
         if not ac.get("registration") and reg:
             ac["registration"] = reg
-        if ac.get("aircraft_icao") in ("", "UNKNOWN") and ac_type:
+        reported = ac.get("aircraft_icao")
+        if reported in ("", "UNKNOWN") and ac_type:
+            reported = ac_type
+        correction = airframe_correction(ac.get("registration"), ac.get("hex"), reported)
+        if correction:
+            reported, ac["model_url"] = correction
+            ac["model_source"] = "airframe_reference"
+        if reported and reported != ac.get("aircraft_icao"):
+            ac_type = reported
             ac_info = get_aircraft_info(ac_type)
             ac["aircraft_icao"] = ac_type
             ac["aircraft_name"] = ac_info["name"]

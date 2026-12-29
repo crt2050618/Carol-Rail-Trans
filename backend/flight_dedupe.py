@@ -1,5 +1,5 @@
 """Shared comparison for daily snapshots, Pages and local cleanup."""
-from backend.aviation_ref import flight_identity, normalize_flight_no
+from backend.aviation_ref import airframe_correction, flight_identity, normalize_flight_no
 from backend.database import SOURCE_PRIORITY
 from backend.flight_legs import EVIDENCE, PENDING, RADAR, merge_radar_times, remember
 
@@ -61,6 +61,12 @@ def combine(group):
 def deduplicate(rows, day=""):
     groups = {}
     for i, row in enumerate(rows):
+        if row.get("source") in RADAR or row.get("source") in {"adsb_trace", "airport_ctu"}:
+            correction = airframe_correction(row.get("registration"), row.get("icao_hex"), row.get("actual_aircraft"))
+            if correction:
+                model, url = correction
+                row = remember(dict(row, actual_aircraft=model, model_source="airframe_reference",
+                                    model_url=url), row)
         key = leg_key(row, day)
         # A fresh archive can use the IATA spelling while an older radar hit
         # still has the ICAO one. Both address the same SQLite row even when

@@ -684,3 +684,19 @@ def normalize_registration(raw: str | None) -> str:
     if re.fullmatch(r"B(?:\d{3,4}[A-Z0-9]?|\d[A-Z0-9]{3})", s):
         s = f"B-{s[1:]}"
     return s
+
+
+# Corrections require the registration, ICAO24 and the specific conflicting
+# type. A future reassignment or a different reported model is not a match.
+# B-30D8 is also confirmed as A321-271N at flightradar24.com/data/aircraft/b-30d8.
+_AIRFRAME_CORRECTIONS = {
+    ("B-30D8", "781866", "A20N"): (
+        "A21N", "https://www.planespotters.net/airframe/airbus-a321neo-b-30d8-sichuan-airlines/rmdl1g"),
+    ("B-329Y", "781DB9", "A319"): (
+        "A19N", "https://www.flightradar24.com/data/aircraft/b-329y"),
+}
+
+
+def airframe_correction(registration, icao_hex, reported):
+    """Return a verified type and source only for a known registry discrepancy."""
+    return _AIRFRAME_CORRECTIONS.get((registration, icao_hex, reported))

@@ -14,7 +14,8 @@ import re
 
 import httpx
 
-from backend.aviation_ref import AIRCRAFT_TYPES, REGIONAL_TYPES, flight_identity, flight_no_to_callsign
+from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_correction,
+                                  flight_identity, flight_no_to_callsign)
 from backend.flight_legs import PENDING, RADAR, observed
 
 BJT = timezone(timedelta(hours=8))
@@ -192,8 +193,12 @@ def _in_air(leg, sightings, tails):
             continue
         tail = row["registration"]
         hit = tails.get(tail)
-        if (not hit or (row.get("icao_hex") and row["icao_hex"].upper() != hit[1])
-                or row.get("actual_aircraft") not in (None, "", "UNKNOWN", hit[0])):
+        if not hit or (row.get("icao_hex") and row["icao_hex"].upper() != hit[1]):
+            return None
+        reported = row.get("actual_aircraft")
+        correction = airframe_correction(tail, row.get("icao_hex"), reported)
+        indexed = airframe_correction(tail, hit[1], hit[0])
+        if (correction[0] if correction else reported) not in (None, "", "UNKNOWN", (indexed or hit)[0]):
             return None
         matches[tail] = row
     return next(iter(matches.values())) if len(matches) == 1 else None
@@ -214,9 +219,12 @@ def identify(leg, sightings, tails, now):
         if not tails.get(tail):
             return None
         model, hx = tails[tail]
+        correction = airframe_correction(tail, hx, model)
+        if correction:
+            model, extra["model_url"] = correction
         if (label and model not in FAMILIES.get(label, {full or label})):
             return None
-        extra["model_source"] = "tar1090"
+        extra["model_source"] = "airframe_reference" if correction else "tar1090"
     elif full:
         model, hx = full, ""
         extra["model_source"] = leg.source
