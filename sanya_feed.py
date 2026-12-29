@@ -41,15 +41,28 @@ def _matches(label, model):
     return normalize_aircraft_code(label) == model
 
 
+def _board_day(item, board, day):
+    # The arrival board is indexed by scheduled arrival. Its planDate may
+    # be the previous departure date, even on a mixed page of codeshares.
+    if (item["flightAttr"] != board or item["type"] != BOARDS[board][0]
+            or str(_time(item["sdtDate"]).date()) != day):
+        return False
+    if item["planDate"] == day + " 00:00:00":
+        return True
+    previous = str(datetime.fromisoformat(day).date() - timedelta(days=1))
+    return (board == "21" and item["planDate"] == previous + " 00:00:00"
+            and str(_time(item["arrsdtDate"]).date()) == previous)
+
+
 def movement(item, board, day, airports, tails, now):
     """Report only the adjacent leg and the one actual timestamp this airport witnessed."""
     direction, status = BOARDS[board]
     fn = item["flightNumber"]
-    if (item["flightAttr"] != board or item["flightType"] != "0" or item["type"] != direction
+    if (item["flightType"] != "0"
             or item["flightStatus"] != status or item["primaryFlt"] != ""
             or not isinstance(item["relatedFlt"], str) or fn in item["relatedFlt"]
             or not re.fullmatch(r"[A-Z0-9]{2}\d{3,4}", fn) or fn[:2].isdigit()
-            or item["planDate"] != day + " 00:00:00"):
+            or not _board_day(item, board, day)):
         return
     a, b, via = item["originCode"], item["destinationCode"], item["viaCode"]
     if (not re.fullmatch(r"[A-Z]{6}", a+b) or a not in airports or b not in airports
@@ -65,7 +78,7 @@ def movement(item, board, day, airports, tails, now):
             a = via
 
     actual, scheduled = _time(item["adtDate"]), _time(item["sdtDate"])
-    if (str(scheduled.date()) != day or actual > now + timedelta(minutes=2)
+    if (actual > now + timedelta(minutes=2)
             or not -timedelta(hours=2) <= actual - scheduled < timedelta(hours=12)):
         return
     if direction == "D":
@@ -119,8 +132,7 @@ def page_data(payload, board, day, page):
             or type(count) is not int or (count + 19) // 20 != total
             or len(items) != min(20, count - 20 * (page - 1))
             or data["first"] is not (page == 1) or data["last"] is not (page == total)
-            or not all(r["flightAttr"] == board and r["type"] == BOARDS[board][0]
-                       and r["planDate"] == day + " 00:00:00" for r in items)):
+            or not all(_board_day(r, board, day) for r in items)):
         raise ValueError("Unexpected Sanya board")
     return items, total
 

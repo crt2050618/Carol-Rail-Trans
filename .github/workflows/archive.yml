@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [archive_collect.py, archive_regional.py, .github/workflows/archive.yml]
+    paths: [archive_collect.py, archive_regional.py, archive_schedule.py, .github/workflows/archive.yml]
 
 permissions:
   contents: write
@@ -26,13 +26,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - id: date
-        run: echo "day=$(TZ=Asia/Shanghai date -d yesterday +%F)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: data/vrs_cache/archive
-          key: archive-v4-${{ steps.date.outputs.day }}
-          restore-keys: archive-v4-
+          key: archive-v5-${{ hashFiles('cloud_data/coverage.json') }}
+          restore-keys: archive-v5-
       - run: pip install --quiet httpx
       - run: python -u archive_collect.py
       - name: Publish only daily results
@@ -41,5 +39,5 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add cloud_data/flights/ cloud_data/coverage.json
           git diff --cached --quiet && exit 0
-          git commit -m "chore(archive): restore mainland flights and measure route coverage"
+          git commit -m "chore(archive): restore verified legs and measure route coverage"
           python cloud_gate.py publish

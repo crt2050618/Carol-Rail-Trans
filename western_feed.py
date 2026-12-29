@@ -472,9 +472,13 @@ def plan(source, today, directory, index, airports):
     return jobs[:288 if source == "airline_3u" else 144]
 
 
-def _sightings(directory, legs):
+def _sightings(directory, legs, extra=()):
     days = {d.date().isoformat() for leg in legs for d in (leg.departed, leg.landed)}
     def rows():
+        eligible = {flight_identity(leg.number) for leg in legs}
+        for item in extra:
+            if item.get("flight_date") in days and flight_identity(item["flight_no"]) in eligible:
+                yield item
         for day in sorted(days):
             path = directory / (day + ".json")
             if path.is_file():
@@ -538,7 +542,7 @@ def save_check(state, source, day, query, legs, age):
         del jobs[288 if source == "airline_3u" else 144:]
 
 
-def review_saved(directory, day, airports, tails, now):
+def review_saved(directory, day, airports, tails, now, extra_sightings=()):
     """Revisit dated receipts after the short public lookup window closes."""
     _, receipts = history.read_day(directory.parent / "movements", day)
     path = directory / (day + ".json")
@@ -560,7 +564,7 @@ def review_saved(directory, day, airports, tails, now):
         if a in airports and b in airports and datetime.fromisoformat(arr) <= now:
             legs.append(Leg("airline_" + fn[:2].lower(), fn, a, b,
                             *map(datetime.fromisoformat, (sched, dep, arr)), model, tail))
-    sightings = _sightings(directory, legs)
+    sightings = _sightings(directory, legs, extra_sightings)
     return [event for leg in legs if (event := identify(leg, sightings, tails, now))]
 
 

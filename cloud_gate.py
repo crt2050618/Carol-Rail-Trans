@@ -17,8 +17,10 @@ def due(trigger, status, now):
     return not 0 <= age < 8 * 60
 
 
-def archive_due(now, last, trigger):
+def archive_due(now, last, trigger, reviews=False):
     local = now.astimezone(timezone(timedelta(hours=8)))
+    if reviews and local.minute < 12:
+        return True
     yesterday = (local.date() - timedelta(days=1)).isoformat()
     if last >= yesterday or (last == (local.date() - timedelta(days=2)).isoformat() and local.hour < 12):
         return False
@@ -65,8 +67,12 @@ if __name__ == "__main__":
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             print("collect=" + ("yes" if collect else "no"), file=out)
             coverage = Path("cloud_data/coverage.json")
-            last = json.loads(coverage.read_bytes()).get("day", "") if coverage.exists() else ""
-            retry = archive_due(datetime.now(timezone.utc), last, os.environ.get("GITHUB_EVENT_NAME"))
+            from archive_schedule import pending_reviews
+            previous = json.loads(coverage.read_bytes()) if coverage.exists() else {}
+            now = datetime.now(timezone.utc)
+            local = now.astimezone(timezone(timedelta(hours=8)))
+            reviews = pending_reviews(local.date(), previous, coverage.parent / "flights")
+            retry = archive_due(now, previous.get("day", ""), os.environ.get("GITHUB_EVENT_NAME"), reviews)
             print("archive=" + ("yes" if retry else "no"), file=out)
             # Use existing hourly dispatch opportunities. Keep failures out
             # of the live collection path and retry at most every six hours.

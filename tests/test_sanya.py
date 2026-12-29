@@ -83,6 +83,19 @@ def test_syx_no_wrong_day_direction_or_partial_page():
             s.page_data(bad, "22", DAY, 1)
 
 
+def test_syx_mixed_plan_dates_must_match_arrival_board_and_own_departure():
+    overnight = dict(ARRIVAL, planDate="2026-12-28 00:00:00")
+    items = payload(ARRIVAL, 1, 2)
+    items["data"]["content"][0] = overnight
+    page, _ = s.page_data(items, "21", DAY, 1)
+    assert parse(page, "21")[0]["flight_date"] == "2026-12-28"
+    for bad in (dict(overnight, planDate="2026-12-27 00:00:00"),
+                dict(overnight, arrsdtDate="2026-12-29 00:10:00"),
+                dict(overnight, sdtDate="2026-12-28 23:56:00")):
+        with pytest.raises(ValueError):
+            s.page_data(payload(bad), "21", DAY, 1)
+
+
 def test_syx_bounded_paging_and_deferred_retry(monkeypatch):
     calls, rows, state = [], [], {}
 

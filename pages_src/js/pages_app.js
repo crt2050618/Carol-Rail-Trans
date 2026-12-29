@@ -935,8 +935,14 @@
     if (cov.day) {
       const label = cov.prior_report ? "归档复核（已排除待核航段）" : "归档补采";
       lines.push(`${cov.day} ${label} · 大陆境内 ${cov.before.domestic_auto_today} → ${cov.after.domestic_auto_today} 班`);
-      if (cov.archive_segment || cov.archive_regional) {
-        lines.push(`归档多点匹配 · 国内经停航段 ${Number(cov.archive_segment || 0)} 条，海外支线 ${Number(cov.archive_regional || 0)} 条。仅核实空中飞行。`);
+      if (cov.archive_segment || cov.archive_regional || cov.archive_global || cov.archive_international) {
+        const segments = [["国内经停", cov.archive_segment], ["大陆进出境", cov.archive_international],
+          ["海外支线", cov.archive_regional], ["海外其他航段", cov.archive_global]];
+        lines.push("归档多点匹配 · " + segments.filter(([,n]) => n).map(([label,n]) =>
+          label + " " + Number(n) + " 条").join("，") + "。仅核实空中飞行。");
+      }
+      if (cov.net_legs && Number.isFinite(cov.net_legs.total)) {
+        lines.push(`本次归档可查航段净增 ${cov.net_legs.total} 条，其中西部互飞 ${cov.net_legs.western} 条，全球支线 ${cov.net_legs.regional} 条。两类可能重叠。`);
       }
       if (cov.hkg_total) {
         const pct = n => (100 * n / cov.hkg_total).toFixed(1) + "%";

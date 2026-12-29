@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Archive v5 and overnight arrival boards
+
+- Reuse the same two UTC ADSB.lol releases per Beijing service day for mainland segments, dated airline checks and global coverage. Unrouted TBA/CSN/CSC fixes stay private to the short-lived Actions cache. Only a registered aircraft with its own exact callsign inside the airline's actual takeoff and landing window can resolve a missing leg. No propagation across a stop or publication of bare timestamps.
+- Extends the registry and two-position geometry checks from regional planes to other passenger types, mainland international endpoints and non-repeating overseas stopovers. Require independent evidence on each leg, reject direct-overflight ambiguity, different aircraft and neighboring overnight duplicates. The static status view distinguishes observed flights from actual arrivals.
+- `archive_schedule.py` checks the ten most recent finished dates once per version, only for files already present. One day per existing archive invocation, using the existing radar retry gate and a versioned cache. The daily backlog takes priority after noon BJT. Older replays cannot move the coverage date backward. See `coverage.json.reviews` for net visible legs, not raw observation counts. At deployment nine pre-upgrade snapshots (Dec 20–28) were eligible. Actual lift needs to be checked after each run.
+- SYX mixed-date board page 30 contained three codeshares/operating entries landing Dec 29 from a Dec 28 departure. Check scheduled arrival and the matching prior-day departure separately. All 215 Python tests and 29 Node tests passed, plus a stdlib Pages build.
+
 ## 2026-12-30 — Regional discovery and idempotent PC sync
 
 - `movement_feed.regional_plan` now also checks missing service dates for western pairs and regional aircraft. Only use adjacent-day evidence for the same direction, repeated legs or unresolved sightings to select a query. No synthetic flight records. The Dec 30 upgrade retains the 41 original jobs and their cursor, filling 103 unused slots within the 144-job limit. A dated timeout or gateway error defers that job for an hour, with retries inside the existing ten-flight budget and immediate propagation of 403/429.
