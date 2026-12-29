@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Independent endpoint checks in the existing archive job (v6)
+
+- Dec 28 UTC partial public [ADSB.lol readsb archive](https://github.com/adsblol/globe_history_2026) replay with 497 matching registered aircraft. 1,016 eligible observations with the older path logic versus 1,082 after endpoint checks. 62 independently observed same-number return sectors, three operating calls without a current VRS route and one other previously missed leg. 43 of the 66 additions were regional. This sample measures incremental evidence only. No population coverage claim.
+- Require a consistent registered airframe, direct named NIC ≥6 reports, a low climb and descent within 6 km of unique airports, plausible duration, speed, height, intermediate track and uninterrupted motion. Respect [readsb stale and leg flags](https://github.com/wiedehopf/readsb/blob/dev/README-json.md), reject a contradictory itinerary and never copy a return leg. Keep status observed. Retrospective imports now refuse to remove a typed leg or reassign its registration. Sampled 383,459 input rows without losing an existing observation.
+- Use the same bounded ten-day window and workflow schedule. Prioritize days still missing the v5 pass, then revisit v5 results with a separate cache version, retaining previous measurements. Cloud daily releases take priority at noon BJT. No additional real-time requests, database service or paid dependency. 271 Python and 31 Node tests passed. Stdlib Pages build verified.
+
 ## 2026-12-30 — Commuter types, original callsigns and operator checks
 
 - Extended the same three cloud requests from 100 to 119 type designators (40, 40, 39). All three returned HTTP 200 in a single live check with 7,645 targets, 3,211 eligible overseas legs and 397 regional matches before deduplication. Real matches included Tecnam P2012 N929CA and Fairchild SW4 N885DC. New commuter models require an exact aircraft-register match and conservative speed, height and route limits. Checked [FAA type designators](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf) and [operator identifiers](https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html).

@@ -1,0 +1,147 @@
+"""Terminal fixes prove individual short sectors, even on an out-and-back."""
+from copy import deepcopy
+from datetime import datetime, timedelta
+
+import pytest
+
+import archive_regional as ar
+import archive_schedule as plan
+from archive_collect import check_replay
+from archive_terminal import TerminalIndex
+from backend.services.providers import VrsBulkRouteIndex
+from radar_buffer import BJT
+
+AT = datetime(2026, 12, 28, 10, tzinfo=BJT)
+DAY = AT.date().isoformat()
+TURN = ("AAA", "BBB", "AAA")
+REG = {"A123AB": ("N123AB", "P212")}
+
+
+def crossing(cs="KAP305", reverse=False, offset=0, lon=0.):
+    points = []
+    for i, (alt, rate) in enumerate([(1250, 750), (2400, 700), (3700, 550), (4200, 20),
+                                     (3900, -280), (2650, -640), (1400, -660)]):
+        x = .28 - .04 * i if reverse else .04 * i
+        points.append([offset + i * 60, 0., (lon + x + 180) % 360 - 180, alt, 145.,
+                       270 if reverse else 90, 0, rate, dict(flight=cs, type="adsb_icao", nic=8)])
+    return points
+
+
+def recover(trace, path=TURN, *, extra=None, reg=REG, lon=0., domestic=False, when=AT):
+    idx = VrsBulkRouteIndex()
+    idx.positions = {"AAA": (0., lon, 900), "BBB": (0., (lon + .28 + 180) % 360 - 180, 800),
+                     "CCC": (.5, .25, 500), **(extra or {})}
+    if path is not None:
+        idx.routes = {"KAP305": path}
+    data = dict(icao="A123AB", r="N123AB", t="P212", timestamp=when.timestamp(), trace=trace)
+    if domestic:
+        data.update(icao="781234", r="B-0101")
+        reg = {"781234": ("B-0101", "P212")}
+    airports = set(idx.positions) if domestic else {"LXA"}
+    return list(ar.trace_rows(data, idx, airports, reg, TerminalIndex(idx.positions)))
+
+
+def test_out_and_back_prove_each_sector_without_inventing_the_other():
+    outbound, = recover(crossing())
+    inbound, = recover(crossing(reverse=True, offset=2400))
+    assert (outbound["origin"], outbound["destination"]) == ("AAA", "BBB")
+    assert (inbound["origin"], inbound["destination"]) == ("BBB", "AAA")
+    assert outbound["route_evidence"] == "observed_terminals" and outbound["status"] == "observed"
+    assert "arr_time_actual" not in inbound and "dep_time_actual" not in outbound
+    stop = [420, 0., .28, "ground", 0, 0, 0, 0, None]
+    assert recover(crossing()+[stop]+crossing(reverse=True, offset=2400)) == [outbound, inbound]
+    assert not recover(crossing()+[stop]+crossing(reverse=True, offset=600))
+    assert ar.append_verified([], [outbound, inbound], DAY) == [outbound, inbound]
+    assert ar.append_verified([outbound], [outbound, inbound], DAY) == [outbound, inbound]
+    assert ar.append_verified([outbound], [dict(inbound, registration="N222AB")], DAY) == [outbound]
+    assert ar.append_verified([inbound], [inbound], DAY) == [inbound]
+    assert not ar.append_verified([], [inbound], DAY, [dict(inbound, captured_at=(AT-timedelta(hours=3)).isoformat())])
+    assert not recover(crossing(), reg={"A123AB": ("N123AB", "C402")})
+
+
+def test_unlisted_or_dateline_route_needs_attested_endpoints():
+    row, = recover(crossing("CSC1234"), path=None, domestic=True)
+    assert row["flight_no"] == "3U1234" and row["source"] == "adsb_trace"
+    assert row["flight_date"] == DAY and row["registration"] == "B-0101"
+    dt = AT.replace(hour=23, minute=58)
+    leg, = recover(crossing(lon=179.9), path=None, lon=179.9, when=dt)
+    assert leg["flight_date"] == DAY and leg["confirmed_at"].startswith("2026-12-29")
+    assert not ar.append_verified([], [leg], "2026-12-29")
+    assert not recover(crossing("CFS1234"), path=None)
+    assert not recover(crossing("N123AB"), path=None)
+    assert not recover(crossing(), path=())
+    assert not recover(crossing(), path=("AAA", "CCC", "BBB"))
+    assert not recover(crossing(), extra={"DDD": (0., .01, 1000)})
+
+
+@pytest.mark.parametrize("problem", [
+    "no_departure", "no_arrival", "nearby", "high", "ground", "change", "hole", "fast",
+    "stale", "leg", "wrong_heading", "bad_nic", "mlat", "jump", "bad_time", "incomplete",
+])
+def test_never_use_one_sided_or_broken_traces(problem):
+    points = deepcopy(crossing())
+    if problem == "no_departure":
+        points = points[2:]
+    elif problem == "no_arrival":
+        points = points[:-2]
+    elif problem == "nearby":
+        points[0][2] -= .25
+        points[1][2] -= .25
+    elif problem == "high":
+        for p in points:
+            p[3] += 5000
+    elif problem == "ground":
+        points[3][3] = "ground"
+    elif problem == "change":
+        points[3][8]["flight"] = "KAP145"
+    elif problem == "hole":
+        for p in points[3:]:
+            p[0] += 500
+    elif problem == "fast":
+        points[3][4] = 415
+    elif problem == "stale":
+        for p in points[:2]:
+            p[6] = 1
+    elif problem == "leg":
+        points[3][6] = 2
+    elif problem == "wrong_heading":
+        for p in points:
+            p[5] = 270
+    elif problem == "bad_nic":
+        for p in points[:2]:
+            p[8]["nic"] = 2
+    elif problem == "mlat":
+        for p in points:
+            p[8]["type"] = "mlat"
+    elif problem == "jump":
+        points[3][1] += .6
+    elif problem == "bad_time":
+        points[4][0] = points[3][0]
+    elif problem == "incomplete":
+        points = points[:2]
+    assert not recover(points)
+
+
+def test_review_oldest_generation_first_and_remember_each_baseline(tmp_path):
+    last, older = AT.date(), AT.date() - timedelta(days=1)
+    today = AT.date() + timedelta(days=2)
+    previous = dict(day=str(last), leg_version=5, added=300, prior_report=dict(leg_version=4),
+                    reviews={str(last): dict(version=5, added=300, western=10)})
+    for d in (last, older):
+        (tmp_path / (str(d)+".json")).write_text("[]")
+    assert plan.pending_reviews(today, previous, tmp_path) == [older, last]
+    stats = dict(day=str(last), added=5, leg_version=plan.VERSION, net_legs={"western": 2})
+    updated = plan.record_report(previous, stats, True, today)
+    assert updated["reviews"][str(last)]["history"] == [previous["reviews"][str(last)]]
+    assert updated["prior_report"]["leg_version"] == 5 and updated["prior_reports"] == [dict(leg_version=4)]
+    assert plan.pending_reviews(today, updated, tmp_path) == [older]
+
+
+def test_archive_cannot_drop_a_confirmed_leg_or_change_its_registration():
+    original, = recover(crossing())
+    check_replay([original], [original], DAY)
+    check_replay([dict(original, registration="")], [original], DAY)
+    for proposal in [[], [dict(original, destination="CCC")], [dict(original, registration="N555ZZ")],
+                     [dict(original, status="route_pending")], [dict(original, actual_aircraft="UNKNOWN")]]:
+        with pytest.raises(ValueError, match="discard"):
+            check_replay([original], proposal, DAY)

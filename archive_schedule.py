@@ -1,7 +1,7 @@
 """Decide whether the normal daily archive or a bounded replay is due (stdlib)."""
 from datetime import date, timedelta
 
-VERSION = 5
+VERSION = 6
 WINDOW = 10
 
 
@@ -12,18 +12,21 @@ def pending_reviews(today, coverage, directory):
         return []
     end = min(today - timedelta(days=1), date.fromisoformat(last))
     reviewed = coverage.get("reviews", {})
-    result = []
+    result, terminals = [], []
     for age in range(1, WINDOW + 1):
         day = today - timedelta(days=age)
         if day > end:
             continue
         label = day.isoformat()
         version = coverage.get("leg_version", 0) if label == last else 0
-        if max(version, reviewed.get(label, {}).get("version", 0)) >= VERSION:
+        version = max(version, reviewed.get(label, {}).get("version", 0))
+        if version >= VERSION:
             continue
         if (directory / (label + ".json")).is_file():
-            result.append(day)
-    return result
+            # Finish days that still lack the global recovery pass before
+            # revisiting dates which only need the new terminal evidence.
+            (terminals if version >= 5 else result).append(day)
+    return result + terminals
 
 
 def select_day(now, coverage, directory):
@@ -53,11 +56,23 @@ def record_report(previous, stats, review, today):
     cutoff = str(today - timedelta(days=WINDOW))
     reviews = {day: info for day, info in previous.get("reviews", {}).items() if day >= cutoff}
     if stats["leg_version"] >= VERSION:
-        reviews[label] = dict(version=stats["leg_version"], added=stats["added"],
-                              **stats.get("net_legs", {}))
+        prior = reviews.get(label, {})
+        report = dict(version=stats["leg_version"], added=stats["added"], **stats.get("net_legs", {}))
+        history = list(prior.get("history", []))
+        if prior and prior.get("version", 0) < report["version"]:
+            history.append({k: v for k, v in prior.items() if k != "history"})
+        if history:
+            report["history"] = history
+        reviews[label] = report
     if review and label != previous["day"]:
         return dict(previous, reviews=reviews)
     result = dict(stats, reviews=reviews)
     if review:
-        result["prior_report"] = {k: v for k, v in previous.items() if k != "reviews"}
+        result["prior_report"] = {k: v for k, v in previous.items()
+                                  if k not in ("reviews", "prior_report", "prior_reports")}
+        earlier = list(previous.get("prior_reports", []))
+        if previous.get("prior_report"):
+            earlier.append(previous["prior_report"])
+        if earlier:
+            result["prior_reports"] = earlier
     return result

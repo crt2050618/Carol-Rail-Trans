@@ -4,6 +4,7 @@ from datetime import datetime
 from itertools import combinations
 import re
 
+from archive_terminal import verified_segments
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, flight_identity, get_airline_info,
                                   normalize_aircraft_code, normalize_registration)
 from backend.flight_legs import PENDING, apply_evidence, distance
@@ -59,7 +60,7 @@ def segment(point, path, model, positions):
     return match
 
 
-def trace_rows(data, index, airports, aircraft):
+def trace_rows(data, index, airports, aircraft, terminals=None):
     """Require two direct fixes on one aircraft, not interpolated or borrowed positions."""
     hx = (data.get("icao") or "").upper()
     reg = normalize_registration(data.get("r"))
@@ -72,11 +73,38 @@ def trace_rows(data, index, airports, aircraft):
         return
     domestic = is_china_related("", reg, icao_hex=hx)
     routes, found = {}, {}
+
+    def record(cs, pair, first, ts, prev_pos, position, path, terminal=False):
+        a, b = pair
+        if a in airports and b in airports:
+            if not domestic:
+                return
+            method = "archive_segment"
+        elif a in airports or b in airports:
+            method = "archive_international"
+        else:
+            method = "archive_regional" if model in REGIONAL_TYPES else "archive_global"
+        when = datetime.fromtimestamp(first, BJT)
+        airline = operator(cs)
+        row = dict(flight_no=flight_identity(cs), callsign=cs, airline_iata=airline,
+                   airline_name=get_airline_info(airline)["name_zh"], origin=a, destination=b,
+                   actual_aircraft=model, registration=reg, icao_hex=hx, flight_date=when.date().isoformat(),
+                   status="observed", source="adsb_trace" if method == METHODS[0] else "adsb_lol",
+                   capture_method=method, captured_at=when.isoformat(timespec="seconds"),
+                   confirmed_at=datetime.fromtimestamp(ts, BJT).isoformat(timespec="seconds"))
+        if path and len(path) > 2:
+            row["archive_path"] = list(path)
+        if terminal:
+            row["route_evidence"] = "observed_terminals"
+        found.setdefault(cs, {}).setdefault(pair, (row, first, ts, prev_pos, position))
+
     anchor = None
     for p in data.get("trace", []):
         if len(p) < 9 or p[3] == "ground":
             anchor = None
             continue
+        if isinstance(p[6], int) and p[6] & 2:
+            anchor = None
         detail = p[8]
         if detail is None:
             continue
@@ -115,26 +143,13 @@ def trace_rows(data, index, airports, aircraft):
         end = index.positions[b]
         if distance(prev_pos, end) - distance(position, end) < 0.65 * km:
             continue
-        when = datetime.fromtimestamp(first, BJT)
-        airline = operator(cs)
-        if domestic:
-            method = "archive_segment"
-        elif a in airports or b in airports:
-            if a in airports and b in airports:
+        record(cs, pair, first, ts, prev_pos, position, path)
+    if terminals:
+        for cs, a, b, start, end in verified_segments(data.get("trace", []), index, terminals, model):
+            if (a, b) in found.get(cs, {}):
                 continue
-            method = "archive_international"
-        else:
-            method = "archive_regional" if model in REGIONAL_TYPES else "archive_global"
-        row = dict(flight_no=flight_identity(cs), callsign=cs, airline_iata=airline,
-                   airline_name=get_airline_info(airline)["name_zh"], origin=a, destination=b,
-                   actual_aircraft=model, registration=reg, icao_hex=hx, flight_date=when.date().isoformat(),
-                   status="observed", source="adsb_trace" if domestic else "adsb_lol",
-                   capture_method=method,
-                   captured_at=when.isoformat(timespec="seconds"),
-                   confirmed_at=datetime.fromtimestamp(ts, BJT).isoformat(timespec="seconds"))
-        if not domestic and len(path) > 2:
-            row["archive_path"] = list(path)
-        found.setdefault(cs, {}).setdefault(pair, (row, first, ts, prev_pos, position))
+            record(cs, (a, b), data["timestamp"] + start, data["timestamp"] + end,
+                   index.positions[a], index.positions[b], index.itinerary(cs), terminal=True)
     for legs in found.values():
         ordered = sorted(legs.values(), key=lambda item: item[1])
         # A continuous flight passing a waypoint cannot become two flights.
@@ -152,10 +167,32 @@ def trace_rows(data, index, airports, aircraft):
                 yield row
 
 
+def _same_journey(row, earlier):
+    """A later replay may find the other direction of a verified itinerary."""
+    path = row.get("archive_path")
+    if not path or row.get("route_evidence") != "observed_terminals":
+        return False
+    for other in earlier:
+        if (other.get("capture_method") not in METHODS or other.get("archive_path") != path
+                or other.get("status") != "observed"
+                or any(other.get(k) != row[k] for k in ("callsign", "registration", "icao_hex", "actual_aircraft"))):
+            return False
+        try:
+            left, right = sorted((row, other), key=lambda r: datetime.fromisoformat(r["captured_at"]))
+            interval = datetime.fromisoformat(right["captured_at"]) - datetime.fromisoformat(left["confirmed_at"])
+        except (KeyError, ValueError, TypeError):
+            return False
+        if interval.total_seconds() < 900 or left["destination"] != right["origin"]:
+            return False
+    return True
+
+
 def append_verified(rows, events, day, adjacent=()):
     """Protect every published segment. Quarantine collisions and overnight repeats."""
     occupied = {(flight_identity(r["flight_no"]), r.get("origin")): r for r in rows}
-    existing = {k[0] for k in occupied}
+    existing = defaultdict(list)
+    for (number, _), r in occupied.items():
+        existing[number].append(r)
     neighbors = defaultdict(list)
     for r in adjacent:
         if r.get("registration") and r.get("captured_at"):
@@ -169,8 +206,6 @@ def append_verified(rows, events, day, adjacent=()):
         key = fn, row["origin"]
         old = occupied.get(key)
         international = row["capture_method"] in METHODS[1:]
-        if international and fn in existing:
-            continue
         if international:
             path = row.get("archive_path") or [row["origin"], row["destination"]]
             if (row["origin"], row["destination"]) not in zip(path, path[1:]):
@@ -178,6 +213,8 @@ def append_verified(rows, events, day, adjacent=()):
             identity = tuple(path), row["registration"], row["icao_hex"]
             if overseas.setdefault(fn, identity) != identity:
                 ambiguous.add(fn)
+            if fn in existing and (old or not _same_journey(row, existing[fn])):
+                continue
         if old and (old.get("status") != PENDING or old.get("registration") not in (None, "", row["registration"])):
             continue
         when = datetime.fromisoformat(row["captured_at"])

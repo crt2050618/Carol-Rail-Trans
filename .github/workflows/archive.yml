@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [archive_collect.py, archive_regional.py, archive_schedule.py, .github/workflows/archive.yml]
+    paths: [archive_collect.py, archive_regional.py, archive_terminal.py, archive_schedule.py, .github/workflows/archive.yml]
 
 permissions:
   contents: write
@@ -29,8 +29,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: data/vrs_cache/archive
-          key: archive-v5-${{ hashFiles('cloud_data/coverage.json') }}
-          restore-keys: archive-v5-
+          key: archive-v6-${{ hashFiles('cloud_data/coverage.json') }}
+          restore-keys: archive-v6-
       - run: pip install --quiet httpx
       - run: python -u archive_collect.py
       - name: Publish only daily results

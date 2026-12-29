@@ -2,7 +2,7 @@
 import asyncio
 import gzip
 import json
-from backend.flight_dedupe import deduplicate
+from backend.flight_dedupe import deduplicate, leg_key
 from backend.flight_legs import PENDING, apply_evidence, distance, mark_unresolved, merge_radar_times
 import re
 import subprocess
@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 
 import archive_regional
+from archive_terminal import TerminalIndex
 import western_feed
 from archive_schedule import VERSION, next_day, record_report, select_day
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, extract_airline_iata, flight_identity,
@@ -216,6 +217,7 @@ def timed_sightings(data, aircraft):
 def read_archive(stream, lookup, airports, aircraft=None):
     rows = []
     index = getattr(lookup, "__self__", None)
+    terminals = TerminalIndex(index.positions) if aircraft and index and getattr(index, "positions", None) else None
     extra = []
     with tarfile.open(fileobj=stream, mode="r|", bufsize=1024 * 1024) as tar:
         for m in tar:
@@ -246,7 +248,7 @@ def read_archive(stream, lookup, airports, aircraft=None):
                             continue
                         if domestic:
                             extra.extend(timed_sightings(data, aircraft))
-                        extra.extend(archive_regional.trace_rows(data, index, airports, aircraft))
+                        extra.extend(archive_regional.trace_rows(data, index, airports, aircraft, terminals))
                     except (AttributeError, TypeError, KeyError, ValueError, OverflowError, OSError):
                         continue
     if not rows:
@@ -342,6 +344,22 @@ def net_legs(before, after, airports):
     return {name: count - start[name] for name, count in end.items()}
 
 
+def check_replay(before, after, label):
+    """A retrospective pass may fill gaps but may not remove or reassign a known leg."""
+    current = {leg_key(r, label): r for r in after
+               if r.get("status") != PENDING and r.get("source") != "demo"}
+    for old in deduplicate(before, label):
+        key = leg_key(old, label)
+        if (not key or old.get("status") == PENDING or old.get("source") == "demo"
+                or old.get("actual_aircraft") in (None, "", "UNKNOWN")):
+            continue
+        new = current.get(key)
+        if (not new or new.get("actual_aircraft") in (None, "", "UNKNOWN")
+                or old.get("registration") and normalize_registration(old["registration"])
+                != normalize_registration(new.get("registration"))):
+            raise ValueError("Archive review would discard an existing aircraft observation")
+
+
 def recover(directory, day, before, candidates, index, airports, aircraft, now, review):
     """Retroactive passes preserve typed segments and keep raw time samples out of snapshots."""
     label = day.isoformat()
@@ -377,6 +395,8 @@ def recover(directory, day, before, candidates, index, airports, aircraft, now, 
     after = sorted(deduplicate(after, label), key=lambda r: (r["flight_no"], r.get("origin", "")))
     if any(r.get("capture_method") == TIMED for r in after):
         raise ValueError("Unassigned archive sample escaped into flight records")
+    if review:
+        check_replay(before, after, label)
     return after
 
 
@@ -428,6 +448,7 @@ def main():
     stats = report(label, before, after, airports, ref)
     stats["leg_version"] = VERSION if tar.aircraft else 3
     stats["net_legs"] = net_legs(before, after, airports)
+    stats["observed_terminals"] = sum(r.get("route_evidence") == "observed_terminals" for r in after)
     for method in archive_regional.METHODS:
         stats[method] = sum(r.get("capture_method") == method for r in after)
     stats["traced_segments"] = sum(r.get("source") == "adsb_trace" for r in after)
