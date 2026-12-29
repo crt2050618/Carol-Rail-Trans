@@ -10,6 +10,7 @@ import json
 import re
 
 import httpx
+import haikou_feed
 import sanya_feed
 import western_feed
 from western_feed import PLATEAU, WEST
@@ -171,6 +172,15 @@ ALIASES = {
     "成都双流": "CTU", "成都天府": "TFU", "北京首都": "PEK", "北京大兴": "PKX",
     "上海虹桥": "SHA", "上海浦东": "PVG", "重庆": "CKG", "天津": "TSN",
     "济南遥墙": "TNA", "珠海金湾": "ZUH", "哈尔滨": "HRB",
+    "蚌埠滕湖": "BFY", "芜湖": "WHA", "安庆": "AQG", "铜仁": "TEN", "郴州": "HCZ",
+    "陇南成县": "LNL", "九江": "JIU", "三沙": "XYI", "揭阳汕头": "SWA", "赣州": "KOW",
+    "徐州": "XUZ", "菏泽": "HZA", "衢州": "JUZ", "长治": "CIH", "怀化": "HJJ",
+    "韶关": "HSC", "永州": "LLF", "柳州": "LZH", "南充": "NAO", "毕节": "BFJ",
+    "井冈山": "JGS", "嘉兴南湖": "JNH", "绵阳": "MIG", "阆中古城机场": "LZG", "丽水": "LIJ",
+    "亳州": "BZJ", "万县": "WXN", "衡阳": "HNY", "南阳": "NNY", "唐山": "TVS",
+    "惠州": "HUZ", "大庸": "DYG", "黄岩": "HYN", "四川达州": "DZH", "运城": "YCU",
+    "巴中恩阳": "BZX", "沙市": "SHS", "义乌": "YIW", "信阳": "XAI", "汉中": "HZG",
+    "阜阳": "FUG", "邯郸": "HDG",
 }
 
 
@@ -475,13 +485,13 @@ def query_pools(index, airports, focus=FOCUS):
     return [sorted(g) for g in groups]
 
 
-def queries(now, state, pools, focus=FOCUS, gaps=(), regional=()):
+def queries(now, state, pools, focus=FOCUS, gaps=(), regional=(), board=()):
     """Bounded rotation with checkpoints. Yesterday, recent gaps and same-day rechecks."""
     state = dict(state)
     out = []
     today = now.date()
     if state.get("day") != today.isoformat():
-        state.update(day=today.isoformat(), focus=0, today=0, gap=0, regional=0, visited=[0]*4)
+        state.update(day=today.isoformat(), focus=0, today=0, gap=0, regional=0, board=0, visited=[0]*4)
     state.setdefault("turn", 0)
     state["pos"] = list(state.get("pos", [0]*4))
     state["visited"] = list(state.get("visited", [0]*4))
@@ -511,9 +521,17 @@ def queries(now, state, pools, focus=FOCUS, gaps=(), regional=()):
     cycle = [0, 1, 1, 1, 1, 1, 1, 2, 3]
     gap = state.get("gap", 0)
     limit = 9 if gap < len(gaps) else 10
-    while len(out) < limit and any(n < len(pool) for n, pool in zip(state["visited"], pools)):
+    lead = state.get("board", 0)
+    while len(out) < limit and (lead < len(board) or any(
+            n < len(pool) for n, pool in zip(state["visited"], pools))):
         group = cycle[state["turn"] % len(cycle)]
         state["turn"] += 1
+        # Use at most one broad slot, leaving the plateau and western slots intact.
+        if group in (2, 3) and lead < len(board):
+            state["board"] = lead + 1
+            schedule(board[lead], 1)
+            lead = len(board)
+            continue
         pool = pools[group]
         if state["visited"][group] >= len(pool):
             continue
@@ -595,8 +613,17 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
                          regional_version=2)
         focus = FOCUS + tuple(state.get("leads", []))
         regional = state["regional_jobs"]
-        pools = query_pools(index, airports, set(focus) | {n for n, age in regional if age == 1})
-        plan = queries(now, dict(cursor), pools, focus, state["gaps"], regional)
+        dedicated = set(focus) | {n for n, age in regional if age == 1}
+        pools = query_pools(index, airports, dedicated)
+        # Freeze additions in discovery order. Only dates explicitly supplied by
+        # yesterday's HAK board are eligible. A day change must not shift them.
+        hak = old.get(haikou_feed.SOURCE) or {}
+        direct = []
+        if hak.get("day") == (now.date() - timedelta(days=1)).isoformat():
+            covered = dedicated.union(*pools)
+            direct = [fn for fn in hak.get("leads", []) if isinstance(fn, str)
+                      and fn[:2] in CARRIERS and FLIGHT.fullmatch(fn) and fn not in covered]
+        plan = queries(now, dict(cursor), pools, focus, state["gaps"], regional, direct)
         await _hna_batch(client, state, plan, airports, tails, now, events)
 
     async def taizhou(client, state):
@@ -663,7 +690,7 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
         state = dict(old.get(name) or {}, checked=0, received=0, written=0)
         if name in ("airline_3u", "airline_cz", "airline_tv"):
             state.update(matched=0, awaiting=0)
-        if name == "airport_ctu":
+        if name in ("airport_ctu", haikou_feed.SOURCE):
             state["matched"] = 0
         stats[name] = state
         if state.get("retry_at", "") > now.isoformat():
@@ -697,9 +724,13 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
     async def sanya(client, state):
         await sanya_feed.collect(client, state, now, airports, tails, events)
 
+    async def haikou(client, state):
+        await haikou_feed.collect(client, state, now, names, index, tails, directory, events, CARRIERS)
+
     if airports:
         await asyncio.gather(run("airline_hna", airline), run("airport_hyn", taizhou),
                              run(sanya_feed.SOURCE, sanya),
+                             run(haikou_feed.SOURCE, haikou),
                              run("airport_ctu", chengdu), western("airline_3u"),
                              western("airline_cz"), western("airline_tv"))
     else:

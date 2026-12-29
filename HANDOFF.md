@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Meilan terminal evidence and direct airline lookups
+
+- Production check after 79ee3e8 found all 11 published day hashes identical to the local build. Confirmed each of 354 mainland and 28,159 Dec 28 archive additions on the published site and desktop SQLite. Desktop automatic sync added 28,809 rows, updated 366 and uploaded none. The archive rebase preserved both sides including prior observations.
+- Haikou [departures](https://www.mlairport.com/mljc/cfhb/) and [arrivals](https://www.mlairport.com/mljc/ddhb/) join one confirmed movement to a dated radar fix. Require adjacent operating route, conservative time window, one matching tail, aircraft type and ICAO hex. Ignore marketing numbers, DELET, uncertain times, ambiguous cities, duplicate combined lists and the exhausted terminal. After 02:00 Beijing, alternate one page per run. Separate retry/backoff and two cursors. Only additional direct flight numbers outside existing pools can take one general HNA slot. Existing western/plateau slots and the cap of ten stay intact.
+- Replayed 28 live Dec 29 pages against 79ee3e8. Both terminals ended correctly. 100 exact matches, 13 new domestic HAK legs (245 → 258), none lost, no existing registration changed. 82 HNA-group leads still lacked a leg, 26 outside all existing queues. These are candidates, never counted as aircraft. Data publication measured separately. 246 Python tests, 29 Node tests, stdlib Pages build.
+
 ## 2026-12-30 — Verified airline and SYX backfill against 8a34ca6
 
 - Dec 20–29 Beijing time, counted by date, normalized flight number and ordered mainland endpoints with a known aircraft type. 65,203 → 65,557 legs (+354), western pairs 3,197 → 3,292 (+95), distinct directional domestic routes 3,230 → 3,280. No previously queryable leg lost. Attribution of the newly visible legs is SYX 164, 3U 108, HNA group 78, TV 4. All 354 have individual registrations. The regional subset was unchanged in this batch. No total-schedule denominator is claimed.

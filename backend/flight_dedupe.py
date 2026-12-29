@@ -61,7 +61,7 @@ def combine(group):
 def deduplicate(rows, day=""):
     groups = {}
     for i, row in enumerate(rows):
-        if row.get("source") in RADAR or row.get("source") in {"adsb_trace", "airport_ctu"}:
+        if row.get("source") in RADAR or row.get("source") in {"adsb_trace", "airport_ctu", "airport_hak"}:
             correction = airframe_correction(row.get("registration"), row.get("icao_hex"), row.get("actual_aircraft"))
             if correction:
                 model, url = correction

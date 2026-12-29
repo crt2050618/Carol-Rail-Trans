@@ -33,6 +33,7 @@ window.AeroUI = (() => {
       verified_history: ["历史实飞核验", "badge-real"],
       airport_ctu: ["双流机场与雷达", "badge-real"],
       airport_syx: ["三亚凤凰机场", "badge-real"],
+      airport_hak: ["海口美兰机场与雷达", "badge-real"],
       airport_hyn: ["台州机场", "badge-real"],
       adsb_trace: ["归档轨迹", "badge-real"],
       opensky: ["OpenSky", "badge-real"],

@@ -31,6 +31,7 @@ SOURCE_PRIORITY: dict[str, float] = {
     "airplanes_live": 3,
     "airport_hyn": 3.1,
     "airport_ctu": 3.2,
+    "airport_hak": 3.2,
     "verified_history": 3.25,
     "adsb_trace": 3.3,
     "airport_syx": 3.35,
@@ -299,7 +300,7 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
                      and destination == existing["destination"] and origin)
         correction = airframe_correction(registration, rec.get("icao_hex"), existing["actual_aircraft"])
         if (correction and correction[0] == actual_aircraft and registration == existing["registration"]
-                and source == existing["source"] and source in RADAR | {"airport_ctu", "adsb_trace"}
+                and source == existing["source"] and source in RADAR | {"airport_ctu", "airport_hak", "adsb_trace"}
                 and status == existing["status"] and destination == existing["destination"]):
             # A corrected airframe does not change or resolve a pending route.
             import json
