@@ -93,6 +93,20 @@ h3 ap-icon { margin-right:3px; color:var(--av-blue); }
 .av-takeaway strong { color:var(--av-good); font-size:14px; }
 .av-takeaway strong.limited { color:var(--av-warn); }
 .av-note { color:var(--av-sub); font-size:12px; margin-top:6px; }
+.av-arrivals { margin-top:14px; padding:12px 14px; border-radius:12px; background:var(--av-fill); }
+.av-arrivals summary { cursor:pointer; font-size:14px; font-weight:600; color:var(--av-warn); }
+.av-arrivals summary:focus-visible { outline:2px solid var(--av-blue); outline-offset:4px; }
+.av-arrival-list { margin-top:8px; max-height:216px; overflow-y:auto; }
+.av-arrival { display:flex; gap:4px 20px; align-items:center; flex-wrap:wrap; color:var(--av-ink);
+  font-size:14px; padding:9px 0; border-top:1px solid color-mix(in srgb,var(--av-sub) 18%,transparent); }
+.av-arrival time { color:var(--av-sub); }
+.av-arrival span { margin-left:auto; white-space:nowrap; }
+@media (max-width:540px) {
+  .av-arrivals { padding:10px; }
+  .av-arrival { display:grid; grid-template-columns:auto 1fr; gap:3px 8px; font-size:13px; }
+  .av-arrival b { text-align:right; }
+  .av-arrival span { grid-column:1/-1; }
+}
 @media(max-width:700px) {
   .av-head { gap:10px; }
   .av-airline { font-size:14px; }

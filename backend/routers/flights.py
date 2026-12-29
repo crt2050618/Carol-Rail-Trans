@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Query
@@ -11,6 +12,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from backend.database import DB_PATH, get_conn, upsert_aircraft_fleet, upsert_flight_record
+from backend import movement_history as history
+from backend.aviation_ref import AIRCRAFT_TYPES, get_airline_info
+from backend.config import BASE_DIR
 from backend.services.analytics import analyze_flight_pattern, list_popular_flights
 from backend.services.providers import CompositeLiveRadarService
 
@@ -77,7 +81,24 @@ def api_flight_pattern(
     origin: str | None = None,
     destination: str | None = None,
 ) -> dict[str, Any]:
-    return analyze_flight_pattern(flight_no, days=days, include_demo=include_demo, origin=origin, destination=destination)
+    result = analyze_flight_pattern(flight_no, days=days, include_demo=include_demo,
+                                    origin=origin, destination=destination)
+    fn = result["flight_no"]
+    if fn[:2] in history.BOARDS:
+        today = datetime.now(history.BJT).date()
+        cutoff = str(today - timedelta(days=days - 1))
+        with get_conn(DB_PATH) as conn:
+            rows = conn.execute("""
+                SELECT flight_date, origin, destination, actual_aircraft FROM flight_observations
+                WHERE flight_no=? AND flight_date>=? AND source!='demo'
+            """, (fn, cutoff))
+            typed = {(r[0], r[1], r[2]) for r in rows if r[3] in AIRCRAFT_TYPES}
+        roots = [BASE_DIR / "cloud_data/movements", BASE_DIR / "data/auto_sync/repo/cloud_data/movements"]
+        result["awaiting_aircraft"] = history.local_pending(roots, fn, cutoff, str(today), typed)
+        if not result["found"] and result["awaiting_aircraft"]:
+            result["airline"] = get_airline_info(fn[:2])
+            result["message"] = "已查到实际起降记录，机型待核实。"
+    return result
 
 
 @router.post("/{flight_no}/probe-live")

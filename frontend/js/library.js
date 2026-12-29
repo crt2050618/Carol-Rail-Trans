@@ -313,7 +313,7 @@ window.AeroLibrary = (() => {
     photoObservers.set(slot,view);
     view.observe(photo);
   }
-  function renderToday(box, rows, origin, destination, base = "", selected) {
+  function renderToday(box, rows, origin, destination, base = "", selected, arrival) {
     photoObservers.get("flight")?.disconnect();
     const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
     const {day, row, message, code} = todayRecord(rows, origin, destination,
@@ -321,6 +321,11 @@ window.AeroLibrary = (() => {
     const details = el("div", "today-info");
     details.append(el("small", "", (day === today ? "今日执飞" : "历史执飞") + " · " + day.slice(5).replace("-", "/") + " 北京时间"));
     box.replaceChildren(details);
+    if (arrival && !row && !code && arrival[0] === day && arrival[1] === origin && arrival[2] === destination) {
+      details.append(el("strong", "", "已落地 · 机型待核"),
+        el("span", "", "实际起飞 " + arrival[3] + " · 到达 " + arrival[4]));
+      return;
+    }
     if (!row) {
       const radar = document.createElement("ap-icon");
       radar.setAttribute("name", "radar");

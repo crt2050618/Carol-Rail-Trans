@@ -17,6 +17,7 @@ import httpx
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_correction,
                                   flight_identity, flight_no_to_callsign)
 from backend.flight_legs import PENDING, RADAR, observed
+from backend import movement_history as history
 
 BJT = timezone(timedelta(hours=8))
 # Priority for discovery only. Every result must independently identify both airports.
@@ -486,6 +487,83 @@ def _waiting(leg):
             leg.departed.isoformat(), leg.landed.isoformat(), leg.model]
 
 
+def receipt(leg):
+    return [*_waiting(leg)[1:], leg.registration]
+
+
+def monitor_plan(jobs, source, today, directory):
+    """Reserve a few dated retries within the existing budget for missed searches."""
+    numbers = sorted(fn for fn, _, _ in history.WATCH if fn.startswith(source[-2:].upper()))
+    if not numbers:
+        return jobs
+    shift = today.toordinal() % len(numbers)
+    retry = []
+    for age in range(7, 1, -1):
+        day = str(today - timedelta(days=age))
+        if not (directory / (day + ".json")).is_file():
+            continue
+        try:
+            checked, arrivals = history.read_day(directory.parent / "movements", day)
+        except (ValueError, OSError):
+            continue
+        seen = {row[0] for row in arrivals if row[:3] in history.WATCH}
+        # Prefer never-checked numbers, then one recheck of a two-day-old
+        # empty response. Empty is not evidence of cancellation.
+        for fn in numbers[shift:] + numbers[:shift]:
+            if fn not in seen and (fn not in checked or age == 2):
+                retry.append([fn, age])
+                break
+    for i, job in enumerate(retry):
+        if job in jobs:
+            jobs.remove(job)
+        jobs.insert(16 + 5*i, job)
+    return jobs[:288 if source == "airline_3u" else 144]
+
+
+def save_check(state, source, day, query, legs, age):
+    state.setdefault("checks", []).append((source, day, query, [receipt(leg) for leg in legs]))
+    if age != 1 or not query.isalpha():
+        return
+    confirmed = {leg.number for leg in legs if (leg.number, leg.origin, leg.destination) in history.WATCH}
+    # A pair query may omit a stopover. Check by operating number as well,
+    # once per day and only for the tracked gaps that the pair did not prove.
+    jobs = state["jobs"]
+    for fn in history.targets(source, query):
+        job = [fn, 1]
+        if fn in confirmed or job in jobs[:state["cursor"]+1]:
+            continue
+        if job in jobs:
+            jobs.remove(job)
+        jobs.insert(max(16, state["cursor"]+1), job)
+        del jobs[288 if source == "airline_3u" else 144:]
+
+
+def review_saved(directory, day, airports, tails, now):
+    """Revisit dated receipts after the short public lookup window closes."""
+    _, receipts = history.read_day(directory.parent / "movements", day)
+    path = directory / (day + ".json")
+    if not receipts or not path.is_file():
+        return []
+    rows = json.loads(path.read_bytes())
+    known = {(r["flight_no"], r.get("origin"), r.get("destination")) for r in rows
+             if r.get("flight_date") == day and r.get("registration") and r.get("source") != "demo"
+             and r.get("status") != PENDING and r.get("actual_aircraft") not in (None, "", "UNKNOWN")}
+    # Do not choose among conflicting aircraft, endpoints or times.
+    groups = defaultdict(list)
+    for item in receipts:
+        groups[item[:2]].append(item)
+    legs = []
+    for items in groups.values():
+        if len(items) != 1 or items[0][:3] in known:
+            continue
+        fn, a, b, sched, dep, arr, model, tail = items[0]
+        if a in airports and b in airports and datetime.fromisoformat(arr) <= now:
+            legs.append(Leg("airline_" + fn[:2].lower(), fn, a, b,
+                            *map(datetime.fromisoformat, (sched, dep, arr)), model, tail))
+    sightings = _sightings(directory, legs)
+    return [event for leg in legs if (event := identify(leg, sightings, tails, now))]
+
+
 def retry_waiting(source, state, now, directory, airports, tails, events):
     """Revisit one day of timed movements per hour as delayed radar archives arrive."""
     today = now.date()
@@ -527,6 +605,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
     state.update(awaiting=0, matched=0)
     if state.get("day") != str(today):
         jobs = plan(source, today, directory, index, airports)
+        jobs = monitor_plan(jobs, source, today, directory)
         state.update(day=str(today), jobs=jobs, cursor=0, attempts=0)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
     state["untyped"] = [_waiting(v) for v in pending.values()]
@@ -548,6 +627,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                 state["attempts"] = 0
             raise
         state["attempts"] = 0
+        save_check(state, source, day, query, legs, age)
         sightings = _sightings(directory, legs) if any(not leg.registration for leg in legs) else {}
         for leg in legs:
             event = identify(leg, sightings, tails, now)

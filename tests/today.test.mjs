@@ -65,3 +65,15 @@ test("default leg favors complete, recent, frequent routes and keeps both airpor
   assert.equal(choose(rows, second).rows[0], second);
   assert.equal(choose(rows, {origin:"INC", destination:"TFU"}).rows.length, 0);
 });
+
+test("confirmed arrivals use the Beijing date window, separate from typed legs", () => {
+  const view = {window: {}, HTMLElement: class {}, customElements: {define() {}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {movements, dayAt} = view.window.AeroView;
+  const rows = [-7, -6, -1, 1].map(i => [dayAt(i),"URC","KHG","23:10","00:15(+1)"]);
+  const arrivals = movements([...rows, [], null], 7);
+  assert.equal(arrivals.length, 2);
+  assert.equal(arrivals[0], rows[2]);
+  assert.equal(arrivals[1], rows[1]);
+  assert.equal(movements(null,7).length, 0);
+});

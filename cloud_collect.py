@@ -471,6 +471,8 @@ async def run_cloud_collection() -> dict[str, Any]:
     except Exception as exc:
         print(f"::warning::Movement boards unavailable: {type(exc).__name__}")
         batch = ([], [], previous.get("movement_feed", {}))
+    review = movement_feed.track_arrivals(now_bjt, previous, FLIGHTS_DIR, batch, airports,
+                                          tar1090_index.aircraft, retention_days)
     reconciled, movements = movement_feed.reconcile(
         now_bjt, FLIGHTS_DIR, list(by_key.values()), vrs_index, batch, retention_days)
     print("[Movements]", {k: (s.get("checked"), s.get("written"), s.get("error")) for k, s in movements.items()})
@@ -518,6 +520,7 @@ async def run_cloud_collection() -> dict[str, Any]:
         **buffer_stats,
         **radar_buffer.automatic_counts(sorted_rows, airports),
         "movement_feed": movements,
+        "movement_review": review,
         "global_feed": world,
         "adsb_lol_requests": adsb_lol.lol_requests,
         "adsb_lol_retry_at": adsb_lol.retry_at if adsb_lol.retry_at > now_bjt.timestamp() else 0,
@@ -553,6 +556,8 @@ async def run_cloud_collection() -> dict[str, Any]:
     for source, state in movements.items():
         if state.get("failures", 0) >= 3:
             status["radar_health"]["alerts"].append(f"{source} unavailable: {state.get('error')}")
+    if review.get("error"):
+        status["radar_health"]["alerts"].append(f"movement review unavailable: {review['error']}")
     for alert in status["radar_health"]["alerts"]:
         print(f"::warning::{alert}")
     _save_json(STATUS_PATH, status)

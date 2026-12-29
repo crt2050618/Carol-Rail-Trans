@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from backend.flight_legs import EVIDENCE, RADAR, visible_rows
+from backend import movement_history as history
 from backend.flight_dedupe import deduplicate
 import re
 import shutil
@@ -147,6 +148,8 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     unique_regs: set[str] = set()
     widebody_count = 0
     ac_counter: Counter[str] = Counter()
+    awaiting = defaultdict(list)
+    movement_days = []
 
     for p in daily_files:
         if cutoff_str and re.match(r"^\d{4}-\d{2}-\d{2}$", p.stem) and p.stem < cutoff_str:
@@ -155,6 +158,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError(f"Invalid snapshot {p.name}, refusing to publish partial data")
         dates_included.append(p.stem)
+        typed = set()
         for r in visible_rows(deduplicate(rows, p.stem), p.stem):
             fn = (r.get("flight_no") or "").strip().upper()
             fdate = (r.get("flight_date") or p.stem).strip()[:10]
@@ -179,6 +183,8 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
                 leg_sources[len(records_compact)] = r["source"]
             records_compact.append([fn, fdate, ori, dst, ac, reg, airline, wb])
             if ori and dst and ac != "UNKNOWN":
+                if ac in AIRCRAFT_TYPES:
+                    typed.add((fn, ori, dst))
                 plan = r.get("scheduled_aircraft")
                 samples[f"{fn}|{ori}|{dst}"].append({
                     "actual_aircraft": ac, "flight_date": fdate, "wb": wb, "reg": reg,
@@ -192,6 +198,16 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
             if wb:
                 widebody_count += 1
             ac_counter[ac] += 1
+        try:
+            checked, saved = history.read_day(flights_dir.parent / "movements", p.stem)
+        except (OSError, ValueError):
+            print(f"::warning::Skipping unreadable movement evidence for {p.stem}")
+            continue
+        arrivals = history.unambiguous(saved)
+        for item in sorted(arrivals):
+            if item[:3] not in typed:
+                awaiting[item[0]].append(history.compact(p.stem, item))
+        movement_days.append(history.summarize(p.stem, checked, arrivals, typed))
 
     # 3. Build reference dictionaries (include ALL airports present in records via 6,415 global fallback!)
     airports_map = {code: {"name": val[1], "city": val[2]} for code, val in AIRPORTS.items()}
@@ -260,6 +276,8 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
                 ]
     bundle = {
         "ratings": ratings,
+        "awaiting_aircraft": awaiting,
+        "movement_coverage": history.recent(movement_days, now_bjt.date()),
         "schema_version": 1,
         "generated_at_bjt": now_bjt.isoformat(timespec="seconds"),
         "retention_days": retention_days,

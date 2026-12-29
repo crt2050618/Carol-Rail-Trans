@@ -552,6 +552,11 @@
         return searchFlight(fn, false, AeroView.leg(d.legs[0]));
       }
       if (!d.found) {
+        const arrivals = AeroView.movements(d.awaiting_aircraft, days);
+        if (arrivals.length) {
+          state.currentLeg = null;
+          return AeroView.arrivalsOnly(container, d.flight_no, arrivals, d.airline?.name_zh, d.airline?.icao);
+        }
         container.innerHTML = `
           <div class="card empty-state">
             <h3>暂无 ${esc(d.flight_no)} 的本地执飞记录</h3>
@@ -760,7 +765,7 @@
       AeroView.mount(container, {
         fn:d.flight_no, iata:d.airline.iata, icao:d.airline.icao, name:d.airline.name_zh,
         legs:d.legs, origin:d.origin.iata, destination:d.destination.iata, from:d.origin.name_zh, to:d.destination.name_zh,
-        rows:d.records, days, sample:d.sample_days, model:AeroLibrary.model(d.dominant_aircraft),
+        rows:d.records, days, awaiting:d.awaiting_aircraft, sample:d.sample_days, model:AeroLibrary.model(d.dominant_aircraft),
         ratio:d.dominant_ratio, wb:d.widebody_rate,
         source:d.demo_flights ? "真实 "+d.real_flights+" / 示例 "+d.demo_flights : "采集记录 · "+d.total_flights+" 条"
       }, selected => searchFlight(fn, false, selected));

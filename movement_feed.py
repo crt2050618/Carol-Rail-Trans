@@ -12,6 +12,7 @@ import re
 import httpx
 import western_feed
 from western_feed import PLATEAU, WEST
+from backend import movement_history as history
 from backend.flight_legs import PENDING, RADAR, observed
 
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, flight_identity, flight_no_to_callsign,
@@ -625,6 +626,28 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
     else:
         stats = dict(old)
     return events, board, stats
+
+
+def track_arrivals(now, previous, directory, batch, airports, aircraft, retention=30):
+    """Cache validated movements and retry one service date per hour without network I/O."""
+    events, _, stats = batch
+    checks = [item for state in stats.values() for item in state.pop("checks", [])]
+    state = dict(previous.get("movement_review") or {})
+    state.pop("error", None)
+    try:
+        history.store(directory.parent / "movements", checks, now, retention)
+        hour = now.strftime("%Y-%m-%dT%H")
+        if state.get("hour") != hour and airports and aircraft:
+            age = state.get("age", 0) % 14 + 1
+            day = str(now.date() - timedelta(days=age))
+            state.update(hour=hour, age=age, day=day, matched=0)
+            extra = western_feed.review_saved(directory, day, airports, tail_index(aircraft), now)
+            events.extend(extra)
+            state["matched"] = len(extra)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
+        # A damaged receipt must not block publication of real radar flights.
+        state["error"] = type(exc).__name__
+    return state
 
 
 def reconcile(now, directory, current, index, batch, retention=30):

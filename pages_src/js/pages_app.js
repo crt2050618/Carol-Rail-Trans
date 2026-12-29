@@ -414,8 +414,14 @@
     }
     state.currentLeg = d.found ? {origin:d.origin, destination:d.dest} : null;
     const area = document.getElementById("flightResultArea");
+    const awaiting = state.bundle?.awaiting_aircraft?.[fn];
 
     if (!d.found) {
+      const arrivals = AeroView.movements(awaiting, days);
+      if (arrivals.length) {
+        const carrier = fn.slice(0,2);
+        return AeroView.arrivalsOnly(area, fn, arrivals, airlineName(carrier), state.bundle.airline_icao?.[carrier]);
+      }
       area.innerHTML = `
         <div class="card empty-box">
           <h3>云端近 ${days} 天暂未捕获 ${esc(fn)}</h3>
@@ -526,7 +532,7 @@
     AeroView.mount(area, {
       fn:d.flight_no, iata:d.airline_iata, icao:state.bundle.airline_icao?.[d.airline_iata], name:d.airline_name,
       legs:d.legs, origin:d.origin, destination:d.dest, from:apName(d.origin), to:apName(d.dest),
-      rows:d.rows, days, sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
+      rows:d.rows, days, awaiting, sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
       source:"云端记录 · "+d.total+" 条", base:state.authApiBase, publicSnapshot:true
     }, selected => renderFlight(fn, false, selected));
     area.querySelectorAll("[data-jump-reg]").forEach((b) =>
@@ -901,6 +907,10 @@
 
     const cov = state.bundle.archive_coverage || {};
     const lines = [];
+    const verified = state.bundle.movement_coverage;
+    if (verified?.arrivals) {
+      lines.push(`近 14 个完整自然日 · 航司动态抽查的 ${verified.arrivals} 个实际到达航段中，${verified.identified} 个已核实机型，${verified.arrivals - verified.identified} 个待核实。仅统计抽查样本。`);
+    }
     if (cs.global_feed) {
       const world = cs.global_feed;
       lines.push(`海外航段补采 · 今日 ${Number(world.today || 0)} 条，覆盖 ${Number(world.routes_today || 0)} 个方向，其中支线机型 ${Number(world.regional_today || 0)} 条。本轮新增 ${Number(world.added || 0)} 条。`);
