@@ -30,7 +30,11 @@ SOURCE_PRIORITY: dict[str, float] = {
     "airplanes_live": 3,
     "airport_hyn": 3.1,
     "airport_ctu": 3.2,
+    "verified_history": 3.25,
     "adsb_trace": 3.3,
+    "airline_tv": 3.4,
+    "airline_cz": 3.4,
+    "airline_3u": 3.5,
     "airline_hna": 3.5,
     "manual_import": 4,
     "ai_vision_import": 4,
@@ -63,7 +67,12 @@ def get_conn(db_path: Path = DB_PATH) -> Iterator[sqlite3.Connection]:
 
 def init_db(db_path: Path = DB_PATH) -> None:
     with get_conn(db_path) as conn:
+        view = conn.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name='flight_observations'").fetchone()
+        # Replace the previous view atomically. Keep both raw IDs where an
+        # old CGZ callsign and its public GY number describe the same leg.
+        migrate = view and "CGZ" not in view[0]
         conn.executescript(
+            ("BEGIN; DROP VIEW flight_observations;" if migrate else "") +
             """
             CREATE TABLE IF NOT EXISTS flight_records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,7 +115,12 @@ def init_db(db_path: Path = DB_PATH) -> None:
             CREATE INDEX IF NOT EXISTS idx_fr_pending ON flight_records(flight_no, flight_date)
                 WHERE status='route_pending';
             CREATE VIEW IF NOT EXISTS flight_observations AS
-                SELECT * FROM flight_records WHERE COALESCE(status, '') != 'route_pending'
+                SELECT * FROM flight_records f WHERE COALESCE(status, '') != 'route_pending'
+                AND NOT (f.flight_no GLOB 'CGZ[0-9]*' AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')
+                    AND EXISTS (SELECT 1 FROM flight_records g
+                                WHERE g.flight_no='GY'||substr(f.flight_no,4) AND g.flight_date=f.flight_date
+                                AND g.origin=f.origin AND g.destination=f.destination
+                                AND g.status!='route_pending' AND g.source!='demo'))
                 UNION ALL
                 SELECT p.id,p.flight_no,p.callsign,p.airline_iata,p.airline_name,p.flight_date,
                        '', '',p.scheduled_aircraft,p.actual_aircraft,p.aircraft_subtype,
@@ -201,6 +215,24 @@ def init_db(db_path: Path = DB_PATH) -> None:
             );
             """
         )
+        if migrate:
+            _normalize_cgz(conn)
+
+
+def _normalize_cgz(conn):
+    """Correct existing radar labels in place, retaining the original and its ID."""
+    import json
+    for row in conn.execute("""SELECT * FROM flight_records f WHERE f.flight_no GLOB 'CGZ[0-9]*'
+            AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')
+            AND NOT EXISTS (SELECT 1 FROM flight_records g WHERE g.flight_no='GY'||substr(f.flight_no,4)
+                AND g.flight_date=f.flight_date AND g.origin=f.origin)""").fetchall():
+        fn = normalize_flight_no(row["flight_no"])
+        if not fn.startswith("GY"):
+            continue
+        conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",
+                     (row["id"], now_iso(), json.dumps(dict(row), ensure_ascii=False)))
+        conn.execute("UPDATE flight_records SET flight_no=?,airline_iata='GY',airline_name=? WHERE id=?",
+                     (fn, get_airline_info("GY")["name_zh"], row["id"]))
 
 
 def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
@@ -221,6 +253,8 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
     airline_info = get_airline_info(airline_iata)
     airline_name = rec.get("airline_name") or airline_info["name_zh"]
     callsign = (rec.get("callsign") or flight_no_to_callsign(flight_no)).upper()
+    if flight_no.startswith("GY") and callsign.startswith("CGZ"):
+        airline_iata, airline_name = "GY", get_airline_info("GY")["name_zh"]
     registration = normalize_registration(rec.get("registration"))
     source = (rec.get("source") or "manual_import").strip()
     is_widebody = int(rec.get("is_widebody")) if rec.get("is_widebody") is not None else int(ac_info["is_widebody"])
@@ -233,8 +267,9 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
     if origin and destination:
         identity = flight_identity(flight_no)
         for (candidate,) in conn.execute(
-            "SELECT flight_no FROM flight_records WHERE origin=? AND destination=? AND flight_date=?",
-            (origin, destination, flight_date),
+            "SELECT flight_no FROM flight_records WHERE origin=? AND destination=? AND flight_date=? "
+            "ORDER BY flight_no=? DESC",
+            (origin, destination, flight_date, flight_no),
         ):
             if flight_identity(candidate) == identity:
                 flight_no = candidate
@@ -251,7 +286,12 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
     if existing:
         old_prio = SOURCE_PRIORITY.get(existing["source"], 1)
         new_prio = SOURCE_PRIORITY.get(source, 2)
-        from backend.flight_legs import EVIDENCE, PENDING, RADAR, conflicts
+        from backend.flight_legs import EVIDENCE, PENDING, RADAR, WESTERN_AIRLINES, conflicts
+        split = (source in WESTERN_AIRLINES and existing["status"] == PENDING and
+                 rec.get("split_registration") == existing["registration"])
+        if (source in EVIDENCE and not registration and existing["registration"]
+                and existing["source"] != "demo" and not split):
+            return "skipped"
         flag_only = (status == PENDING and source in RADAR and existing["source"] in RADAR
                      and destination == existing["destination"] and origin)
         if new_prio < old_prio and not flag_only:

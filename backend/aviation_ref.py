@@ -37,6 +37,7 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "FU": ("FZA", "福州航空", "Fuzhou Airlines"),
     "Y8": ("YZR", "金鹏航空", "Suparna Airlines"),
     "G5": ("HXA", "华夏航空", "China Express"),
+    "GY": ("CGZ", "多彩贵州航空", "Colorful Guizhou Airlines"),
     "UQ": ("CUH", "乌鲁木齐航空", "Urumqi Air"),
     "QW": ("QDA", "青岛航空", "Qingdao Airlines"),
     "AQ": ("JYH", "九元航空", "9 Air"),
@@ -167,6 +168,7 @@ AIRCRAFT_TYPES: dict[str, dict[str, Any]] = {
     "B752": {"name": "波音 757-200", "short": "757-200", "manufacturer": "Boeing", "is_widebody": False, "tier": "经典远程窄体"},
     "E190": {"name": "巴航工业 E190", "short": "E190", "manufacturer": "Embraer", "is_widebody": False, "tier": "支线喷气"},
     "CRJ9": {"name": "庞巴迪 CRJ-900", "short": "CRJ-900", "manufacturer": "Bombardier", "is_widebody": False, "tier": "支线喷气"},
+    "MA60": {"name": "中航西飞 新舟60", "short": "MA60", "manufacturer": "Xian", "is_widebody": False, "tier": "国产支线涡桨"},
 }
 
 # One ICAO designator sometimes covers more than one variant. Keep the
@@ -187,9 +189,11 @@ for _maker, _zh, _models in (
         "E170": "E170", "E75L": "E175", "E75S": "E175", "E195": "E195",
         "E290": "E190-E2", "E295": "E195-E2",
     }),
-    ("ATR", "ATR", {"AT46": "42-600", "AT75": "72-500", "AT76": "72-600"}),
+    ("ATR", "ATR", {"AT43": "42-300", "AT45": "42-500", "AT46": "42-600",
+                    "AT72": "72-200", "AT75": "72-500", "AT76": "72-600"}),
     ("Bombardier", "庞巴迪", {"CRJ2": "CRJ-200", "CRJ7": "CRJ-700", "CRJX": "CRJ-1000"}),
-    ("De Havilland", "德哈维兰", {"DH8D": "Dash 8-400", "DH8C": "Dash 8-300"}),
+    ("De Havilland", "德哈维兰", {"DH8A": "Dash 8-100", "DH8B": "Dash 8-200",
+                              "DH8C": "Dash 8-300", "DH8D": "Dash 8-400"}),
     ("McDonnell Douglas", "麦道", {"MD11": "MD-11"}),
 ):
     for _code, _model in _models.items():
@@ -198,6 +202,11 @@ for _maker, _zh, _models in (
             "name": f"{_zh} {_model}", "short": f"ATR {_model}" if _maker == "ATR" else _model,
             "manufacturer": _maker, "is_widebody": _wide, "tier": "宽体" if _wide else "窄体/支线",
         }
+
+REGIONAL_TYPES = frozenset("""
+C909 MA60 E170 E75L E75S E190 E195 E290 E295 CRJ2 CRJ7 CRJ9 CRJX
+AT43 AT45 AT46 AT72 AT75 AT76 DH8A DH8B DH8C DH8D
+""".split())
 
 # Boeing lists -700/-800/-900 under 737 NG and -7/-8/-9/-10 under MAX.
 # B38M covers the high-density -8200 too, so show the series, not seat count.

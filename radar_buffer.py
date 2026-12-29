@@ -12,10 +12,11 @@ from backend.aviation_ref import (extract_airline_iata, get_airline_info,
                                   normalize_aircraft_code, normalize_flight_no)
 from backend.services.collector import RADAR_ZONES, is_valid_commercial_callsign
 from backend.services.cloud_git import read_rows, save_rows
+from backend.flight_legs import EVIDENCE, RADAR
 
 URL = "https://aeropattern-radar.cloud-auth-worker.workers.dev"
 BJT = timezone(timedelta(hours=8))
-AUTO = {"airline_hna", "airport_hyn", "airport_ctu", "adsb_trace", "airport_tpe", "adsb_lol", "adsb_fi", "opensky", "airplanes_live"}
+AUTO = (EVIDENCE - {"verified_history"}) | RADAR | {"airport_tpe"}
 
 
 def mainland_airports(path):

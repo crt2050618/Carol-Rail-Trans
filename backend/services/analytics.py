@@ -576,7 +576,7 @@ def list_popular_flights(include_demo: bool = True, db_path: Path = DB_PATH) -> 
     cn_airlines = (
         "CA", "MU", "CZ", "HU", "3U", "MF", "ZH", "SC", "9C", "HO", "FM", "GS",
         "KN", "TV", "GJ", "EU", "JD", "NS", "PN", "DR", "AQ", "QW", "UQ", "DZ",
-        "BK", "KY", "RY", "GX", "GT", "8L", "A6", "G5", "JR", "Y8",
+        "BK", "KY", "RY", "GX", "GT", "8L", "A6", "G5", "GY", "JR", "Y8",
         "CX", "HX", "UO", "NX", "CI", "BR", "JX", "LD", "O3",
     )
     ap_sql = ",".join(f"'{a}'" for a in sorted(CN_AIRPORTS_PRIORITY))

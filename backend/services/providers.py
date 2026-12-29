@@ -23,14 +23,14 @@ from backend.config import load_settings
 
 USER_AGENT = "AeroPattern/0.2 (Personal Aviation Enthusiast Tool)"
 
-# All major Chinese mainland + HK/MO/TW passenger & cargo aircraft types.
-# Batching into 4 comma-separated queries captures 100% of adsb.lol's global Chinese fleet
-# with zero geographic blind spots and zero HTTP 429 burst throttling.
+# Keep the same four requests, including regional jets and turboprops.
+# Receiver coverage, callsign quality and the provider still limit detection.
 CHINA_FLEET_TYPE_BATCHES: list[list[str]] = [
-    ["A320", "A20N", "A321", "A21N", "A319", "A19N"],
-    ["B738", "B38M", "B737", "B739", "C919", "AJ27", "E190", "E195", "CRJ9", "AT76", "MA60"],
+    ["A320", "A20N", "A321", "A21N", "A319", "A19N", "C909", "E170", "E75L", "E75S", "E290", "E295"],
+    ["B738", "B38M", "B737", "B739", "C919", "AJ27", "E190", "E195", "CRJ9", "AT76", "MA60", "CRJ2", "CRJ7", "CRJX"],
     ["A359", "A35K", "A333", "A332", "A339", "B789", "B788", "B78X", "B77W", "B772", "B748", "B744", "A388"],
-    ["B77L", "B763", "B752", "B74Y", "A306", "A310", "B734", "B733"],
+    ["B77L", "B763", "B752", "B74Y", "A306", "A310", "B734", "B733",
+     "AT43", "AT45", "AT46", "AT72", "AT75", "DH8A", "DH8B", "DH8C", "DH8D"],
 ]
 
 

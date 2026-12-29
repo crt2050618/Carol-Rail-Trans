@@ -37,7 +37,7 @@ from backend.services.providers import (
 COMMERCIAL_CALLSIGN_RE = re.compile(r"^[A-Z]{3}\d{1,4}[A-Z]{0,2}$")
 # Occasional Chinese IATA-style callsigns broadcast on ADS-B (e.g. CA1501, MU5101, 3U3838)
 CN_IATA_CALLSIGN_RE = re.compile(
-    r"^(?:CA|MU|CZ|HU|3U|MF|ZH|SC|9C|HO|FM|GS|KN|TV|GJ|EU|JD|NS|PN|DR|AQ|QW|UQ|DZ|BK|KY|RY|GX|GT|8L|A6|G5|JR|Y8|CX|HX|UO|NX|CI|BR|JX)\d{1,4}[A-Z]?$"
+    r"^(?:CA|MU|CZ|HU|3U|MF|ZH|SC|9C|HO|FM|GS|KN|TV|GJ|EU|JD|NS|PN|DR|AQ|QW|UQ|DZ|BK|KY|RY|GX|GT|8L|A6|G5|GY|JR|Y8|CX|HX|UO|NX|CI|BR|JX)\d{1,4}[A-Z]?$"
 )
 
 # Chinese mainland + HK/MO/TW ICAO airline prefixes & airport prefixes for priority filtering
@@ -46,7 +46,7 @@ CN_CALLSIGN_PREFIXES = {
     "UEA", "CQH", "GCR", "CBJ", "CHB", "CUA", "CDC", "KNA", "TBA", "CQN",
     "LKE", "HBH", "OKA", "EPA", "RLH", "FZA", "YZR", "HXA", "CUH", "QDA",
     "JYH", "CGH", "CJX", "OTC", "CBG", "CGN", "CSS", "CYZ", "CPA", "CRK",
-    "HKE", "AMU", "AHK", "HGB", "EVA", "CAL", "SJX",
+    "HKE", "AMU", "AHK", "HGB", "EVA", "CAL", "SJX", "CGZ",
     "CKK", "CAO", "CFH", "BHA", "CGA", "GDC", "LHA", "SZN", "HTK",
 }
 

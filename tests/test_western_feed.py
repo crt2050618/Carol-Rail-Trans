@@ -1,0 +1,247 @@
+"""Dated domestic movements, anonymous aircraft, regional gaps and alias migration."""
+import asyncio
+from datetime import datetime, timedelta
+import json
+
+import httpx
+import pytest
+
+import movement_feed as m
+import western_feed as w
+from backend.aviation_ref import (REGIONAL_TYPES, flight_identity, flight_no_to_callsign,
+                                  normalize_aircraft_code)
+from backend.database import get_conn, init_db, upsert_flight_record
+from backend.flight_dedupe import deduplicate
+from backend.flight_legs import PENDING, apply_evidence
+from backend.services.cloud_git import save_rows
+from backend.services.providers import CHINA_FLEET_TYPE_BATCHES, VrsBulkRouteIndex
+
+NOW = datetime(2026, 12, 28, 9, tzinfo=w.BJT)
+DATE = "2026-12-27"
+APS = {"KMG", "XIY", "AKU", "LXA", "XNN", "YUS", "CTU", "URC", "KHG", "KWE", "HYN"}
+TAILS = {"B-123A": ("A20N", "780001"), "B-3288": ("A319", "780002")}
+SC = dict(airlineCode="3U", flightNo="3U1234", flightStatus="到达", stopCode=0,
+          deptCityCode="KMG", destCityCode="XIY", deptFlightDate=DATE,
+          actualDeptDate=DATE, actualDestDate=DATE, std="07:30", atd="07:44", ata="09:35",
+          planeType="A320", planeRegNo="123A")
+CZ = dict(fltNr="CZ1234", ocFltNr="CZ1234", fltSts="ONN", actDepArp="URC",
+          depArp="URC", actArvArp="KHG", arvArp="KHG", schDepDt=DATE+" 23:00",
+          actDepDt=DATE+" 23:12", actArvDt="2026-12-28 00:55", smplAcfleet="736")
+TV = {"FlightNumber":"TV1234", "DepartureAirport":{"LocationCode":"XNN"},
+      "ArrivalAirport":{"LocationCode":"YUS"},
+      "DepartureDateTime":{"Scheduled":DATE+" 11:00", "Actual":DATE+" 11:20"},
+      "ArrivalDateTime":{"Actual":DATE+" 12:40"}}
+HIT = dict(source="adsb_lol", callsign="TBA1234", flight_no="TV1234", origin="CTU",
+           destination="YUS", flight_date=DATE, registration="B-3288", icao_hex="780002",
+           actual_aircraft="A319", captured_at=DATE+"T12:00:00+08:00", status=PENDING)
+
+
+def parse(source, rows, query):
+    return w.parse(source, rows, query, DATE, APS, NOW)
+
+
+def test_sichuan_actual_leg_only_normalizes_tail_and_honors_switch():
+    next_leg = dict(SC, deptCityCode="XIY", destCityCode="AKU", std="10:30", atd="10:50",
+                    ata="14:10", planeType="A319", planeRegNo="B3288")
+    summary = dict(SC, destCityCode="AKU", stopCode="1", stopairport="XIY")
+    rows = [SC, next_leg, summary, SC, {"flightNo":"3U1234"}, dict(SC, flightNo="3U9999")]
+    legs = parse("airline_3u", rows, "3U1234")
+    results = [w.identify(x, {}, TAILS, NOW) for x in legs]
+    assert [(r["origin"], r["destination"], r["registration"], r["actual_aircraft"]) for r in results] == [
+        ("KMG", "XIY", "B-123A", "A20N"), ("XIY", "AKU", "B-3288", "A319")]
+    assert not parse("airline_3u", rows[:3], "KMGAKU")
+    assert not parse("airline_3u", [SC, dict(SC, planeRegNo="3288")], "KMGXIY")
+    assert w.identify(legs[0], {}, {"B-123A": ("A319", "780001")}, NOW) is None
+
+
+@pytest.mark.parametrize("mod", [
+    {"flightStatus":"取消"}, {"flightStatus":"计划"}, {"planeRegNo":""}, {"planeRegNo":"1234?"},
+    {"actualDestDate": "2026-12-29"}, {"deptFlightDate": "2026-12-26"},
+    {"alternateFlightDetails": [{"alternate": True}]}, {"stopCode":"1"}, {"atd": "25:12"},
+    {"ata":"07:45"}, {"airlineCode":"CA"}, {"destCityCode":"HKG"},
+])
+def test_sichuan_bad_leg_is_not_a_hit(mod):
+    assert not parse("airline_3u", [dict(SC, **mod)], "3U1234")
+
+
+def test_cz_requires_leg_and_real_times_not_seat_code():
+    legs = parse("airline_cz", [CZ, dict(CZ, transArp="AKU"), dict(CZ, actArvDt=None),
+                               dict(CZ, ocFltNr="MF0001"), dict(CZ, soflSeqNr="1_2"),
+                               dict(CZ, actArvArp="AKU"), dict(CZ, fltSts="CNL")], "URCKHG")
+    assert len(legs) == 1
+    assert w.identify(legs[0], {}, TAILS, NOW) is None
+    leg, = parse("airline_cz", [dict(CZ, acfleet="B737-800")], "CZ1234")
+    row = w.identify(leg, {}, TAILS, NOW)
+    assert (row["flight_date"], row["arr_date_actual"], row["registration"], row["actual_aircraft"]) == (
+        DATE, "2026-12-28", "", "B738")
+    assert not parse("airline_cz", [CZ], "KHGURC")
+    assert not parse("airline_cz", [dict(CZ, ocFltNr="CZ1235")], "CZ1234")
+
+
+def test_tibet_only_correlates_unique_callsign_inside_segment():
+    first = dict(TV, DepartureAirport={"LocationCode":"CTU"}, ArrivalAirport={"LocationCode":"XNN"},
+                 DepartureDateTime={"Scheduled":DATE+" 08:00","Actual":DATE+" 08:10"},
+                 ArrivalDateTime={"Actual":DATE+" 10:00"})
+    early, late = parse("airline_tv", [{"FlightLegInfo":[first, TV]}], "TV1234")
+    sightings = w.radar_index([HIT])
+    assert not w.identify(early, sightings, TAILS, NOW)
+    result = w.identify(late, sightings, TAILS, NOW)
+    assert result["registration"] == "B-3288" and result["registration_source"] == "adsb_lol"
+    for bad in [dict(HIT, callsign="TBA1235"), dict(HIT, icao_hex="780001"),
+                dict(HIT, actual_aircraft="A320"), dict(HIT, captured_at=DATE+"T11:20:00+08:00"),
+                dict(HIT, source="demo"), dict(HIT, captured_at=DATE+"T12:00:00")]:
+        assert not w.identify(late, w.radar_index([bad]), TAILS, NOW)
+    second = dict(HIT, icao_hex="780001", registration="B-123A", actual_aircraft="A20N")
+    assert not w.identify(late, w.radar_index([HIT, second]), TAILS, NOW)
+    assert not parse("airline_tv", [{"FlightLegInfo":[dict(TV, FlightStatus="取消"),
+                     dict(TV, ArrivalDateTime={"Scheduled":DATE+" 12:40"})]}], "TV1234")
+
+
+def test_late_archive_matches_next_calendar_day_once(tmp_path):
+    leg, = parse("airline_cz", [CZ], "CZ1234")
+    state = {"untyped":[w._waiting(leg), ["broken"]], "matched":0}
+    hit = dict(HIT, callsign="CSN1234", flight_no="CZ1234", flight_date="2026-12-28",
+               captured_at="2026-12-28T00:10:00+08:00", capture_method="archive")
+    save_rows(tmp_path / "2026-12-28.json", [hit])
+    events = []
+    pending = w.retry_waiting("airline_cz", state, NOW, tmp_path, APS, TAILS, events)
+    assert not pending and state["matched"] == 1
+    assert events[0]["flight_date"] == DATE and events[0]["registration"] == hit["registration"]
+    assert not w.retry_waiting("airline_cz", state, NOW + timedelta(days=8), tmp_path, APS, TAILS, events)
+    assert len(events) == 1
+
+
+def test_missing_registration_cannot_erase_evidence(tmp_path):
+    leg, = parse("airline_cz", [dict(CZ, acfleet="B737-800")], "CZ1234")
+    event = w.identify(leg, {}, TAILS, NOW)
+    newer = dict(event, registration="B-1001", icao_hex="780051")
+    for source in ("adsb_lol", "manual_import", "airline_cz"):
+        old = dict(newer, source=source)
+        assert apply_evidence([old], [event]) == [old]
+    updated, = apply_evidence([event], [newer])
+    assert updated["registration"] == "B-1001" and event in updated["prior_observations"]
+    db = tmp_path/"a.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        assert upsert_flight_record(conn, dict(newer, source="adsb_lol")) == "inserted"
+        assert upsert_flight_record(conn, event) == "skipped"
+        assert conn.execute("SELECT registration FROM flight_records").fetchone()[0] == "B-1001"
+
+
+def test_only_move_unassigned_radar_tail_to_a_confirmed_later_leg(tmp_path):
+    from backend.services.cloud_sync import _sync_snapshots
+
+    today = datetime.now(w.BJT).date().isoformat()
+    old = dict(HIT, flight_date=today, flight_no="CZ1234", callsign="CSN1234", origin="KHG",
+               destination="XIY", registration="B-9999", actual_aircraft="B738")
+    first = dict(old, source="airline_cz", status="landed", destination="URC",
+                 registration="", icao_hex="", dep_time_actual="08:00", arr_time_actual="09:24")
+    last = dict(old, source="airline_cz", status="landed", origin="URC",
+                dep_time_actual="11:00", arr_time_actual="14:10")
+    assert apply_evidence([old], [first]) == [old]
+    for events in ([first, last], [last, first]):
+        result = apply_evidence([old], events)
+        assert not result[0]["registration"] and result[0]["prior_observations"] == [old]
+        assert result[1]["registration"] == old["registration"]
+    db = tmp_path/"a.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        upsert_flight_record(conn, old)
+    save_rows(tmp_path/"flights"/(today+".json"), result)
+    _sync_snapshots(db, tmp_path/"flights", automatic=True)
+    with get_conn(db) as conn:
+        assert [tuple(x) for x in conn.execute("SELECT origin,registration FROM flight_observations ORDER BY origin")] == [
+            ("KHG",""), ("URC","B-9999")]
+        assert conn.execute("SELECT COUNT(*) FROM flight_record_history").fetchone()[0] == 1
+
+
+def test_regional_coverage_budget_and_checkpoints(tmp_path):
+    batches = [t for batch in CHINA_FLEET_TYPE_BATCHES for t in batch]
+    assert len(CHINA_FLEET_TYPE_BATCHES) == 4 and REGIONAL_TYPES.issubset(batches)
+    assert normalize_aircraft_code("AJ27") == "C909"
+    row = dict(HIT, flight_no="GS1001", actual_aircraft="E190", origin="", destination="")
+    save_rows(tmp_path/(DATE+".json"), [row, dict(row, flight_no="UQ1002", actual_aircraft="C909"),
+              dict(row, flight_no="GS1003", source="airline_hna"), dict(row, flight_no="CA1234")])
+    regional = m.regional_plan(tmp_path, NOW.date())
+    assert regional == [["GS1001", 1], ["UQ1002", 1]]
+    pools = [[f"HU{a}{n:03}" for n in range(24)] for a in range(1, 5)]
+    jobs = m.queries(NOW, {}, pools, gaps=[["HU1111", 2]], regional=regional)
+    assert len(jobs) == 10 and len(set(job for job, _ in jobs)) == 10
+    assert jobs[0][0][0] in m.FOCUS and jobs[-1][0][0] == "HU1111"
+    assert ("GS1001", DATE) in dict(jobs)
+    resumed = m.queries(NOW, jobs[-1][1], pools, regional=regional)
+    assert ("GS1001", DATE) not in dict(resumed) and ("UQ1002", DATE) in dict(resumed)
+
+
+def test_regular_daily_lookups_include_no_radar_and_regional_numbers(tmp_path):
+    idx = VrsBulkRouteIndex()
+    idx.routes = {"TBA1234": ("CTU","XNN","YUS"), "CSN1991": ("KHG","URC","XIY")}
+    save_rows(tmp_path/(DATE+".json"), [dict(HIT, flight_no="CZ1991", callsign="CSN1991"),
+              dict(HIT, flight_no="CZ1234", callsign="CSN1234", actual_aircraft="C909")])
+    jobs = w.plan("airline_cz", NOW.date(), tmp_path, idx, APS)
+    assert ["URCKHG",1] in jobs and jobs.index(["CZ1234",1]) < jobs.index(["CZ1991",1])
+    assert ["TV1234",1] in w.plan("airline_tv", NOW.date(), tmp_path, idx, APS)
+    assert not w.plan("airline_3u", NOW.date() - timedelta(days=1), tmp_path, idx, APS)
+
+
+def test_failed_lookup_retries_and_does_not_pin_airport(monkeypatch, tmp_path):
+    async def broken(*args):
+        raise ValueError("outage")
+    monkeypatch.setattr(w,"request_status",broken)
+    state = dict(day=str(NOW.date()), jobs=[["KMGXIY",1],["CTULXA",1]], cursor=0, checked=0, received=0)
+    for expected in (0, 1):
+        with pytest.raises(ValueError):
+            asyncio.run(w.collect(None, "airline_3u", state, NOW, tmp_path, VrsBulkRouteIndex(), APS, TAILS, []))
+        assert state["cursor"] == expected
+
+
+def test_public_forms_isolated_and_fixed(monkeypatch):
+    counter = []
+    async def handler(req):
+        assert "authorization" not in req.headers
+        counter.append(req.url.host)
+        if req.url.host == "global.sichuanair.com":
+            assert req.url.path.endswith("/by-flight-no") and json.loads(req.content)["flightNo"] == "3U1234"
+            return httpx.Response(200, json={"success":True,"result":[SC]})
+        if req.url.host == "www.csair.com":
+            assert req.url.params["dep"] == "URC" and req.url.params["arr"] == "KHG"
+            return httpx.Response(200, json={"success":True,"data":[CZ]})
+        if req.method == "GET":
+            return httpx.Response(200, text='<input id="flightNo"><input id="flightDate">')
+        payload = json.loads(req.content)
+        assert payload["url"] == "http://@@domain@@/ibe/common/processFlightStatusQuery.do"
+        if not payload["data"]:
+            form = {"action":"/common/processFlightStatusQuery.do","FlightNumber":{},"Type":{},"DepartureDate":{}}
+            return httpx.Response(200,json={"FlightStatus":{"processFlightStatusQuery":{"processFlightStatusQueryForm":form}}})
+        assert payload["data"]["FlightNumber"]["value"] == "TV1234"
+        return httpx.Response(200,json={"FlightStatusResult":{"FlightInfoDetails":[{"FlightLegInfo":[TV]}]}})
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            for source, q in (("airline_3u","3U1234"), ("airline_cz","URCKHG"), ("airline_tv","TV1234")):
+                result = await w.request_status(client, source, q, DATE)
+                assert len(parse(source,result,q)) == 1
+            with pytest.raises(ValueError):
+                await w.request_status(client, "airline_tv", "https://example.org", DATE)
+    asyncio.run(check())
+    assert len(counter) == 5
+
+
+def test_cgz_alias_migration_is_idempotent_retains_all_ids(tmp_path):
+    assert flight_identity("CGZ7101") == "GY7101" and flight_no_to_callsign("GY7101") == "CGZ7101"
+    db = tmp_path/"a.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        conn.executescript("DROP VIEW flight_observations; CREATE VIEW flight_observations AS SELECT * FROM flight_records;")
+        for n in ["CGZ7101","CGZ7102","GY7102"]:
+            conn.execute("""INSERT INTO flight_records(flight_no,flight_date,origin,destination,
+              actual_aircraft,registration,source,created_at,updated_at)
+              VALUES (?,?,'KWE','HYN','E190','B-3299','adsb_fi',?,?)""", (n,DATE,DATE,DATE))
+    init_db(db)
+    init_db(db)
+    with get_conn(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0] == 3
+        assert conn.execute("SELECT COUNT(*) FROM flight_record_history").fetchone()[0] == 1
+        assert sorted(r[0] for r in conn.execute("SELECT flight_no FROM flight_observations")) == ["GY7101","GY7102"]
+    original = dict(HIT,flight_no="CGZ7102",callsign="CGZ7102",status="landed")
+    row, = deduplicate([original, dict(original, flight_no="GY7102")])
+    assert row["flight_no"] == "GY7102" and original in row["prior_observations"]

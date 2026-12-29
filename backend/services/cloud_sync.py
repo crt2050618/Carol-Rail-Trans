@@ -353,6 +353,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                             "destination": row.get("destination", ""),
                             "actual_aircraft": row.get("actual_aircraft", ""),
                             "registration": reg,
+                            "split_registration": row.get("split_registration"),
                             "status": row.get("status") or "landed",
                             "dep_time_sched": row.get("dep_time_sched", ""),
                             "arr_time_sched": row.get("arr_time_sched", ""),

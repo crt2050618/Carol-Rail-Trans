@@ -28,6 +28,11 @@ def combine(group):
     # Keep an existing spelling so another leg's database key cannot collide.
     names = [r["flight_no"] for r in group]
     best["flight_no"] = min(names, key=lambda n: (n != normalize_flight_no(n), len(n), n))
+    if len(set(names)) > 1 and any(n.startswith("CGZ") for n in names):
+        for record in group:
+            if record != best:
+                best = remember(best, record)
+        best.update(airline_iata="GY", airline_name="多彩贵州航空")
     for other in ordered[1:]:
         if other.get("source") == "demo":
             continue

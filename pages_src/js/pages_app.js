@@ -4,7 +4,7 @@
   const CN_AIRLINES = new Set([
     "CA", "MU", "CZ", "HU", "3U", "ZH", "MF", "HO", "FM", "SC", "EU", "9C",
     "GS", "JD", "PN", "KN", "GJ", "KY", "TV", "DR", "AQ", "QW", "UQ", "DZ",
-    "BK", "RY", "GX", "GT", "8L", "A6", "G5", "JR", "Y8", "NS",
+    "BK", "RY", "GX", "GT", "8L", "A6", "G5", "GY", "JR", "Y8", "NS",
     "CX", "HX", "UO", "NX", "BR", "CI", "JX", "LD", "O3",
   ]);
   const CN_AIRPORTS = new Set([
@@ -505,7 +505,7 @@
                   <td class="mono">${r.origin && r.destination ? esc(r.origin) + "→" + esc(r.destination) : "航段待核"}</td>
                   <td><strong class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</strong> ${r.is_widebody ? `<span class="badge badge-real">宽体</span>` : ""}</td>
                   <td>${r.registration ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}">${esc(r.registration)}</button>` : "-"}</td>
-                  <td>${esc(({airline_hna:"航司动态",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",adsb_trace:"归档轨迹"})[r.source] || "云端记录")}</td>
+                  <td>${esc(({airline_hna:"航司动态",airline_3u:"川航实况",airline_cz:"南航实况",airline_tv:"藏航联合核验",verified_history:"历史实飞核验",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",adsb_trace:"归档轨迹"})[r.source] || "云端记录")}</td>
                 </tr>`
                 )
                 .join("")}
@@ -880,10 +880,13 @@
     const lines = [];
     if (cs.movement_feed) {
       const feeds = cs.movement_feed;
-      const count = name => Number(feeds[name]?.written || 0);
-      lines.push(`本轮新增或核实的航段 · 海航系 ${count("airline_hna")} 条 · 成都双流 ${count("airport_ctu")} 条 · 台州路桥 ${count("airport_hyn")} 条（含历史补采）。`);
-      const paused = [["airline_hna","海航系"],["airport_ctu","成都双流"],["airport_hyn","台州路桥"]]
-        .filter(([key]) => feeds[key]?.error).map(([,name]) => name);
+      const boards = [["airline_hna","海航系"],["airline_3u","川航"],["airline_tv","藏航"],
+        ["airline_cz","南航"],["airport_ctu","成都双流"],["airport_hyn","台州路桥"]].filter(([key]) => feeds[key]);
+      if (boards.length) lines.push("本轮新增或核实的航段 · " + boards.map(([key,name]) =>
+        `${name} ${Number(feeds[key].written || 0)} 条`).join(" · ") + "（含历史补采）。");
+      const awaiting = boards.reduce((n, [key]) => n + Number(feeds[key].awaiting || 0), 0);
+      if (awaiting) lines.push(`本轮另有 ${awaiting} 条航司实飞记录待核对机型，未计入机型统计。`);
+      const paused = boards.filter(([key]) => feeds[key]?.error).map(([,name]) => name);
       if (paused.length) lines.push(paused.join("、") + " 暂时不可用，等待自动重试。");
     }
     if (cs.pending_route_observations) {

@@ -27,6 +27,7 @@ from backend.aviation_ref import (
     get_aircraft_info,
     get_airline_info,
     get_airport_info,
+    normalize_flight_no,
 )
 from backend.seed_data import FLEET_REFERENCE
 
@@ -164,6 +165,8 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
             dst = (r.get("destination") or "").strip().upper()
             reg = (r.get("registration") or "").strip().upper()
             airline = (r.get("airline_iata") or fn[:2]).strip().upper()
+            if re.fullmatch(r"CGZ\d+[A-Z]?", fn):
+                fn, airline = normalize_flight_no(fn), "GY"
             info = get_aircraft_info(ac)
             if info["code"] in AIRCRAFT_TYPES:
                 ac = info["code"]
@@ -228,6 +231,10 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     }
 
     cloud_status = _load_json(STATUS_PATH, {})
+    # Checkpoints and untyped movements belong to the collector only.
+    for feed in (cloud_status.get("movement_feed") or {}).values():
+        for field in ("jobs", "leads", "regional_jobs", "gaps", "untyped", "deferred"):
+            feed.pop(field, None)
     auth_cfg = _load_json(CLOUD_DIR / "auth_config.json", {})
     # Score once per distinct sample, never ship a second scoring formula.
     # Each leg has at most one observation per day in the deduplicated snapshot.

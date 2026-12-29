@@ -6,12 +6,15 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from html import unescape
 from html.parser import HTMLParser
+import json
 import re
 
 import httpx
+import western_feed
+from western_feed import PLATEAU, WEST
+from backend.flight_legs import PENDING, RADAR, observed
 
-from backend.aviation_ref import (AIRCRAFT_TYPES, extract_airline_iata, flight_identity,
-                                  flight_no_to_callsign, get_airline_info,
+from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, flight_identity, flight_no_to_callsign,
                                   get_airport_info, normalize_aircraft_code, normalize_registration)
 
 BJT = timezone(timedelta(hours=8))
@@ -22,17 +25,6 @@ HEADERS = {"User-Agent": "AeroPattern/1.0 (+https://github.com/crt2050618/Carol-
 CARRIERS = frozenset("HU CN JD PN 8L GS GX FU UQ 9H Y8".split())
 FLIGHT = re.compile(r"[A-Z0-9]{2}[0-9]{1,4}[A-Z]?")
 CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
-# Priority for discovery only. Every result must independently identify both airports.
-WEST = frozenset("""
-URC KHG YIN HTN TWC KRL KRY YTW AAT KJI RQA AKU SHF ACF HMI TCG KCA IQM HQL FYN
-NLT QSZ TLQ ZFL BPL DHH JBK LXA RKZ LZY NGQ BPX DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ
-LHW DNH IQN JIC LNL THQ YZY GXH JGN INC GYU ZHY XIY UYN ENY AKA HZG
-CTU TFU KGT GZG DCY XIC JZH MIG PZI LZO NAO AHJ DZH GYS BZX YBP LZG
-CKG CQW JIQ WXN WSK KMG DLU JHG LJG DIG LUM BSD TCZ LNJ JMJ WNH ZAT SYM CWJ NLH
-KWE ZYI WMT TEN ACX AVA KJH BFJ LLB HZH LPF DEJ NNG KWL BHY LZH WUZ AEB HCJ YLX
-HET BAV DSN HLD TGO NZH CIF HLH XIL UCB WUA YIE RLK NZL HUO ERL AXF EJN RHT
-""".split())
-PLATEAU = frozenset("LXA LZY NGQ BPX RKZ DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ DCY KGT GZG AHJ JZH".split())
 
 
 def tail_index(aircraft):
@@ -46,14 +38,6 @@ def tail_index(aircraft):
         elif reg not in result:
             result[reg] = (ac, hx) if ac in AIRCRAFT_TYPES else None
     return result
-
-
-def observed(fn, day, a, b, model, source, now, reg="", hx="", **extra):
-    airline = extract_airline_iata(fn)
-    return dict(flight_no=fn, flight_date=day, callsign=flight_no_to_callsign(fn),
-                airline_iata=airline, airline_name=get_airline_info(airline)["name_zh"],
-                origin=a, destination=b, actual_aircraft=model, registration=reg, icao_hex=hx,
-                source=source, captured_at=now.isoformat(timespec="seconds"), **extra)
 
 
 class _Details(HTMLParser):
@@ -322,7 +306,6 @@ def western_plan(directory, today):
     """Freeze a day's search leads and missing service dates. Never infer flights from either."""
     if not directory:
         return [], []
-    import json
     from itertools import zip_longest
     dates = defaultdict(set)
     plateau = set()
@@ -380,6 +363,36 @@ def recent_western_numbers(directory, today):
     return western_plan(directory, today)[0]
 
 
+def regional_plan(directory, today, focus=(), gaps=()):
+    """Resolve recent regional aircraft without restricting the lead to major airports."""
+    if not directory:
+        return []
+    reserved = {(flight_identity(fn), 1) for fn in focus}
+    reserved.update((flight_identity(fn), age) for fn, age in gaps)
+    pending, other = [], []
+    for age in range(1, 8):
+        day = (today - timedelta(days=age)).isoformat()
+        try:
+            rows = json.loads((directory / f"{day}.json").read_bytes())
+            confirmed = {flight_identity(r["flight_no"]) for r in rows
+                         if r.get("source") == "airline_hna" and r.get("flight_date") == day}
+            for row in rows:
+                number = flight_identity(row.get("flight_no"))
+                if (row.get("flight_date") != day or row.get("source") not in RADAR
+                        or number[:2] not in CARRIERS or not FLIGHT.fullmatch(number)
+                        or number in confirmed or (number, age) in reserved
+                        or normalize_aircraft_code(row.get("actual_aircraft")) not in REGIONAL_TYPES):
+                    continue
+                if row.get("status") == PENDING or not (row.get("origin") and row.get("destination")):
+                    pending.append([number, age])
+                elif age == 1:
+                    other.append([number, age])
+                reserved.add((number, age))
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            continue
+    return (pending + other)[:144]
+
+
 def query_pools(index, airports, focus=FOCUS):
     """Use standing data for discovery, including flights with no radar record."""
     carriers = {flight_no_to_callsign(c + "1234")[:-4]: c for c in CARRIERS}
@@ -405,13 +418,13 @@ def query_pools(index, airports, focus=FOCUS):
     return [sorted(g) for g in groups]
 
 
-def queries(now, state, pools, focus=FOCUS, gaps=()):
+def queries(now, state, pools, focus=FOCUS, gaps=(), regional=()):
     """Bounded rotation with checkpoints. Yesterday, recent gaps and same-day rechecks."""
     state = dict(state)
     out = []
     today = now.date()
     if state.get("day") != today.isoformat():
-        state.update(day=today.isoformat(), focus=0, today=0, gap=0, visited=[0]*4)
+        state.update(day=today.isoformat(), focus=0, today=0, gap=0, regional=0, visited=[0]*4)
     state.setdefault("turn", 0)
     state["pos"] = list(state.get("pos", [0]*4))
     state["visited"] = list(state.get("visited", [0]*4))
@@ -432,6 +445,10 @@ def queries(now, state, pools, focus=FOCUS, gaps=()):
         for fn in focus[start:start+3]:
             state["focus"] += 1
             schedule(fn, 1)
+    region = state.get("regional", 0)
+    if region < len(regional):
+        state["regional"] = region + 1
+        schedule(*regional[region])
     # Stop repeating yesterday's small pools once covered. Keep the cursor
     # across days so a short day doesn't starve the tail of a large pool.
     cycle = [0, 1, 1, 1, 1, 1, 1, 2, 3]
@@ -460,21 +477,27 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
     events, board = [], []
     day = now.date().isoformat()
     names = airport_names(airports)
+    tails = tail_index(aircraft) if aircraft else {}
+
     async def airline(client, state):
         if not index.routes or not aircraft:
             raise ValueError("No reference data")
-        tails = tail_index(aircraft)
         if not tails:
             raise ValueError("Empty aircraft index")
         cursor = state.get("cursor", {})
-        if state.get("leads_day") != day or "gaps" not in state:
+        if state.get("leads_day") != day or "gaps" not in state or "regional_jobs" not in state:
             leads, gaps = western_plan(directory, now.date())
             if state.get("leads_day") == day:
                 # Preserve the position of a pre-upgrade checkpoint until midnight.
                 leads = list(dict.fromkeys([*state.get("leads", []), *leads]))[:216]
-            state.update(leads_day=day, leads=leads, gaps=gaps)
+            regional = regional_plan(directory, now.date(), (*FOCUS, *leads), gaps)
+            state.update(leads_day=day, leads=leads, gaps=gaps, regional_jobs=regional)
         focus = FOCUS + tuple(state.get("leads", []))
-        plan = queries(now, dict(cursor), query_pools(index, airports, focus), focus, state["gaps"])
+        regional = state["regional_jobs"]
+        pools = query_pools(index, airports, set(focus) | {n for n, age in regional if age == 1})
+        plan = queries(now, dict(cursor), pools, focus, state["gaps"], regional)
+        if not plan:
+            return
         await _response(client, "GET", HNA + ".do")
         for (fn, target), checkpoint in plan:
             await asyncio.sleep(2)
@@ -545,6 +568,8 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
 
     async def run(name, operation):
         state = dict(old.get(name) or {}, checked=0, received=0, written=0)
+        if name in ("airline_3u", "airline_cz", "airline_tv"):
+            state.update(matched=0, awaiting=0)
         if name == "airport_ctu":
             state["matched"] = 0
         stats[name] = state
@@ -571,9 +596,15 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
                     delay = max(delay, min(1440, int(retry)//60 + 1))
             state["retry_at"] = (now + timedelta(minutes=delay)).isoformat(timespec="seconds")
 
+    async def western(name):
+        async def lookup(client, state):
+            await western_feed.collect(client, name, state, now, directory, index, airports, tails, events)
+        await run(name, lookup)
+
     if airports:
         await asyncio.gather(run("airline_hna", airline), run("airport_hyn", taizhou),
-                             run("airport_ctu", chengdu))
+                             run("airport_ctu", chengdu), western("airline_3u"),
+                             western("airline_cz"), western("airline_tv"))
     else:
         stats = dict(old)
     return events, board, stats

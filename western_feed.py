@@ -1,0 +1,475 @@
+"""Bounded, public airline status lookups for western mainland routes.
+
+A query or an itinerary is only a lead. Require both actual timestamps, a
+specific leg, and independent aircraft evidence when the board omits a tail.
+"""
+from __future__ import annotations
+
+import asyncio
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import json
+import re
+
+import httpx
+
+from backend.aviation_ref import AIRCRAFT_TYPES, REGIONAL_TYPES, flight_identity, flight_no_to_callsign
+from backend.flight_legs import PENDING, RADAR, observed
+
+BJT = timezone(timedelta(hours=8))
+# Priority for discovery only. Every result must independently identify both airports.
+WEST = frozenset("""
+URC KHG YIN HTN TWC KRL KRY YTW AAT KJI RQA AKU SHF ACF HMI TCG KCA IQM HQL FYN
+NLT QSZ TLQ ZFL BPL DHH JBK LXA RKZ LZY NGQ BPX DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ
+LHW DNH IQN JIC LNL THQ YZY GXH JGN INC GYU ZHY XIY UYN ENY AKA HZG
+CTU TFU KGT GZG DCY XIC JZH MIG PZI LZO NAO AHJ DZH GYS BZX YBP LZG
+CKG CQW JIQ WXN WSK KMG DLU JHG LJG DIG LUM BSD TCZ LNJ JMJ WNH ZAT SYM CWJ NLH
+KWE ZYI WMT TEN ACX AVA KJH BFJ LLB HZH LPF DEJ NNG KWL BHY LZH WUZ AEB HCJ YLX
+HET BAV DSN HLD TGO NZH CIF HLH XIL UCB WUA YIE RLK NZL HUO ERL AXF EJN RHT
+""".split())
+PLATEAU = frozenset("LXA LZY NGQ BPX RKZ DDR LGZ APJ XNN YUS HXD GMQ HTT GOQ DCY KGT GZG AHJ JZH".split())
+XINJIANG = frozenset("""
+URC KHG YIN HTN TWC KRL KRY YTW AAT KJI RQA AKU SHF ACF HMI TCG KCA IQM HQL FYN
+NLT QSZ TLQ ZFL BPL DHH JBK
+""".split())
+
+SC = "https://global.sichuanair.com"
+CZ = "https://www.csair.com"
+TV = "https://www.tibetairlines.com.cn"
+# The first two boards support airport pairs. The Tibet board also supports
+# a flight number, useful after the actual radar callsign has been observed.
+PRIORITY = {
+    "airline_3u": "CTULXA LXACTU CTULZY LZYCTU CKGLXA LXACKG XIYAKU AKUXIY TFULXA LXATFU "
+                  "TFULZY LZYTFU CTUXNN XNNCTU TFUXNN XNNTFU XIYLXA LXAXIY",
+    "airline_cz": "URCKHG KHGURC URCHTN HTNURC URCYIN YINURC URCTWC TWCURC URCAKU AKUURC "
+                  "URCKRL KRLURC URCKCA KCAURC URCAAT AATURC URCQSZ QSZURC URCTCG TCGURC",
+    "airline_tv": "TV9874 TV9867 TV9882 TV9730 TV9844 TV6083 TV9884 TV9957",
+}
+
+# Only unambiguous full model names. smplAcfleet values such as 736 and
+# 73P are cabin codes, not a manufacturer designation.
+FULL_TYPES = {
+    "B737-800": "B738", "B737-700": "B737", "B737-8": "B38M", "B737MAX8": "B38M",
+    "A319-100": "A319", "A320-200": "A320", "A321-200": "A321",
+    "A319NEO": "A19N", "A320NEO": "A20N", "A321NEO": "A21N",
+    "A330-200": "A332", "A330-300": "A333", "A350-900": "A359",
+    "B787-8": "B788", "B787-9": "B789", "B777-300ER": "B77W", "C919": "C919",
+}
+FAMILIES = {
+    "A319": {"A319", "A19N"}, "A320": {"A320", "A20N"}, "A321": {"A321", "A21N"},
+    "A330": {"A332", "A333", "A339"}, "A350": {"A359", "A35K"},
+}
+
+
+@dataclass(frozen=True)
+class Leg:
+    source: str
+    number: str
+    origin: str
+    destination: str
+    scheduled: datetime
+    departed: datetime
+    landed: datetime
+    model: str = ""
+    registration: str = ""
+
+    @property
+    def day(self):
+        return self.scheduled.date().isoformat()
+
+
+def _stamp(raw):
+    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?", raw):
+        raise ValueError("Missing or invalid movement time")
+    return datetime.fromisoformat(raw).replace(tzinfo=BJT)
+
+
+def _leg(source, item):
+    if source == "airline_3u":
+        # The same result can contain both the through summary and its legs.
+        if (item.get("airlineCode") != "3U" or item.get("flightStatus") != "到达"
+                or str(item.get("stopCode")) != "0" or item.get("stopairport")
+                or item.get("alternateFlightDetails")):
+            return None
+        tail = str(item.get("planeRegNo") or "").upper()
+        if not re.fullmatch(r"(?:B-?)?[0-9][0-9A-Z]{3}", tail):
+            return None
+        return Leg(source, item["flightNo"], item["deptCityCode"], item["destCityCode"],
+                   _stamp(item["deptFlightDate"] + " " + item["std"]),
+                   _stamp(item["actualDeptDate"] + " " + item["atd"]),
+                   _stamp(item["actualDestDate"] + " " + item["ata"]),
+                   item["planeType"], "B-" + tail[-4:])
+    if source == "airline_cz":
+        if (item.get("fltSts") not in {"ONN", "ARR", "DLY"}
+                or item.get("transArp") or "_" in str(item.get("soflSeqNr", ""))
+                or item["fltNr"] != item["ocFltNr"]
+                or item["actDepArp"] != item["depArp"] or item["actArvArp"] != item["arvArp"]):
+            return None
+        return Leg(source, item["fltNr"], item["depArp"], item["arvArp"],
+                   _stamp(item["schDepDt"]), _stamp(item["actDepDt"]), _stamp(item["actArvDt"]),
+                   item.get("acfleet") or "")
+    if source == "airline_tv":
+        # Do not depend on translated status strings. Both Actual fields
+        # are mandatory and come from this specific FlightLegInfo entry.
+        if ((item.get("OperatingAirline") or {}).get("Code") not in (None, "", "TV")
+                or item.get("FlightStatus") in ("取消", "CNL", "CANCELLED", "DIVERTED", "备降")):
+            return None
+        dep, arr = item["DepartureDateTime"], item["ArrivalDateTime"]
+        return Leg(source, item["FlightNumber"], item["DepartureAirport"]["LocationCode"],
+                   item["ArrivalAirport"]["LocationCode"], _stamp(dep["Scheduled"]),
+                   _stamp(dep["Actual"]), _stamp(arr["Actual"]),
+                   (item.get("Equipment") or {}).get("AirEquipType") or "")
+    return None
+
+
+def parse(source, payload, query, day, airports, now):
+    """Validate dates against the scheduled departure day, including overnight landings."""
+    if not isinstance(payload, list):
+        raise ValueError("Invalid flight list")
+    if source == "airline_tv":
+        payload = [item for group in payload if isinstance(group, dict)
+                   for item in (group.get("FlightLegInfo") or [])]
+    carrier = source.removeprefix("airline_").upper()
+    legs = defaultdict(set)
+    for item in payload:
+        try:
+            leg = _leg(source, item)
+            if not leg or leg.day != day or not re.fullmatch(carrier + r"[0-9]{3,4}", leg.number):
+                continue
+            a, b = leg.origin, leg.destination
+            if (not re.fullmatch("[A-Z]{6}", a+b) or a == b or a not in airports or b not in airports
+                    or (query != leg.number and query != a+b)
+                    or not isinstance(leg.model, str)
+                    or not timedelta(minutes=10) <= leg.landed - leg.departed <= timedelta(hours=10)
+                    or not -timedelta(hours=2) <= leg.departed - leg.scheduled < timedelta(days=1)
+                    or leg.landed > now + timedelta(minutes=2)):
+                continue
+            legs[leg.number, a].add(leg)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return [next(iter(group)) for group in legs.values() if len(group) == 1]
+
+
+def radar_index(rows):
+    """Preserve independent observations, including ones superseded by a correction."""
+    result = defaultdict(list)
+    for row in rows:
+        for item in (row, *row.get("prior_observations", [])):
+            if item.get("source") not in RADAR | {"adsb_trace"} or not item.get("registration"):
+                continue
+            try:
+                when = datetime.fromisoformat(item["captured_at"])
+                if when.tzinfo:
+                    result[flight_identity(item["flight_no"])].append((when, item))
+            except (KeyError, ValueError, TypeError):
+                continue
+    return result
+
+
+def _in_air(leg, sightings, tails):
+    matches = {}
+    for at, row in sightings.get(flight_identity(leg.number), ()):
+        if (row.get("callsign") != flight_no_to_callsign(leg.number)
+                or not leg.departed + timedelta(minutes=2) <= at <= leg.landed - timedelta(minutes=2)):
+            continue
+        tail = row["registration"]
+        hit = tails.get(tail)
+        if (not hit or (row.get("icao_hex") and row["icao_hex"].upper() != hit[1])
+                or row.get("actual_aircraft") not in (None, "", "UNKNOWN", hit[0])):
+            return None
+        matches[tail] = row
+    return next(iter(matches.values())) if len(matches) == 1 else None
+
+
+def identify(leg, sightings, tails, now):
+    """Do not propagate the aircraft across a stop, even on the same flight number."""
+    extra = {}
+    tail = leg.registration
+    if not tail:
+        sighting = _in_air(leg, sightings, tails)
+        if sighting:
+            tail = sighting["registration"]
+            extra.update(registration_source=sighting["source"], radar_captured_at=sighting["captured_at"])
+    label = leg.model.upper().strip().replace(" ", "")
+    full = FULL_TYPES.get(label)
+    if tail:
+        if not tails.get(tail):
+            return None
+        model, hx = tails[tail]
+        if (label and model not in FAMILIES.get(label, {full or label})):
+            return None
+        extra["model_source"] = "tar1090"
+    elif full:
+        model, hx = full, ""
+        extra["model_source"] = leg.source
+    else:
+        return None
+    if model not in AIRCRAFT_TYPES:
+        return None
+    return observed(leg.number, leg.day, leg.origin, leg.destination, model, leg.source,
+                    now, tail, hx, status="landed", dep_time_sched=leg.scheduled.strftime("%H:%M"),
+                    dep_time_actual=leg.departed.strftime("%H:%M"), arr_time_actual=leg.landed.strftime("%H:%M"),
+                    dep_date_actual=leg.departed.date().isoformat(), arr_date_actual=leg.landed.date().isoformat(),
+                    **extra)
+
+
+async def _json(client, method, url, **kwargs):
+    # These are public, read-only status forms. Don't forward cookies or
+    # form state on a redirect, and never persist the response envelope.
+    response = await client.request(method, url, follow_redirects=False, **kwargs)
+    response.raise_for_status()
+    if len(response.content) > 1_000_000:
+        raise ValueError("Unexpected airline response")
+    data = json.loads(response.content)
+    if not isinstance(data, dict):
+        raise ValueError("Missing airline status")
+    return data
+
+
+async def _tibet(client, number, day):
+    # Only the fixed public passenger query. Never follow an action from a response.
+    url = TV + "/common/ajaxCommon"
+    headers = {"Referer": TV + "/stdair/homepage", "Origin": TV}
+    action = "/common/processFlightStatusQuery.do"
+    async def submit(data):
+        return await _json(client, "POST", url, headers=headers,
+                           json={"url": "http://@@domain@@/ibe" + action, "data": data})
+
+    page = await client.get(headers["Referer"], follow_redirects=False)
+    page.raise_for_status()
+    if 'id="flightNo"' not in page.text or 'id="flightDate"' not in page.text:
+        raise ValueError("Missing flight search form")
+    initial = await submit({})
+    form = initial["FlightStatus"]["processFlightStatusQuery"]["processFlightStatusQueryForm"]
+    if form["action"] != action:
+        raise ValueError("Unexpected airline form")
+    form["FlightNumber"]["value"] = number
+    form["Type"]["value"] = "byFlightNumber"
+    form["DepartureDate"]["value"] = day
+    result = await submit(form)
+    return result["FlightStatusResult"]["FlightInfoDetails"]
+
+
+async def request_status(client, source, query, day):
+    if source == "airline_tv":
+        if not re.fullmatch("TV[0-9]{3,4}", query):
+            raise ValueError("Invalid flight")
+        return await _tibet(client, query, day)
+    by_number = re.fullmatch(source[-2:].upper() + r"\d{3,4}", query)
+    if not by_number and not re.fullmatch("[A-Z]{6}", query):
+        raise ValueError("Invalid flight or airport pair")
+    if source == "airline_3u":
+        endpoint = "by-flight-no" if by_number else "by-route"
+        fields = {"flightNo": query} if by_number else {"deptCityCode": query[:3], "destCityCode": query[3:]}
+        obj = await _json(client, "POST", SC + "/api/flight-status/" + endpoint,
+                          headers={"Origin": SC, "Referer": SC + "/online-services/flight-status"},
+                          json={**fields, "deptFlightDate": day})
+        return obj["result"] if obj.get("success") is True else _empty(obj)
+    if source == "airline_cz":
+        fields = {"fltNr": query[2:].zfill(4)} if by_number else {"dep": query[:3], "arr": query[3:]}
+        obj = await _json(client, "GET", CZ + "/portal/flight/flightDynamic",
+                          headers={"Referer": CZ + "/cn/status/"},
+                          params={**fields, "date": day.replace("-", ""), "lang": "zh-cn"})
+        return obj["data"] if obj.get("success") is True else _empty(obj)
+    raise ValueError("Invalid board")
+
+
+def _empty(obj):
+    if obj.get("errorCode") == "FS008":
+        return []
+    raise ValueError("Airline lookup unavailable")
+
+
+def pair_pool(source, index, airports, today):
+    prefix = "CSC" if source == "airline_3u" else "CSN"
+    region = XINJIANG if source == "airline_cz" else PLATEAU
+    counts = Counter()
+    for cs, path in index.routes.items():
+        if not cs.startswith(prefix) or not cs[3:].isdigit():
+            continue
+        for a, b in zip(path, path[1:]):
+            if (a != b and {a, b} <= WEST and {a, b} <= airports
+                    and (source != "airline_cz" or {a, b} & XINJIANG)):
+                counts[a+b] += 1
+    core = [p for p in PRIORITY[source].split() if {p[:3], p[3:]} <= airports]
+    rest = sorted(counts.keys() - set(core), key=lambda p: (-counts[p], p))
+    high = [p for p in rest if {p[:3], p[3:]} & region]
+    low = [p for p in rest if p not in high]
+    # Rotate the longer tail on days where GitHub scheduled fewer sweeps.
+    for group in high, low:
+        offset = today.toordinal() * 37 % max(1, len(group))
+        core.extend(group[offset:] + group[:offset])
+    return core
+
+
+def tv_numbers(rows, index):
+    # The public Tibet feed normally lacks a tail or type. Start with
+    # time-stamped radar hits, including pending multi-stop sightings.
+    result = set()
+    for row in rows:
+        n = row.get("flight_no", "")
+        if (not re.fullmatch(r"TV\d{3,4}", n) or row.get("source") not in RADAR
+                or not row.get("registration") or not row.get("captured_at")):
+            continue
+        path = index.routes.get(row.get("callsign")) or (row.get("origin"), row.get("destination"))
+        if PLATEAU.intersection(path) or len(WEST.intersection(path)) >= 2:
+            result.add(n)
+    return sorted(result)
+
+
+def unresolved_numbers(source, rows, index):
+    """Prioritize regional aircraft and interior stops, including unknown routes."""
+    carrier = source[-2:].upper()
+    scores = {}
+    for row in rows:
+        fn = row.get("flight_no", "")
+        if (not re.fullmatch(carrier + r"\d{3,4}", fn) or row.get("source") not in RADAR
+                or (row.get("status") != PENDING and row.get("origin") and row.get("destination"))):
+            continue
+        route = index.routes.get(row.get("callsign")) or (row.get("origin"), row.get("destination"))
+        area = PLATEAU if carrier == "3U" else XINJIANG
+        score = (row.get("actual_aircraft") not in REGIONAL_TYPES, not area.intersection(route),
+                 not WEST.intersection(route), row.get("status") != PENDING)
+        scores[fn] = min(score, scores.get(fn, score))
+    return sorted(scores, key=lambda fn: (*scores[fn], fn))
+
+
+def plan(source, today, directory, index, airports):
+    """Reconstruct the small daily query queue only once. No extra scheduler."""
+    days = {age: (today - timedelta(days=age)).isoformat() for age in range(1, 8)}
+    days = {age: d for age, d in days.items() if (directory / (d + ".json")).is_file()}
+    if source == "airline_tv":
+        jobs = []
+        # Include radar-dark routes. A board-only movement stays out of
+        # analytics until an independent aircraft match is available.
+        extra = sorted("TV" + cs[3:] for cs, path in index.routes.items()
+                       if re.fullmatch(r"TBA\d{3,4}", cs) and PLATEAU.intersection(path)
+                       and set(path) <= airports)
+        offset = today.toordinal() * 29 % max(1, len(extra))
+        priority = PRIORITY[source].split()
+        for age in (1, 2, 3):
+            if age not in days:
+                continue
+            rows = json.loads((directory / (days[age] + ".json")).read_bytes())
+            numbers = tv_numbers(rows, index)
+            if age == 1:
+                unseen = [n for n in extra[offset:] + extra[:offset] if n not in numbers and n not in priority]
+                numbers = list(dict.fromkeys([*priority, *numbers, *unseen[:29]]))
+            jobs.extend([n, age] for n in numbers)
+        return jobs[:144]
+    pairs = pair_pool(source, index, airports, today)
+    jobs = [[p, 1] for p in pairs] if 1 in days else []
+    # A quarter of the early slots reviews past days, including routes
+    # on which no plane was seen. Prefer yesterday after the first pass.
+    history = []
+    for i in range(min(36, len(pairs))):
+        age = 2 + (today.toordinal() + i) % 6
+        if age in days:
+            history.append([pairs[i], age])
+    for i, job in enumerate(history):
+        jobs.insert(4*i + 3, job)
+    if 1 in days:
+        rows = json.loads((directory / (days[1] + ".json")).read_bytes())
+        numbers = unresolved_numbers(source, rows, index)
+        # Keep the core route lookups even without a radar hit. One pass
+        # by number can separately resolve both sides of an intermediate stop.
+        interval = 5 if source == "airline_3u" else 3
+        for i, fn in enumerate(numbers[:56]):
+            jobs.insert((i + 1) * interval - 1, [fn, 1])
+    return jobs[:288 if source == "airline_3u" else 144]
+
+
+def _sightings(directory, legs):
+    days = {d.date().isoformat() for leg in legs for d in (leg.departed, leg.landed)}
+    def rows():
+        for day in sorted(days):
+            path = directory / (day + ".json")
+            if path.is_file():
+                yield from json.loads(path.read_bytes())
+    return radar_index(rows())
+
+
+def _waiting(leg):
+    return [leg.day, leg.number, leg.origin, leg.destination, leg.scheduled.isoformat(),
+            leg.departed.isoformat(), leg.landed.isoformat(), leg.model]
+
+
+def retry_waiting(source, state, now, directory, airports, tails, events):
+    """Revisit one day of timed movements per hour as delayed radar archives arrive."""
+    today = now.date()
+    earliest = (today - timedelta(days=7)).isoformat()
+    pending = {}
+    for item in state.get("untyped", []):
+        try:
+            day, fn, a, b, sched, dep, arr, model = item
+            if (not earliest <= day < str(today) or {a, b} - airports or a == b
+                    or not re.fullmatch(source[-2:].upper() + r"\d{3,4}", fn)):
+                continue
+            leg = Leg(source, fn, a, b, *map(datetime.fromisoformat, (sched, dep, arr)), model)
+            if (leg.day == day and leg.landed <= now and isinstance(model, str)
+                    and timedelta(minutes=10) <= leg.landed - leg.departed <= timedelta(hours=10)):
+                pending[tuple(item[:4])] = leg
+        except (ValueError, TypeError):
+            continue
+    hour = now.strftime("%Y-%m-%dT%H")
+    if pending and state.get("review_hour") != hour:
+        days = sorted({k[0] for k in pending})
+        day = next((d for d in days if d > state.get("review_day", "")), days[0])
+        legs = [leg for leg in pending.values() if leg.day == day]
+        sightings = _sightings(directory, legs)
+        for leg in legs:
+            event = identify(leg, sightings, tails, now)
+            if event:
+                events.append(event)
+                state["matched"] += 1
+                pending.pop((day, leg.number, leg.origin, leg.destination))
+        state.update(review_hour=hour, review_day=day)
+    return pending
+
+
+async def collect(client, source, state, now, directory, index, airports, tails, events):
+    """Retain successful checks and rows even if a later query times out."""
+    if not tails or not directory or now.hour < 2:
+        return
+    today = now.date()
+    state.update(awaiting=0, matched=0)
+    if state.get("day") != str(today):
+        jobs = plan(source, today, directory, index, airports)
+        state.update(day=str(today), jobs=jobs, cursor=0, attempts=0)
+    pending = retry_waiting(source, state, now, directory, airports, tails, events)
+    state["untyped"] = [_waiting(v) for v in pending.values()]
+    start = state["cursor"]
+    limit = 2 if source == "airline_3u" else 1
+    for query, age in state["jobs"][start:start+limit]:
+        if state["checked"]:
+            await asyncio.sleep(2)
+        day = (today - timedelta(days=age)).isoformat()
+        try:
+            payload = await request_status(client, source, query, day)
+            legs = parse(source, payload, query, day, airports, now)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            # One repeated failure must not pin every later airport to the
+            # same broken query. The outer per-host backoff still applies.
+            state["attempts"] = state.get("attempts", 0) + 1
+            if state["attempts"] >= 2:
+                state["cursor"] += 1
+                state["attempts"] = 0
+            raise
+        state["attempts"] = 0
+        sightings = _sightings(directory, legs) if any(not leg.registration for leg in legs) else {}
+        for leg in legs:
+            event = identify(leg, sightings, tails, now)
+            key = (leg.day, leg.number, leg.origin, leg.destination)
+            if event:
+                events.append(event)
+                state["matched"] += 1
+                pending.pop(key, None)
+            else:
+                state["awaiting"] += 1
+                if not leg.registration:
+                    pending[key] = leg
+        state["untyped"] = [_waiting(v) for v in pending.values()]
+        state["received"] += len(legs)
+        state["checked"] += 1
+        state["cursor"] += 1

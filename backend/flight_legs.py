@@ -4,11 +4,21 @@ from __future__ import annotations
 from collections import defaultdict
 from math import asin, cos, radians, sin, sqrt
 
-from backend.aviation_ref import flight_identity, flight_no_to_callsign, normalize_registration
+from backend.aviation_ref import (extract_airline_iata, flight_identity, flight_no_to_callsign,
+                                  get_airline_info, normalize_registration)
 
 RADAR = {"adsb_lol", "adsb_fi", "airplanes_live", "opensky"}
-EVIDENCE = {"airline_hna", "airport_hyn", "airport_ctu", "adsb_trace"}
+WESTERN_AIRLINES = {"airline_3u", "airline_cz", "airline_tv"}
+EVIDENCE = WESTERN_AIRLINES | {"airline_hna", "airport_hyn", "airport_ctu", "adsb_trace", "verified_history"}
 PENDING = "route_pending"
+
+
+def observed(fn, day, a, b, model, source, now, reg="", hx="", **extra):
+    airline = extract_airline_iata(fn)
+    return dict(flight_no=fn, flight_date=day, callsign=flight_no_to_callsign(fn),
+                airline_iata=airline, airline_name=get_airline_info(airline)["name_zh"],
+                origin=a, destination=b, actual_aircraft=model, registration=reg, icao_hex=hx,
+                source=source, captured_at=now.isoformat(timespec="seconds"), **extra)
 
 
 def distance(a, b):
@@ -77,6 +87,12 @@ def apply_evidence(rows, events):
     if not events:
         return result
     day = events[0]["flight_date"]
+    verified_tails = defaultdict(set)
+    for event in (*rows, *events):
+        if (event.get("source") in WESTERN_AIRLINES and event.get("registration")
+                and event.get("status") == "landed"):
+            verified_tails[(event["flight_date"], flight_identity(event["flight_no"]),
+                            event["registration"])].add(event["origin"])
     for i, row in enumerate(rows):
         by_flight[(row.get("flight_date", day), flight_identity(row["flight_no"]))].append(i)
     for row in events:
@@ -89,8 +105,20 @@ def apply_evidence(rows, events):
             old = result[key]
             if old.get("source") not in RADAR | EVIDENCE | {"demo", "airport_tpe"}:
                 continue
-            if SOURCE_PRIORITY[source] <= SOURCE_PRIORITY[old["source"]]:
+            upgrade = (source in WESTERN_AIRLINES and source == old.get("source")
+                       and row.get("registration") and not old.get("registration")
+                       and old.get("destination") == row["destination"]
+                       and old.get("actual_aircraft") == row.get("actual_aircraft"))
+            if not upgrade and SOURCE_PRIORITY[source] <= SOURCE_PRIORITY[old["source"]]:
                 continue
+            if source in WESTERN_AIRLINES and not row.get("registration") and old.get("registration"):
+                # Only separate an unassigned tail once another actual leg
+                # explicitly accounts for it. Keep the original as evidence.
+                legs = verified_tails.get((row["flight_date"], flight_identity(row["flight_no"]),
+                                           old["registration"]), set())
+                if old.get("status") != PENDING or not legs - {row["origin"]}:
+                    continue
+                row = dict(row, split_registration=old["registration"])
             if source == "airport_hyn" and old.get("registration") and old.get("status") != PENDING:
                 continue  # the board has no registration, protect an existing specific observation
             row = remember(row, old)
@@ -105,8 +133,8 @@ def apply_evidence(rows, events):
             # An airline confirmation takes precedence over a stale callsign route.
             # Preserve the observation itself, even for changed itineraries.
             if (not old.get("origin") or not old.get("destination")
-                    or (source == "airline_hna" and old.get("registration")
+                    or (source in WESTERN_AIRLINES | {"airline_hna"} and old.get("registration")
                         and normalize_registration(old["registration"]) == row["registration"]
                         and old.get("destination") == row["destination"])):
-                result[i] = dict(old, status=PENDING)
+                result[i] = remember(dict(old, status=PENDING), old)
     return result
