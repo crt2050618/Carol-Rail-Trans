@@ -231,6 +231,53 @@ def test_regular_daily_lookups_include_no_radar_and_regional_numbers(tmp_path):
     assert not w.plan("airline_3u", NOW.date() - timedelta(days=1), tmp_path, idx, APS)
 
 
+def test_historical_gaps_require_timed_western_segments_and_stop_after_recovery(tmp_path):
+    idx = VrsBulkRouteIndex()
+    idx.routes = {"TBA1234": ("CTU","XNN","YUS"), "TBA9999": ("CTU","HYN","XNN"),
+                  "TBA9998": ("CTU","XNN","CTU"), "TBA9997": ("CTU","XNN","YUS")}
+    days = {n: (NOW.date() - timedelta(days=n)).isoformat() for n in (3, 4, 7)}
+    for age, day in days.items():
+        hit = dict(HIT, flight_date=day, captured_at=day+"T12:00:00+08:00")
+        rows = [hit, dict(hit, flight_no="TV9999", callsign="TBA9999"),
+                dict(hit, flight_no="TV9998", callsign="TBA9998"),
+                dict(hit, flight_no="TV9997", callsign="TBA9997", captured_at=DATE+"T12:00:00+08:00")]
+        (tmp_path / (day + ".json")).write_text(json.dumps(rows), encoding="utf8")
+    assert w.historical_gaps("airline_tv", days, tmp_path, idx, APS) == [["TV1234",7],["TV1234",4]]
+    day = days[7]
+    path = tmp_path / (day + ".json")
+    first = dict(hit, source="airline_tv", status="landed", destination="XNN", prior_observations=[hit])
+    path.write_text(json.dumps([first]), encoding="utf8")
+    assert ["TV1234",7] in w.plan("airline_tv", NOW.date(), tmp_path, idx, APS)
+    second = dict(first, origin="XNN", destination="YUS", prior_observations=[])
+    path.write_text(json.dumps([first, second]), encoding="utf8")
+    assert ["TV1234",7] not in w.plan("airline_tv", NOW.date(), tmp_path, idx, APS)
+
+
+@pytest.mark.parametrize("source,carrier,icao,cap", [
+    ("airline_3u", "3U", "CSC", 288), ("airline_cz", "CZ", "CSN", 144),
+    ("airline_tv", "TV", "TBA", 144)])
+def test_history_shares_budget_preserves_core_and_never_fabricates_legs(
+        source, carrier, icao, cap, tmp_path):
+    idx = VrsBulkRouteIndex()
+    idx.routes = {icao + str(n): ("URC","KHG","XIY") for n in range(1000, 1090)}
+    yesterday = tmp_path / (DATE+".json")
+    yesterday.write_text("[]", encoding="utf8")
+    for age in range(2, 9):
+        day = (NOW.date() - timedelta(days=age)).isoformat()
+        rows = [dict(HIT, flight_date=day, flight_no=carrier+cs[3:], callsign=cs,
+                     captured_at=day+"T12:00:00+08:00", origin="URC", destination="XIY")
+                for cs in idx.routes]
+        (tmp_path / (day+".json")).write_text(json.dumps(rows), encoding="utf8")
+    jobs = w.plan(source, NOW.date(), tmp_path, idx, APS)
+    assert len(jobs) == len({tuple(j) for j in jobs}) == cap
+    assert [w.PRIORITY[source].split()[0],1] in jobs
+    assert all(1 <= age <= 7 for _, age in jobs)
+    if carrier != "TV":
+        assert any(q.startswith(carrier) and age == 7 for q, age in jobs[:16])
+        assert any(q.isalpha() and age > 1 for q, age in jobs[:16])
+    assert yesterday.read_text(encoding="utf8") == "[]"
+
+
 def test_failed_lookup_retries_and_does_not_pin_airport(monkeypatch, tmp_path):
     async def broken(*args):
         raise ValueError("outage")
@@ -254,6 +301,28 @@ def test_cz_known_empty_does_not_mask_real_errors():
                     with pytest.raises(ValueError):
                         await w.request_status(client, "airline_cz", "URCKHG", DATE)
     asyncio.run(check())
+
+
+def test_tibet_empty_day_does_not_stall_other_flights(monkeypatch, tmp_path):
+    empty = {"Code": "-2", "ShortText": "Did not find the corresponding flight information"}
+    reply = {"FlightStatus": {"Error": empty}}
+    assert w._tibet_results(reply) == []
+    for error in (dict(empty, Code="OTHER"), dict(empty, ShortText="Server unavailable"), {}):
+        with pytest.raises(ValueError):
+            w._tibet_results({"FlightStatus": {"Error": error}})
+    assert w._tibet_results(dict(reply, FlightStatusResult={"FlightInfoDetails":[TV]})) == [TV]
+
+    async def lookup(client, source, query, day):
+        return w._tibet_results(reply)
+
+    monkeypatch.setattr(w, "request_status", lookup)
+    state = dict(day=str(NOW.date()), jobs=[["TV6083",1],["TV9884",1]], cursor=0,
+                 checked=0, received=0, attempts=1)
+    events = []
+    asyncio.run(w.collect(None, "airline_tv", state, NOW, tmp_path,
+                          VrsBulkRouteIndex(), APS, TAILS, events))
+    assert (state["cursor"], state["attempts"], state["checked"], state["received"]) == (1,0,1,0)
+    assert not events
 
 
 def test_public_forms_isolated_and_fixed():

@@ -265,7 +265,19 @@ async def _tibet(client, number, day):
     form["Type"]["value"] = "byFlightNumber"
     form["DepartureDate"]["value"] = day
     result = await submit(form)
-    return result["FlightStatusResult"]["FlightInfoDetails"]
+    return _tibet_results(result)
+
+
+def _tibet_results(result):
+    # The public flight form also uses Error for a valid empty search.
+    # Never suppress an outage, a changed form or an unrelated -2 response.
+    if "FlightStatusResult" in result:
+        return result["FlightStatusResult"]["FlightInfoDetails"]
+    error = result.get("FlightStatus", {}).get("Error", {})
+    if (str(error.get("Code")) == "-2" and
+            error.get("ShortText") == "Did not find the corresponding flight information"):
+        return []
+    raise ValueError("Unrecognized Tibet Airlines flight status")
 
 
 async def request_status(client, source, query, day):
@@ -354,6 +366,46 @@ def unresolved_numbers(source, rows, index):
     return sorted(scores, key=lambda fn: (*scores[fn], fn))
 
 
+def historical_gaps(source, days, directory, index, airports):
+    """Revisit observed western stopovers before the public lookup window closes."""
+    carrier = source[-2:].upper()
+    region = XINJIANG if carrier == "CZ" else PLATEAU
+    leads = []
+    for age, day in days.items():
+        if age < (4 if carrier == "TV" else 2):
+            continue
+        rows = json.loads((directory / (day + ".json")).read_bytes())
+        rows = [r for r in rows if r.get("flight_date") == day
+                and re.fullmatch(carrier + r"[0-9]{3,4}", r.get("flight_no") or "")]
+        known = {(r["flight_no"], r.get("origin"), r.get("destination")) for r in rows
+                 if r.get("status") != PENDING and r.get("source") != "demo"
+                 and r.get("actual_aircraft") not in (None, "", "UNKNOWN")}
+        scores = {}
+        for number, fixes in radar_index(rows).items():
+            if not re.fullmatch(carrier + r"[0-9]{3,4}", number):
+                continue
+            cs = flight_no_to_callsign(number)
+            path = index.itinerary(cs)
+            if (not path or not 3 <= len(path) <= 4 or len(set(path)) != len(path)
+                    or not set(path) <= airports):
+                continue
+            missing = [(a, b) for a, b in zip(path, path[1:])
+                       if {a, b} <= WEST and (number, a, b) not in known]
+            if not missing:
+                continue
+            # A fix is only a reason to query the board. The existing parse
+            # and identify checks must still prove each leg independently.
+            timed = {at for at, item in fixes if item.get("callsign") == cs
+                     and at.astimezone(BJT).date().isoformat() == day}
+            if timed:
+                scores[number] = (not any(region.intersection(pair) for pair in missing),
+                                  -len(missing), -len(timed), number)
+        # Round robin across days so a busy hub cannot consume the entire budget.
+        for rank, number in enumerate(sorted(scores, key=scores.get)):
+            leads.append((rank, -age, number))
+    return [[number, -negative_age] for _, negative_age, number in sorted(leads)]
+
+
 def plan(source, today, directory, index, airports):
     """Reconstruct the small daily query queue only once. No extra scheduler."""
     days = {age: (today - timedelta(days=age)).isoformat() for age in range(1, 8)}
@@ -376,6 +428,8 @@ def plan(source, today, directory, index, airports):
                 unseen = [n for n in extra[offset:] + extra[:offset] if n not in numbers and n not in priority]
                 numbers = list(dict.fromkeys([*priority, *numbers, *unseen[:29]]))
             jobs.extend([n, age] for n in numbers)
+        if len(jobs) < 144:
+            jobs.extend(historical_gaps(source, days, directory, index, airports))
         return jobs[:144]
     pairs = pair_pool(source, index, airports, today)
     jobs = [[p, 1] for p in pairs] if 1 in days else []
@@ -386,6 +440,14 @@ def plan(source, today, directory, index, airports):
         age = 2 + (today.toordinal() + i) % 6
         if age in days:
             history.append([pairs[i], age])
+    # Share the existing historical slots with timed leads. Rotate the
+    # retained airport pairs over the six-day cycle, including dark routes.
+    gaps = historical_gaps(source, days, directory, index, airports)
+    displaced = []
+    offset = (today.toordinal() // 6) % 2
+    for i, gap in zip(range(offset, len(history), 2), gaps):
+        displaced.append(history[i])
+        history[i] = gap
     for i, job in enumerate(history):
         jobs.insert(4*i + 3, job)
     if 1 in days:
@@ -396,6 +458,8 @@ def plan(source, today, directory, index, airports):
         interval = 5 if source == "airline_3u" else 3
         for i, fn in enumerate(numbers[:56]):
             jobs.insert((i + 1) * interval - 1, [fn, 1])
+    jobs.extend(displaced)
+    jobs.extend(gaps[len(displaced):])
     return jobs[:288 if source == "airline_3u" else 144]
 
 
