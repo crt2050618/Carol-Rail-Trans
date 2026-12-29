@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — HAK and HNA backfill after 8199892
+
+- Added 67 more identified aircraft legs on Dec 20–29 relative to 8199892. Mainland 66,127 → 66,194, western pairs 3,343 → 3,374, unique domestic directional routes 3,364 → 3,373. 54 HNA-group and 13 HAK matches including 3U8775 CTU → HAK and HU7420 LNL → HAK. No registration changes, no visible losses. 351,363 desktop IDs retained in an isolated SQLite replay, integrity OK, second pass zero changes and all 1,813 checked records present in both outputs.
+- Independent commit-parent audits of the Dec 26–28 v5 runs found +94,187 queryable legs including 553 domestic, 47 western and 13,253 regional worldwide. No lost raw identities, lost visible keys or changed existing registrations. These overlapping figures describe new coverage within the dates, not full schedule totals.
+
 ## 2026-12-30 — Small-aircraft photo reliability on both web clients
 
 - Registration cards now try up to three distinct same-tail Planespotters thumbnails, then ADSBdb and finally licensed Wikimedia Commons thumbnails via the exact aircraft category and an independent filename check. Never match by aircraft family. Strict origins, title, author, rights and width checks. The final JetPhotos link remains when there is no eligible thumbnail. No bulk picture storage, new Worker/KV requests or build dependencies.
