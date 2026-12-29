@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Commuter types, original callsigns and operator checks
+
+- Extended the same three cloud requests from 100 to 119 type designators (40, 40, 39). All three returned HTTP 200 in a single live check with 7,645 targets, 3,211 eligible overseas legs and 397 regional matches before deduplication. Real matches included Tecnam P2012 N929CA and Fairchild SW4 N885DC. New commuter models require an exact aircraft-register match and conservative speed, height and route limits. Checked [FAA type designators](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf) and [operator identifiers](https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html).
+- Distinguish LOG/LM from LAM/TM. Change old LM labels only with matching numbered LAM radar callsigns, preserving the original in JSON or SQLite history. Two migrations of a 382,769-row copy kept all IDs and the ten original labels. Actual sync also corrected ten without re-upload. Added 9D, JR, 9K, 9X and individual commuter operators. Removed four non-Chinese callsigns from the China filter. Recognize both former and current Urumqi airport names. Production sync and the hosted app were checked against all 94,187 archive additions and 527 other domestic additions before this change.
+- Follow up on GDC/CN, SNG/LT and shared CCD/CA numbers separately. Some same-day CCD and CA reports disagree on tail. Keep evidence from both, never rely on a two-character prefix alone. Verified 251 Python and 31 Node tests plus a pure-stdlib Pages package.
+
 ## 2026-12-30 — HAK and HNA backfill after 8199892
 
 - Added 67 more identified aircraft legs on Dec 20–29 relative to 8199892. Mainland 66,127 → 66,194, western pairs 3,343 → 3,374, unique domestic directional routes 3,364 → 3,373. 54 HNA-group and 13 HAK matches including 3U8775 CTU → HAK and HU7420 LNL → HAK. No registration changes, no visible losses. 351,363 desktop IDs retained in an isolated SQLite replay, integrity OK, second pass zero changes and all 1,813 checked records present in both outputs.

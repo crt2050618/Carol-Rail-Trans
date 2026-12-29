@@ -15,6 +15,7 @@ from backend.aviation_ref import (
     flight_no_to_callsign,
     get_aircraft_info,
     get_airline_info,
+    legacy_lam_number,
     normalize_aircraft_code,
     normalize_flight_no,
     normalize_registration,
@@ -73,7 +74,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
         view = conn.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name='flight_observations'").fetchone()
         # Replace the previous view atomically. Keep both raw IDs where an
         # old CGZ callsign and its public GY number describe the same leg.
-        migrate = view and "CGZ" not in view[0]
+        migrate = view and ("CGZ" not in view[0] or "LAM" not in view[0])
         conn.executescript(
             ("BEGIN; DROP VIEW flight_observations;" if migrate else "") +
             """
@@ -123,6 +124,13 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 AND NOT (f.flight_no GLOB 'CGZ[0-9]*' AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')
                     AND EXISTS (SELECT 1 FROM flight_records g
                                 WHERE g.flight_no='GY'||substr(f.flight_no,4) AND g.flight_date=f.flight_date
+                                AND g.origin=f.origin AND g.destination=f.destination
+                                AND g.status!='route_pending' AND g.source!='demo'))
+                AND NOT (f.flight_no GLOB 'LM[0-9]*' AND COALESCE(f.callsign,'') GLOB 'LAM[0-9]*'
+                    AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live','adsb_trace')
+                    AND ltrim(substr(f.flight_no,3),'0')=ltrim(substr(f.callsign,4),'0')
+                    AND EXISTS (SELECT 1 FROM flight_records g
+                                WHERE g.flight_no='TM'||substr(f.flight_no,3) AND g.flight_date=f.flight_date
                                 AND g.origin=f.origin AND g.destination=f.destination
                                 AND g.status!='route_pending' AND g.source!='demo'))
                 UNION ALL
@@ -221,6 +229,23 @@ def init_db(db_path: Path = DB_PATH) -> None:
         )
         if migrate:
             _normalize_cgz(conn)
+            _normalize_lam(conn)
+
+
+def _normalize_lam(conn):
+    """Correct only old Mozambique radar labels. Keep both IDs on a collision."""
+    import json
+    for row in conn.execute("""SELECT * FROM flight_records f WHERE f.flight_no GLOB 'LM[0-9]*'
+            AND f.callsign GLOB 'LAM[0-9]*'
+            AND NOT EXISTS (SELECT 1 FROM flight_records g WHERE g.flight_no='TM'||substr(f.flight_no,3)
+                AND g.flight_date=f.flight_date AND g.origin=f.origin)""").fetchall():
+        fn = legacy_lam_number(row["flight_no"], row["callsign"], row["source"])
+        if not fn:
+            continue
+        conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",
+                     (row["id"], now_iso(), json.dumps(dict(row), ensure_ascii=False)))
+        conn.execute("UPDATE flight_records SET flight_no=?,airline_iata='TM',airline_name=? WHERE id=?",
+                     (fn, get_airline_info("TM")["name_zh"], row["id"]))
 
 
 def _normalize_cgz(conn):
@@ -257,6 +282,9 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
     airline_info = get_airline_info(airline_iata)
     airline_name = rec.get("airline_name") or airline_info["name_zh"]
     callsign = (rec.get("callsign") or flight_no_to_callsign(flight_no)).upper()
+    corrected = legacy_lam_number(flight_no, callsign, rec.get("source"))
+    if corrected:
+        flight_no, airline_iata, airline_name = corrected, "TM", get_airline_info("TM")["name_zh"]
     if flight_no.startswith("GY") and callsign.startswith("CGZ"):
         airline_iata, airline_name = "GY", get_airline_info("GY")["name_zh"]
     registration = normalize_registration(rec.get("registration"))

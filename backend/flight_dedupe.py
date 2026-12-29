@@ -1,12 +1,14 @@
 """Shared comparison for daily snapshots, Pages and local cleanup."""
-from backend.aviation_ref import airframe_correction, flight_identity, normalize_flight_no
+from backend.aviation_ref import (airframe_correction, flight_identity, get_airline_info,
+                                  legacy_lam_number, normalize_flight_no)
 from backend.database import SOURCE_PRIORITY
 from backend.flight_legs import EVIDENCE, PENDING, RADAR, merge_radar_times, remember
 
 
 def leg_key(row, day=""):
     date = row.get("flight_date") or day
-    number = flight_identity(row.get("flight_no"))
+    number = flight_identity(legacy_lam_number(row.get("flight_no"), row.get("callsign"),
+                                              row.get("source")) or row.get("flight_no"))
     origin = (row.get("origin") or "").strip().upper()
     dest = (row.get("destination") or "").strip().upper()
     if date and number and origin and dest:
@@ -37,6 +39,14 @@ def combine(group):
     for other in ordered[1:]:
         if other.get("source") == "demo":
             continue
+        # A newer hit can win a tie after a callsign or airframe correction.
+        # Carry the original observations across that choice without nesting them.
+        if other.get("prior_observations"):
+            prior = list(best.get("prior_observations", []))
+            for item in other["prior_observations"]:
+                if item not in prior:
+                    prior.append(item)
+            best["prior_observations"] = prior
         if best.get("source") in EVIDENCE and other.get("source") in RADAR:
             best = remember(best, other)
             continue
@@ -61,6 +71,10 @@ def combine(group):
 def deduplicate(rows, day=""):
     groups = {}
     for i, row in enumerate(rows):
+        correct = legacy_lam_number(row.get("flight_no"), row.get("callsign"), row.get("source"))
+        if correct:
+            row = remember(dict(row, flight_no=correct, airline_iata="TM",
+                                airline_name=get_airline_info("TM")["name_zh"]), row)
         if row.get("source") in RADAR or row.get("source") in {"adsb_trace", "airport_ctu", "airport_hak"}:
             correction = airframe_correction(row.get("registration"), row.get("icao_hex"), row.get("actual_aircraft"))
             if correction:

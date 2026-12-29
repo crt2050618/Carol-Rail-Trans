@@ -20,12 +20,14 @@ from backend.services.collector import is_china_related
 # Exclude known parcel/cargo operators and unidentifiable or non-airline calls.
 FREIGHT = frozenset("""
 FDX UPS GTI ABW CKS PAC CLX ICL BOX DHL DHK DHX BCS GEC ABX ATN NCA NPT SQC WGN AJT
-CJT TAY ICV AZG MNB MPH SRR FPO AEG SRN SAR
+CJT TAY ICV AZG MNB MPH SRR FPO AEG SRN SAR CFS AMF WIG SNC
 """.split())
 
 # Conservative acceptance windows for passenger operations, not performance
 # specifications. Transponder and registry databases can share stale mappings.
-SHORT_HAUL = frozenset("C208 DHC6 Y12 Y12F D228 L410 B190 JS32 JS41 SF34 E120".split())
+LIGHT = frozenset("BN2P BN2T DHC2 DH2T DHC3 DH3T".split())
+COMMUTER = frozenset("C402 C404 C408 P212 SW4 C212 JS31 E110".split()) | LIGHT
+SHORT_HAUL = frozenset("C208 DHC6 Y12 Y12F D228 L410 B190 JS32 JS41 SF34 E120".split()) | COMMUTER
 
 
 def _number(value):
@@ -89,7 +91,9 @@ def operator(cs):
 
 
 def plausible_model(model, altitude, speed, km):
-    if model in {"C208", "DHC6", "Y12", "Y12F"}:
+    if model in LIGHT:
+        return altitude <= 16000 and speed <= 230 and km <= 850
+    if model in {"C208", "DHC6", "Y12", "Y12F", "C402", "C404", "C408", "P212", "C212"}:
         return altitude <= 25000 and speed <= 300 and km <= 1200
     return model not in SHORT_HAUL or (altitude <= 30000 and speed <= 420 and km <= 1650)
 
@@ -122,6 +126,8 @@ def candidate(ac, index, mainland, aircraft, now):
                            distance(index.positions[a], index.positions[b])):
         return None
     hit = aircraft.get(hx)
+    if model in COMMUTER and hit != (reg, model):
+        return None
     if hit:
         known_reg, known_model = hit
         if (known_reg and normalize_registration(known_reg) != reg

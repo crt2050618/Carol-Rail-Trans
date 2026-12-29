@@ -130,6 +130,18 @@ def test_regional_operators_models_and_suffixes():
     assert get_aircraft_info("A310")["is_widebody"]
 
 
+def test_small_commuter_needs_matching_registry_and_direct_route(index):
+    ac = dict(FIX, callsign="KAP1854", aircraft_icao="P212", alt_baro=7000, ground_speed=147)
+    index.routes["KAP1854"] = ("AAA", "BBB")
+    known = {"A123AB": ("N123AB", "P212")}
+    row, = match(index, planes=[ac], tar=known)[0]
+    assert (row["flight_no"], row["registration"]) == ("9K1854", "N123AB")
+    assert not match(index, planes=[ac], tar={"unrelated": None})[0]
+    assert not match(index, planes=[ac], tar=TAR)[0]
+    index.routes["KAP1854"] = ("AAA", "BBB", "AAA")
+    assert not match(index, planes=[ac], tar=known)[0]
+
+
 def test_cloud_reuses_type_batches_and_stops_on_429(monkeypatch):
     assert len(CLOUD_FLEET_TYPE_BATCHES) == 3
     types = sum(CLOUD_FLEET_TYPE_BATCHES, [])
