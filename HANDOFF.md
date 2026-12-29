@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-29 — CTU end-of-board recovery
+
+- The Dec 28 arrival board had 103 pages. A gateway failure on A103 deferred the page and led to the empty A104, whose forward-arrow link points to another nonexistent page. Require explicit numbered links, the correct yesterday/direction marker and an empty board immediately past the final numbered page to stop. Retain and retry failed pages. Mismatched active pages, missing date markers and unnumbered empty responses still fail closed.
+- Verified against public CTU arrivals pages 1, 102, 103 and 104, plus an offline 502 → empty → retry test. 178 Python and 28 Node tests and the standard-library build passed. The desktop server restarted on the sync fix and returned HTTP 200.
+
 ## 2026-12-29 — Desktop catch-up on slow links
 
 - The user resumed the western, regional and global work. The 10-minute cloud jobs were succeeding while desktop fetches timed out on a multi-hour backlog. The snapshot client's fetch and clone can now take up to six minutes with a 50-second low-speed guard. Other commands keep the 60-second limit. No change to the two-way merge or scheduler.

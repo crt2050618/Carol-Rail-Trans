@@ -301,6 +301,46 @@ def test_ctu_failed_page_defers_without_blocking_arrivals(monkeypatch):
     assert stats["airport_ctu"]["D"] == 3 and stats["airport_ctu"]["deferred"] == {}
 
 
+def test_ctu_empty_page_after_deferred_last_page_requires_exact_evidence():
+    title = '<a href="?inout=A&date=-1#nav" class="dr3qh active">昨天</a>'
+    prev = '<a href="&page=103#nav" class="plnum">103</a>'
+    arrow = '<a href="&page=105#nav" class="plpn iconfont">›</a>'
+    empty = title + prev + arrow
+    assert m.ctu_page(empty, "A", 104, {}) == ([], False)
+    active = '<a class="plnum active">102</a>'
+    assert m.ctu_page(title + active + prev, "A", 102, {}) == ([], True)
+    assert m.ctu_page(title + active + arrow, "A", 102, {}) == ([], False)
+    for broken in (title, prev + arrow, empty + active, empty + '<span class="dltxt">',
+                   empty.replace(">103<", ">102<"), empty.replace("103", "101")):
+        with pytest.raises(ValueError):
+            m.ctu_page(broken, "A", 104, {})
+
+
+def test_ctu_last_page_still_retried_after_end_of_board(monkeypatch):
+    now = datetime.now(m.BJT).replace(hour=10)
+    client = httpx.AsyncClient
+    pages = []
+    async def respond(req):
+        if req.url.host != "www.cdairport.com":
+            return httpx.Response(403)
+        page = req.url.params["page"]
+        pages.append(page)
+        if len(pages) == 1:
+            return httpx.Response(502)
+        active = '<a class="plnum active">103</a>' if page == "103" else ""
+        return httpx.Response(200, text=(
+            '<a href="?inout=A&date=-1#nav" class="dr3qh active">昨天</a>'
+            f'<a href="&page={int(page)-1}#nav" class="plnum">{int(page)-1}</a>' + active))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(respond)))
+    stats = {"airport_ctu": {"day": str(now.date()), "A": 103, "D": 0}}
+    for minute in (0, 11, 121, 141):
+        _, _, stats = asyncio.run(m.fetch_batch(now + timedelta(minutes=minute), {"movement_feed": stats},
+                                                 AIRPORTS, VrsBulkRouteIndex(), {}))
+    assert pages == ["103", "104", "103"]
+    assert stats["airport_ctu"]["A"] == 0 and not stats["airport_ctu"]["deferred"]
+    assert "error" not in stats["airport_ctu"]
+
+
 def test_archive_conflicting_airframes_do_not_mint_a_leg():
     proof = dict(RADAR, destination="HTN", source="adsb_trace")
     assert not archive_collect.merge([], [proof, dict(proof, icao_hex="780099")], DAY)

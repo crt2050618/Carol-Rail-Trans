@@ -253,6 +253,23 @@ def ctu_board(text, direction, names):
     return items
 
 
+def ctu_page(text, direction, page, names):
+    """Only a verified yesterday board may signal the end of pagination."""
+    items = ctu_board(text, direction, names)
+    active = re.search(r'class="plnum active">(\d+)', text)
+    # Beyond the final page CTU still renders a "next" arrow, but no
+    # active page or flights. This can happen after a 502 on the last page.
+    numbers = [int(n) for n, label in re.findall(
+        r'&page=(\d+)#nav" class="plnum">(\d+)<', text) if int(n) == int(label)]
+    if not active:
+        if numbers and max(numbers) == page - 1 and 'dltxt' not in text:
+            return [], False
+        raise ValueError("Missing CTU page")
+    if int(active[1]) != page:
+        raise ValueError("Wrong CTU page")
+    return items, any(n > page for n in numbers)
+
+
 def ctu_rows(items, rows, index, now):
     """Corroborate actual movements by exact operating callsign, adjacent leg and airborne time."""
     from backend.flight_legs import RADAR, distance
@@ -551,18 +568,18 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
                 if not retry:
                     state[direction] = page + 1
                 continue
-            active = re.search(r'class="plnum active">(\d+)', text)
-            if not active or int(active[1]) != page or datetime.now(BJT).date() != now.date():
-                raise ValueError("Unexpected page")
-            fresh = ctu_board(text, direction, names)
+            if datetime.now(BJT).date() != now.date():
+                raise ValueError("Board date changed")
+            fresh, more = ctu_page(text, direction, page, names)
             board.extend(fresh)
             state["checked"] += 1
             state["received"] += len(fresh)
-            more = re.findall(r'&page=(\d+)#nav" class="pl(?:num|pn)', text)
             if retry:
                 deferred.pop(retry)
+                if not more and state.get(direction, 1) > page:
+                    state[direction] = 0
             else:
-                state[direction] = page + 1 if any(int(v) > page for v in more) else 0
+                state[direction] = page + 1 if more else 0
         if attempted and not state["checked"]:
             raise ValueError("Airport temporarily unavailable")
 
