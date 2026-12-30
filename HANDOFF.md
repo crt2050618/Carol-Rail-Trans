@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Archive v8, terminal evidence at the edge of receiver coverage
+
+- Keep the existing close low-altitude fix at one airport. On routes of 125 km or more the opposite field may use two independent named climb/descent positions, a unique adjacent airport in the itinerary, height, vertical rate, elapsed time, ground speed vs distance, separation from other fields and the full track checks. At least eight named high-integrity fixes must survive. No extension at both ends, no synthetic actual times, no relaxation on short sectors.
+- Compared two partial archive samples against v7 (28–30 Dec BJT). All 2,619 original results were retained and the accepted additions after publication checks were 2 + 6 + 1 including four regional segments (E170, E75L and CRJ9). These are sample results. The bounded ten-day GitHub replay is the full-day measurement, with the normal daily release still taking priority.
+- 35 terminal tests passed. Full regression passed 311 Python and 33 Node tests plus the standard-library Pages build.
+
 ## 2026-12-30 — Desktop startup and post-sync audit
 
 - 45c192c and automatic sync 9b975e2 verified. At 17:30 BJT the public site and desktop had exactly the same 653,663 complete typed sectors including all 608,852 on the ten closed dates. Confirmed on both clients: all 32 reference samples, 766 new domestic and 349,503 archive additions.

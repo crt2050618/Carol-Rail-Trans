@@ -7,7 +7,7 @@ import pytest
 import archive_regional as ar
 import archive_schedule as plan
 from archive_collect import check_replay
-from archive_terminal import TerminalIndex
+from archive_terminal import TerminalIndex, verified_segments
 from backend.services.providers import VrsBulkRouteIndex
 from radar_buffer import BJT
 
@@ -120,6 +120,76 @@ def test_never_use_one_sided_or_broken_traces(problem):
     elif problem == "incomplete":
         points = points[:2]
     assert not recover(points)
+
+
+def approach(reverse=False):
+    points = []
+    for i in range(20):
+        # 11.1 km per 100 seconds. The last two fixes (8.9 and 20 km
+        # from the field) establish descent, but neither reaches 6 km.
+        alt = {0: 800, 1: 2050, 18: 3600, 19: 2200}.get(i, 14000)
+        rate = 775 if i < 2 else -800 if i >= 18 else 0
+        points.append([100*i, 0., .02 + .1*i, alt, 216., 90., 0, rate,
+                       dict(flight="KAP305", type="adsb_icao", nic=8)])
+    if reverse:
+        points.reverse()
+        for i, p in enumerate(points):
+            p[0], p[5], p[7] = 100*i, 270., -p[7]
+    return points
+
+
+def evaluate(points, path=TURN, extra=None):
+    idx = VrsBulkRouteIndex()
+    idx.positions = {"AAA": (0., 0., 100), "BBB": (0., 2., 100), **(extra or {})}
+    if path is not None:
+        idx.routes = {"KAP305": path}
+    return list(verified_segments(points, idx, TerminalIndex(idx.positions), "E170"))
+
+
+def test_verified_climb_and_approach_in_both_directions():
+    assert evaluate(approach()) == [("KAP305", "AAA", "BBB", 0, 1900)]
+    assert evaluate(approach(True)) == [("KAP305", "BBB", "AAA", 0, 1900)]
+    # A single close terminal and a schedule alone are never sufficient.
+    assert not evaluate(approach(), path=None)
+    assert not evaluate(approach(), path=("AAA", "CCC", "BBB"))
+    assert not evaluate(approach(), path=("AAA", "BBB", "AAA", "CCC"))
+    assert not evaluate(approach(), extra={"CCC": (0., 1.81, 100)})
+    assert not evaluate(approach(), extra={"BBB": (0., 2., float("nan"))})
+
+
+@pytest.mark.parametrize("problem", [
+    "both_far", "weak_descent", "climbing", "level", "high", "far", "speed",
+    "no_name", "ground", "stale", "unreliable", "discontinuity", "too_few",
+])
+def test_extended_terminal_requires_independent_named_reports(problem):
+    points = approach()
+    if problem == "both_far":
+        points[0][2] = .08
+    elif problem == "weak_descent":
+        points[-2][3] = 2300
+    elif problem == "climbing":
+        points[-1][7] = 600
+    elif problem == "level":
+        points[-2][7] = -150
+    elif problem == "high":
+        points[-1][3] = 3500
+    elif problem == "far":
+        points[-1][2] = 1.81
+    elif problem == "speed":
+        points[-1][0] = 1820
+    elif problem == "no_name":
+        points[-2][8] = None
+    elif problem == "ground":
+        points[-3][3] = "ground"
+    elif problem == "stale":
+        points[-2][6] = 1
+    elif problem == "unreliable":
+        points[-2][8]["nic"] = 4
+    elif problem == "discontinuity":
+        points[-3][6] = 2
+    elif problem == "too_few":
+        points = [points[i] for i in (0, 4, 8, 12, 16, 18, 19)]
+    assert not evaluate(points)
 
 
 def test_review_oldest_generation_first_and_remember_each_baseline(tmp_path):

@@ -24,25 +24,26 @@ class TerminalIndex:
                 continue
             self.cells[floor(pt[0]), floor(pt[1]) % 360].append((code, pt))
 
-    def near(self, fix):
-        """Require one unambiguous field near a low climb or descent."""
+    def near(self, fix, *, radius=6, ceiling=2000, separation=4):
+        """Match one field and exclude nearby alternatives on both sides of the dateline."""
         lat, lon, alt = fix[1:4]
         if not -85 < lat < 85:
             return None
-        width = 0.12 / cos(radians(lat))
+        span = max(.12, (radius + separation + 1) / 105)
+        width = span / cos(radians(lat))
         nearby = []
-        for i in range(floor(lat - .12), floor(lat + .12) + 1):
+        for i in range(floor(lat - span), floor(lat + span) + 1):
             for j in range(floor(lon - width), floor(lon + width) + 1):
                 for code, point in self.cells.get((i, j % 360), ()):
                     km = distance((lat, lon), point)
-                    if km <= 11:
+                    if km <= radius + separation:
                         nearby.append((km, code, alt - point[2]))
         if not nearby:
             return None
         nearby.sort()
         km, code, height = nearby[0]
-        if (km > 6 or not -500 <= height <= 2000
-                or len(nearby) > 1 and nearby[1][0] < km + 4):
+        if (km > radius or not -500 <= height <= ceiling
+                or len(nearby) > 1 and nearby[1][0] < km + separation):
             return None
         return code
 
@@ -113,6 +114,47 @@ def _terminal(points, grid, direction):
     return None
 
 
+def _profile(points, grid, direction, path, other):
+    """Two named reports must establish a climb away from or approach to a listed airport."""
+    if not path or other not in path or len(points) < 8:
+        return None
+    # Traverse inwards from the end of the observed stretch. At either end
+    # height and distance must both rise as we move toward mid-flight.
+    candidates = {a if direction > 0 else b for a, b in zip(path, path[1:])
+                  if (b if direction > 0 else a) == other}
+    if len(candidates) != 1:
+        return None
+    code = next(iter(candidates))
+    field = grid.positions.get(code)
+    if (not field or len(field) != 3 or not all(_number(v) for v in field)
+            or distance(field, grid.positions[other]) < 125):
+        return None
+    for i, p in enumerate(points[:5]):
+        if abs(p[0] - points[0][0]) > 75:
+            break
+        height = p[3] - field[2]
+        if not -500 <= height <= 3200 or p[4] > 280:
+            continue
+        first = distance(field, p[1:3])
+        if first > 18 or not _number(p[7]) or p[7] * direction < 250:
+            continue
+        if grid.near(p, radius=18, ceiling=3200, separation=6) != code:
+            continue
+        for q in points[i+1:]:
+            elapsed = abs(q[0] - p[0])
+            if elapsed > 150:
+                break
+            if (elapsed < 15 or not _number(q[7]) or q[7] * direction < 250
+                    or q[3] - p[3] < 500 or q[3] - field[2] > 9000 or q[4] > 335):
+                continue
+            delta = distance(field, q[1:3]) - first
+            travel = distance(p[1:3], q[1:3])
+            expected = (p[4] + q[4]) / 2 * 1.852 * elapsed / 3600
+            if (delta >= max(2, .7 * travel) and .65 * expected <= travel <= 1.35 * expected):
+                return code, p
+    return None
+
+
 def _confirmed(points, start, end, model):
     """Verify elapsed time, altitude gain, track and observed progress in between."""
     km = distance(start, end)
@@ -150,18 +192,30 @@ def verified_segments(trace, index, grid, model):
         if len(points) < 5:
             continue
         departure = _terminal(points, grid, 1)
-        if not departure:
+        path = index.itinerary(cs)
+        if not departure and (not path or len(points) < 8):
             continue
-        arrival = _terminal(points[::-1], grid, -1)
-        if not arrival:
+        reverse = points[::-1]
+        arrival = _terminal(reverse, grid, -1)
+        if not departure and not arrival:
+            continue
+        extended = not (departure and arrival)
+        # A standing itinerary alone cannot identify the missing endpoint.
+        # The opposite field must already have a close, low, named fix.
+        if not departure:
+            departure = _profile(points, grid, 1, path, arrival[0])
+        elif not arrival:
+            arrival = _profile(reverse, grid, -1, path, departure[0])
+        if not departure or not arrival:
             continue
         a, first = departure
         b, last = arrival
         if a == b or first[0] >= last[0]:
             continue
-        path = index.itinerary(cs)
         if path and (a, b) not in zip(path, path[1:]):
             continue
         segment = [p for p in points if first[0] <= p[0] <= last[0]]
+        if extended and len(segment) < 8:
+            continue
         if _confirmed(segment, grid.positions[a], grid.positions[b], model):
             yield cs, a, b, first[0], last[0]
