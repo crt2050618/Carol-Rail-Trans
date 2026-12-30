@@ -168,6 +168,8 @@ def _export_days(db_path, cutoff_str, automatic, skip_days=()):
             SELECT f.flight_no, f.callsign, f.airline_iata, f.airline_name, f.flight_date,
                    f.origin, f.destination, f.actual_aircraft, f.registration, f.source, f.status, f.updated_at,
                    COALESCE(fl.icao_hex, '') AS icao_hex,
+                   (f.status='active' AND f.notes LIKE '四源雷达捕获[' || f.source || ']%'
+                    AND substr(f.updated_at,1,10)=f.flight_date) AS local_fix,
                    (f.origin='' AND f.destination='' AND f.notes LIKE '四源雷达捕获[%'
                     AND substr(f.updated_at,1,10)=f.flight_date) AS local_sighting
             FROM flight_records f
@@ -206,6 +208,20 @@ def _export_days(db_path, cutoff_str, automatic, skip_days=()):
                 yield day, [dict(r) for r in group]
 
 
+def _same_radar_flight(local, blank, cloud, day):
+    """Match a first-hand routed fix to its already imported, unassigned sighting."""
+    signal = aircraft_signal(local)
+    return bool(blank and signal and local["local_fix"] and local["source"] in RADAR
+                and local["source"] == blank["source"] == cloud.get("source")
+                and blank["status"] != PENDING and cloud.get("status") in (None, "", "active", "observed")
+                and not cloud.get("destination")
+                and local["origin"] != local["destination"]
+                and re.fullmatch("[A-Z]{3}", local["origin"]) and re.fullmatch("[A-Z]{3}", local["destination"])
+                and re.fullmatch(r"[0-9A-F]{6}", local["icao_hex"])
+                and local["icao_hex"] == (cloud.get("icao_hex") or "").upper()
+                and signal == aircraft_signal(blank) == aircraft_signal(cloud, day))
+
+
 def _export_local_real_flights_to_cloud_files(
     retention_days: int,
     db_path: Path = DB_PATH,
@@ -236,12 +252,14 @@ def _export_local_real_flights_to_cloud_files(
             routed = {r["flight_no"] for r in existing if r.get("status") != PENDING}
             # Some older desktop rows use an ICAO number, others the public
             # number. Only match a route-less alias on the exact aircraft.
-            blank_signals = {aircraft_signal(r) for r in rows if not r["origin"] and not r["destination"]}
+            blanks = {r["flight_no"]: r for r in rows if not r["origin"] and not r["destination"]}
+            blank_signals = {aircraft_signal(r) for r in blanks.values()}
             blank_signals.discard(None)
             if blank_signals:
                 blank_signals.intersection_update(aircraft_signal(r, d_str) for r in existing
                                                   if r.get("source") != "demo")
             legs = Counter(row["flight_no"] for row in rows)
+            routed_in_cloud = {fn for fn, origin in by_key if origin and fn in blanks}
         changed = False
         for r in rows:
             fn = r["flight_no"]
@@ -249,6 +267,7 @@ def _export_local_real_flights_to_cloud_files(
             dst = (r.get("destination") or "").upper()
             key = (fn, ori)
             ex = by_key.get(key)
+            prior = None
             if (automatic and ex and r["local_sighting"] and r["source"] in RADAR
                     and ex.get("source") in RADAR and SOURCE_PRIORITY[r["source"]] > SOURCE_PRIORITY[ex["source"]]
                     and not ex.get("destination") and r["callsign"] and r["callsign"] == ex.get("callsign")
@@ -272,8 +291,13 @@ def _export_local_real_flights_to_cloud_files(
                         or (not ori and not dst and aircraft_signal(r) in blank_signals)):
                     continue
                 unknown = by_key.get((fn, ""))
-                if unknown:
-                    if (unknown.get("status") != "route_pending" and legs[fn] == 1 and dst and unknown.get("destination") in ("", None, dst)
+                if (unknown and legs[fn] == 2 and _same_radar_flight(r, blanks.get(fn), unknown, d_str)
+                        and fn not in routed_in_cloud):
+                    # One cloud copy plus one independently routed desktop fix.
+                    # Preserve the original clock and status in full, not as a second leg.
+                    prior = by_key.pop((fn, ""))
+                elif unknown:
+                    if (unknown.get("status") != PENDING and legs[fn] == 1 and dst and unknown.get("destination") in ("", None, dst)
                             and unknown.get("source") == r["source"]
                             and unknown.get("actual_aircraft") == r["actual_aircraft"]
                             and normalize_registration(unknown.get("registration")) == r["registration"]):
@@ -298,12 +322,15 @@ def _export_local_real_flights_to_cloud_files(
                 "captured_at": r.get("updated_at") or now_iso(),
             }
             if not ex:
-                added_to_cloud += 1
+                if not prior:
+                    added_to_cloud += 1
                 # Radar observations have no landing evidence. Keep their
                 # state across a desktop -> snapshot -> desktop round trip.
                 if r["status"] in {"active", "observed", PENDING}:
                     merged["status"] = r["status"]
             combined = merge_rows([ex, merged])[0] if ex else merged
+            if prior:
+                combined = remember(combined, prior)
             if not ex or any(combined.get(k) and not ex.get(k) for k in ("destination", "registration", "icao_hex")):
                 by_key[key] = combined
                 changed = True
@@ -314,7 +341,7 @@ def _export_local_real_flights_to_cloud_files(
         # Release this snapshot before the iterator materializes the next day.
         del existing, by_key, known, rows
         if automatic:
-            del known_routes, legs, blank_signals, routed
+            del known_routes, legs, blanks, blank_signals, routed, routed_in_cloud
 
     if paths:
         refresh_status(flights_dir)
@@ -384,7 +411,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                 files_read += 1
                 if automatic:
                     # Increment this prefix when normalization or eligibility changes.
-                    digest = "6:" + hashlib.sha256(raw).hexdigest()
+                    digest = "7:" + hashlib.sha256(raw).hexdigest()
                     saved = conn.execute("SELECT row_count,exported FROM snapshot_checkpoints "
                                          "WHERE flight_date=? AND digest=?", (p.stem, digest)).fetchone()
                     if saved:

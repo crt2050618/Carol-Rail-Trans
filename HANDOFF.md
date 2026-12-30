@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Reconcile verified PC radar fixes with unassigned cloud copies
+
+- Dec 30 FY6896 KUL–JHB and 5Y328 HKG–ANC each had one blank cloud observation plus a route-bearing PC fix. SQLite counted the imported copy as a second leg and suppressed the PC upload. Both local fixes were collected at 20:11 BJT after the desktop position check was deployed.
+- Only resolve this case for a first-hand same-day active PC radar fix, one matching unassigned local copy and no other cloud origin. Require matching callsign, registration, transponder address, aircraft type and source. Preserve the complete original in prior_observations. A radar fix stays active, with no invented arrival. Advance the snapshot checkpoint to 7 for a single re-evaluation.
+- Replayed the actual two affected pairs on a temporary database. Four IDs retained, two visible routes and zero further exports. Covered 12 negative cases including pending, conflicting signals and multiple legs. 487 Python and 47 JS tests passed and the standard-library site build produced 716,556 records.
+
 ## 2026-12-31 — Tibet Airlines, airport pairs and services missing from radar
 
 - Added the public city-pair option of the existing Tibet Airlines flight-status form. Select adjacent high-altitude sectors in both directions. Preserve the first eight core searches, one lookup per run and the 144/day budget including overnight work. Require the operating airline, direction, local departure date, actual departure and arrival for each leg. Reject through sectors, diversions, codeshares and schedule-only responses.

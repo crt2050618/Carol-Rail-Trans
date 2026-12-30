@@ -91,6 +91,69 @@ def test_reapply_new_type_references_once_even_if_snapshot_bytes_are_unchanged(s
     assert second["cached_days"] == 2 and not second["updated"]
 
 
+def test_imported_radar_copy_and_firsthand_direct_fix_form_one_leg(snapshots):
+    import hashlib
+    from backend.flight_legs import visible_rows
+
+    db, files = snapshots
+    blank = dict(ROW, flight_no="FY6896", callsign="FFM6896", flight_date=DAY,
+                 origin="", destination="", actual_aircraft="B738", registration="9M-MLG",
+                 icao_hex="750236", source="adsb_fi", captured_at=DAY+"T19:57:38+08:00")
+    path = files / (DAY+".json")
+    path.write_text(json.dumps([blank]), encoding="utf8")
+    run(snapshots)
+    with get_conn(db) as c:
+        upsert_flight_record(c, dict(blank, origin="KUL", destination="JHB", status="active",
+                                     notes="四源雷达捕获[adsb_fi] (高度 14000 ft)"))
+        ids = {r[0] for r in c.execute("SELECT id FROM flight_records WHERE flight_date=?", (DAY,))}
+        assert len(ids) == 2
+        c.execute("INSERT OR REPLACE INTO snapshot_checkpoints VALUES (?,?,1,1)",
+                  (DAY, "6:" + hashlib.sha256(path.read_bytes()).hexdigest()))
+    pub = Publisher()
+    run(snapshots, pub)
+    assert "cloud_data/flights/"+DAY+".json" in pub.paths
+    after = path.read_bytes()
+    row, = json.loads(after)
+    assert (row["origin"], row["destination"], row["status"]) == ("KUL", "JHB", "active")
+    assert row["prior_observations"] == [blank]
+    assert list(visible_rows([blank, row], DAY)) == [row]
+    for _ in range(2):
+        assert not run(snapshots)["pushed_added"]
+        assert after == path.read_bytes()
+    with get_conn(db) as c:
+        assert ids == {r[0] for r in c.execute("SELECT id FROM flight_records WHERE flight_date=?", (DAY,))}
+        assert c.execute("SELECT COUNT(*) FROM flight_observations WHERE flight_date=?", (DAY,)).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("conflict", ["stop", "pending", "partial", "type", "call", "source",
+                                       "tail", "hex", "no_hex", "not_local", "no_callsign", "other_leg"])
+def test_radar_copy_cannot_promote_a_conflicting_or_indirect_route(snapshots, conflict):
+    db, files = snapshots
+    cloud = dict(ROW, flight_date=DAY, callsign="UEA2715", icao_hex="780123", origin="", destination="")
+    local = dict(cloud, origin="CTU", destination="KGT", status="active", notes="四源雷达捕获[adsb_lol]")
+    change = {"pending": dict(status="route_pending"), "partial": dict(destination="LXA"),
+              "type": dict(actual_aircraft="A321"), "call": dict(callsign="UEA2716"),
+              "source": dict(source="adsb_fi"), "tail": dict(registration="B-1235"),
+              "hex": dict(icao_hex="780456"), "no_hex": dict(icao_hex=""), "no_callsign": dict(callsign="")}
+    cloud.update(change.get(conflict, {}))
+    if conflict == "not_local":
+        local["notes"] = "GitHub"
+    path = files / (DAY+".json")
+    remote = [cloud]
+    if conflict == "other_leg":
+        remote.append(dict(cloud, origin="LXA", destination="CTU"))
+    raw = json.dumps(remote).encode()
+    path.write_bytes(raw)
+    with get_conn(db) as c:
+        upsert_aircraft_fleet(c, local)
+        upsert_flight_record(c, local)
+        upsert_flight_record(c, dict(local, origin="", destination="", notes="GitHub"))
+        if conflict == "stop":
+            upsert_flight_record(c, dict(local, origin="KGT", destination="LXA"))
+    assert sync._export_local_real_flights_to_cloud_files(30, db, files, automatic=True) == (0, [])
+    assert path.read_bytes() == raw
+
+
 def test_skip_both_directions_only_for_unchanged_files_and_sqlite(snapshots, monkeypatch):
     db, files = snapshots
     publisher = Publisher()
