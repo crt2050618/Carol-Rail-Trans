@@ -109,10 +109,22 @@ def conflicts(a, b):
     return False
 
 
+def keep_radar_times(callsign, registration, pending):
+    """Keep timed airline feeds and mainland aircraft waiting for a leg."""
+    if not isinstance(callsign, str) or not callsign:
+        return False
+    if callsign.startswith(("CSN", "TBA")):
+        return True
+    return bool(pending and isinstance(registration, str) and len(registration) == 6
+                and registration.startswith("B-") and registration.isascii()
+                and registration[2].isdigit() and registration[3:].isalnum())
+
+
 def merge_radar_times(best, other):
     """Keep discrete observations, never interpolate a flight between two fixes."""
     cs = best.get("callsign") or ""
-    if (not cs.startswith(("CSN", "TBA")) or best.get("source") not in RADAR
+    if (not keep_radar_times(cs, best.get("registration"), best.get("status") == PENDING)
+            or best.get("source") not in RADAR
             or other.get("source") not in RADAR or not best.get("registration")
             or not best.get("icao_hex") or not best.get("flight_date")
             or any(best.get(k) != other.get(k) for k in

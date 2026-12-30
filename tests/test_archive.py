@@ -25,6 +25,26 @@ def test_sparse_low_fixes_must_be_bracketed_in_the_same_short_callsign_window():
         assert all(not row["origin"] for row in hits([*points[:2], end, points[3]]))
 
 
+def test_archive_keeps_spaced_named_sightings_for_a_regional_stopover_only():
+    index = a.VrsBulkRouteIndex()
+    index.routes = {"HXA2719": ("CKG", "CIH", "TSN"), "HXA2722": ("CKG", "TSN")}
+    t = 1797724800
+    def hits(cs, tail):
+        data = dict(icao="780001", t="CRJ9", r=tail, timestamp=t,
+                    trace=[[n, 36, 109, 26000, 410, 60, 0, 0, {"flight":cs, "nic":8, "type":"adsb_icao"} if n != 620 else None]
+                           for n in (1, 5, 580, 620, 635, 3600)])
+        for n, flag, nic, mode in ((1000, 1, 9, "adsb_icao"), (1300, 0, 3, "adsb_icao"), (1700, 0, 8, "mlat")):
+            data["trace"].append([n, 36, 109, 26000, 410, 60, flag, 0, {"flight":cs, "nic":nic, "type":mode}])
+        data["trace"].sort()
+        row, = a.trace_hits(data, index.lookup, {"CKG", "TSN"})
+        return row
+    pending = hits("HXA2719", "B-1234")
+    assert pending["status"] == a.PENDING
+    assert pending["radar_times"] == [[t + n, "adsb_lol"] for n in (580, 635, 3600)]
+    assert "radar_times" not in hits("HXA2719", "N12345")
+    assert "radar_times" not in hits("HXA2722", "B-1234")
+
+
 def test_archive_complements_live_timed_sightings_but_never_blends_another_tail():
     index = a.VrsBulkRouteIndex()
     index.routes = {"TBA1234": ("LXA", "XNN", "XIY")}

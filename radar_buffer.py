@@ -135,7 +135,7 @@ def replay(samples, directory, today, current, vrs, airports, cache):
             records = days[day]
             fn = normalize_flight_no(cs)
             key = f"{fn}|{origin}"
-            if key in records and cs.startswith(("CSN", "TBA")):
+            if key in records and (pending or cs.startswith(("CSN", "TBA"))):
                 prior = records[key]
                 sample = dict(callsign=cs, flight_date=day, actual_aircraft=normalize_aircraft_code(ac),
                               registration=reg, icao_hex=hx.upper(), source=source,

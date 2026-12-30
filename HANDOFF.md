@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Keep distinct radar observations for unresolved mainland stopovers
+
+- Cloud sweeps, buffer replay, snapshot merge and historical traces retain earlier timestamps for pending B- mainland registrations with the same date, callsign, transponder, model and registration. Previously only CSN/TBA had that facility. An anonymous response cannot refresh a known aircraft. New archival samples require a named, non-stale, direct ADS-B point (NIC 5+) and are limited to one per five minutes. No position stream is stored.
+- Replaying 266 earlier Dec 30 snapshot changes against b05855c locally preserved 3,752 distinct extra times for 950 pending aircraft/flight identities. 446 had a difference over one hour and 45 were regional aircraft. Approx. 105 KB extra across the day. These are evidence, never inferred legs. Confirmed arrivals, dated airline records or independently verified track segments are still required.
+- 463 pytest, 47 Node tests and the standard-library Pages build (703,973 rows) passed. Regression includes MU2274 with two different aircraft, missing observations between fixes, repeat buffer and Git merge, plus HXA2719 CRJ9 multi-sector evidence.
+
 ## 2026-12-30 — Hangzhou stopover arrivals verified against dated sightings
 
 - Two additional sectors established from the public Hangzhou arrival board and timed, registration-matched ADS-B. GJ8618 LYI–HGH B-8145 landed at 19:38 and MU2274 XIY–HGH B-8648 at 21:27 BJT. No transfer of the earlier MU2274 aircraft across a stop. GJ8668 INC–HGH had already arrived through the automated job.

@@ -21,7 +21,7 @@ import airport_feed
 import global_feed
 import live_segments
 import movement_feed
-from backend.flight_legs import PENDING, EVIDENCE, conflicts, global_counts, merge_radar_times, remember
+from backend.flight_legs import PENDING, EVIDENCE, conflicts, global_counts, keep_radar_times, merge_radar_times, remember
 import radar_buffer
 from backend.services.cloud_git import read_rows
 from backend.aviation_ref import (
@@ -177,7 +177,7 @@ async def run_cloud_collection() -> dict[str, Any]:
 
         different = existing and conflicts(existing, rec)
         same = existing if existing and not different else {}
-        if (same and (same.get("callsign") or "").startswith(("CSN", "TBA"))
+        if (same and keep_radar_times(same.get("callsign"), same.get("registration"), ambiguous)
                 and same.get("registration") and same.get("icao_hex")
                 and not all(rec.get(k) for k in ("registration", "icao_hex", "callsign"))):
             # An anonymous response must not renew the last known tail's time.

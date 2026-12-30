@@ -40,6 +40,50 @@ def page():
             '<script>var unused = \'<div class="timetable_item clearfix">\';</script>')
 
 
+def test_buffer_replay_recovers_one_more_ambiguous_clock_idempotently(tmp_path):
+    from backend.services.providers import VrsBulkRouteIndex
+    from radar_buffer import replay
+
+    idx = VrsBulkRouteIndex(tmp_path)
+    idx.routes["CES2274"] = ("YIN", "XIY", "HGH")
+    current = {"MU2274|": dict(FIX, captured_at=DAY+"T22:50:00+08:00")}
+    stamp = int(datetime.fromisoformat(FIX["captured_at"]).timestamp())
+    sample = (stamp, [["CES2274", "A321", "B-8648", "781087"]], "adsb_fi")
+    for _ in range(2):
+        replay([sample], tmp_path, DAY, current, idx, CODES, {})
+    assert current["MU2274|"]["radar_times"] == [[stamp, "adsb_fi"]]
+    assert len(current) == 1
+
+
+def test_other_mainland_stopovers_retain_discrete_clocks_without_crossing_a_stop():
+    from backend.services.cloud_git import merge_rows
+    from backend.flight_legs import merge_radar_times
+
+    late = dict(FIX, captured_at=DAY+"T22:50:00+08:00")
+    early = dict(FIX, source="adsb_fi", captured_at=DAY+"T18:23:00+08:00")
+    item, _ = h.arrival(page(), "MU2274", NOW, NAMES, Index())
+    def arrivals(row):
+        return list(h.match_radar([item], DAY, [row], Index(), TAILS, NOW + timedelta(hours=2), source=h.SOURCE))
+
+    # A sighting before and one after a flight cannot prove one in between.
+    combined = merge_radar_times(late, early)
+    assert len(combined["radar_times"]) == 1
+    assert not arrivals(combined)
+    assert not arrivals(merge_radar_times(combined, OTHER))
+    resolved, = merge_rows([combined], [FIX])
+    assert merge_rows([FIX], [resolved]) == [resolved]
+    event, = arrivals(resolved)
+    assert event["radar_captured_at"] == FIX["captured_at"]
+    assert event["registration"] == FIX["registration"]
+    for field, value in [("flight_date","2026-12-29"), ("callsign","CES2273"),
+                         ("registration","B-329M"), ("icao_hex","781DA8"),
+                         ("actual_aircraft","A20N"), ("source","demo")]:
+        assert merge_radar_times(combined, dict(FIX, **{field: value})) == combined
+    for fields in [{"status":"observed"}, {"registration":"N12345"}, {"callsign":""}]:
+        row = dict(late, **fields)
+        assert merge_radar_times(row, dict(FIX, **fields)) == row
+
+
 def test_ordered_arrival_and_day():
     item, allowed = h.arrival(page(), "MU2274", NOW, NAMES, Index())
     assert item == ("MU2274", "XIY", "HGH", "", "21:27", True)

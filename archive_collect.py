@@ -4,7 +4,7 @@ import gzip
 import hashlib
 import json
 from backend.flight_dedupe import deduplicate, leg_key
-from backend.flight_legs import PENDING, apply_evidence, distance, mark_unresolved, merge_radar_times
+from backend.flight_legs import PENDING, apply_evidence, distance, keep_radar_times, mark_unresolved, merge_radar_times
 import re
 import subprocess
 import tarfile
@@ -131,13 +131,18 @@ def trace_hits(data, lookup, airports):
         if not (isinstance(p[3], (float, int)) and p[3] > 0 and isinstance(p[4], (float, int)) and p[4] > 60):
             continue
         ts = data["timestamp"] + p[0]
-        if cs.startswith(("CSN", "TBA")) and data.get("r") and len(p) > 8 and isinstance(p[8], dict):
+        path = itinerary(cs) if itinerary else None
+        traced = path and len(path) > 2
+        details = p[8] if len(p) > 8 else None
+        if (isinstance(details, dict) and data.get("r")
+                and (cs.startswith(("CSN", "TBA")) or (
+                    traced and keep_radar_times(cs, data["r"], True)
+                    and details.get("type") == "adsb_icao" and type(details.get("nic")) is int
+                    and details["nic"] >= 5 and type(p[6]) is int and not p[6] & 1))):
             # Save an actual named point per five minutes. One late fix
             # cannot identify the aircraft on an earlier leg of a stopover.
             day = datetime.fromtimestamp(ts, BJT).date()
             samples.setdefault((cs, day), {}).setdefault(int(ts // 300), int(ts))
-        path = itinerary(cs) if itinerary else None
-        traced = path and len(path) > 2
         if traced:
             if not airports.intersection(path):
                 continue
@@ -173,7 +178,7 @@ def trace_hits(data, lookup, airports):
                    flight_date=day.isoformat(), source="adsb_lol", capture_method="archive",
                    status=PENDING, captured_at=when.isoformat(timespec="seconds"))
     for (cs, day, _), row in seen.items():
-        if (cs, day) in samples:
+        if (cs, day) in samples and keep_radar_times(cs, row.get("registration"), row.get("status") == PENDING):
             stamps = sorted(samples[cs, day].values())
             row["radar_times"] = [[stamp, "adsb_lol"] for stamp in stamps
                                   if stamp != int(datetime.fromisoformat(row["captured_at"]).timestamp())]
