@@ -768,7 +768,7 @@
 
       container.querySelector("#legAlerts").append(alertsArea);
       AeroView.mount(container, {
-        fn:d.flight_no, iata:d.airline.iata, icao:d.airline.icao, name:d.airline.name_zh,
+        resetCalendar:record, fn:d.flight_no, iata:d.airline.iata, icao:d.airline.icao, name:d.airline.name_zh,
         legs:d.legs, origin:d.origin.iata, destination:d.destination.iata, from:d.origin.name_zh, to:d.destination.name_zh,
         rows:d.records, days, awaiting:d.awaiting_aircraft, sample:d.sample_days, model:AeroLibrary.model(d.dominant_aircraft),
         ratio:d.dominant_ratio, wb:d.widebody_rate,

@@ -531,7 +531,7 @@
     `;
 
     AeroView.mount(area, {
-      fn:d.flight_no, iata:d.airline_iata, icao:state.bundle.airline_icao?.[d.airline_iata], name:d.airline_name,
+      resetCalendar:record, fn:d.flight_no, iata:d.airline_iata, icao:state.bundle.airline_icao?.[d.airline_iata], name:d.airline_name,
       legs:d.legs, origin:d.origin, destination:d.dest, from:apName(d.origin), to:apName(d.dest),
       rows:d.rows, days, awaiting, sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
       source:"云端记录 · "+d.total+" 条", base:state.authApiBase, publicSnapshot:true

@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Keep the selected aircraft photo when flight data refreshes
+
+- Reproduced the online background refresh switching TV9827 LXA → XIY on Dec 22 from B-32Q0 to the current day. A forced refresh with a real Pages bundle now keeps the date and leg. The shared calendar remembers only navigation state for the current query and resolves aircraft details again from the latest data.
+- Same Dec 20–29 window at 4fd6d33 vs 13e0a8d. Mainland 68,865 → 69,361 (+496), west-to-west 3,946 → 4,045 (+99), all areas 606,201 → 609,222 (+3,021). Original 32 samples preserved, no lost typed leg or changed existing registration. These are incremental observations, not a census of scheduled flights.
+- 333 pytest and 34 Node tests passed. Both zero-build clients use the updated shared script. The Pages build completed on 11 daily files.
+
 ## 2026-12-30 — Concurrent airline receipts, successful v8 replay and batch F
 
 - First successful v8 full replay 66f9479, Dec 20 BJT. Confirmed dated legs 58,867 → 58,964 (+97, including 46 regional and 18 additional directional pairs). No missing published observation, changed registration or missing original key. All 251 F additions are in the actual desktop database. Five selected registrations loaded photos on both desktop flight and aircraft panels.

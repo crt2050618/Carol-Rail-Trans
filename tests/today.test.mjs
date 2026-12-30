@@ -105,6 +105,34 @@ test("default leg favors complete, recent, frequent routes and keeps both airpor
   assert.equal(choose(rows, {origin:"INC", destination:"TFU"}).rows.length, 0);
 });
 
+test("background refresh retains only the chosen flight leg, date and calendar page", () => {
+  const view = {window: {}, HTMLElement: class {}, customElements: {define() {}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {calendarState} = view.window.AeroView;
+  const root = {}, flight = {fn:"TV9827",origin:"LXA",destination:"XIY",days:30};
+  const today = "2026-12-30";
+  const mount = (change = {}, date = today) => calendarState(root, {...flight,...change}, date);
+  const choose = () => Object.assign(mount(),{selected:"2026-12-22",offset:7});
+  choose();
+  const refreshed = mount({rows:[{registration:"B-32Q0"}]});
+  assert.equal(refreshed.selected,"2026-12-22");
+  assert.equal(refreshed.offset,7);
+  assert.equal(refreshed.rows,undefined);
+  assert.equal(calendarState({},flight,today).selected,today);
+  assert.equal(mount({days:7}).selected,today);
+  for (const change of [{resetCalendar:true},{fn:"TV9828"},{origin:"XNN"},{destination:"CGQ"}]) {
+    choose();
+    assert.equal(mount(change).selected,today);
+  }
+  const browsing = mount();
+  browsing.offset = 14;
+  assert.equal(mount().offset,14);
+  assert.equal(mount({},"2026-12-31").selected,"2026-12-31");
+  Object.assign(mount(),{selected:"2026-12-24",offset:0});
+  assert.equal(mount({},"2026-12-31").offset,7);
+  assert.equal(mount({},"2026-12-31").selected,"2026-12-24");
+});
+
 test("confirmed arrivals use the Beijing date window, separate from typed legs", () => {
   const view = {window: {}, HTMLElement: class {}, customElements: {define() {}}};
   vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);

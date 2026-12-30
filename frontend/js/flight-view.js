@@ -91,6 +91,26 @@ window.AeroView = (() => {
     hero.append(head,arrivalList(fn,items,true));
     root.replaceChildren(hero);
   }
+  // Keep only the visible calendar's navigation, never its aircraft data.
+  const calendars = new WeakMap();
+  function calendarState(root, d, today = dayAt(0)) {
+    const scope = d.fn + "|" + legKey(d);
+    const last = calendars.get(root);
+    const next = {scope, today, selected:today, offset:0};
+    if (!d.resetCalendar && last?.scope === scope) {
+      const age = (Date.parse(today) - Date.parse(last.selected)) / 86400000;
+      if (last.selected !== last.today && age >= 0 && age < d.days) {
+        next.selected = last.selected;
+        next.offset = Math.floor(age / 7) * 7;
+      }
+      if (last.today === today && last.offset < d.days &&
+          (last.selected === last.today || next.selected === last.selected)) {
+        next.offset = last.offset;
+      }
+    }
+    calendars.set(root, next);
+    return next;
+  }
   function mount(root, d, onLeg) {
     const hero = root.querySelector(".av-hero");
     const color = airlineColors[d.iata];
@@ -139,7 +159,8 @@ window.AeroView = (() => {
     const strip = el("div","av-strip");
     const title = el("div","av-calendar-head");
     const period = el("strong","");
-    let offset = 0, selected = dayAt(0);
+    const cursor = calendarState(root, d);
+    let {offset, selected} = cursor;
     const prev = control("‹","前七天",()=>{offset+=7; draw();});
     const next = control("›","后七天",()=>{offset-=7; draw();});
     const today = control("今天","回到今天",()=>{offset=0; selected=dayAt(0); draw(); photo();});
@@ -149,10 +170,12 @@ window.AeroView = (() => {
     const timed = new Map(arrivals.filter(item => item[1]===d.origin && item[2]===d.destination)
       .map(item => [item[0],item]));
     function photo() {
+      cursor.selected = selected;
       AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected,timed.get(selected));
     }
     const records = new Map(d.rows.map(r=>[r.flight_date,r]));
     function draw() {
+      cursor.offset = offset;
       prev.disabled = offset+7 >= d.days;
       next.disabled = !offset;
       const start = Math.min(d.days-1,offset+6);
@@ -192,5 +215,5 @@ window.AeroView = (() => {
     draw();
     photo();
   }
-  return {mount,choose,dayAt,leg,legKey,movements,arrivalsOnly};
+  return {mount,choose,dayAt,leg,legKey,movements,arrivalsOnly,calendarState};
 })();
