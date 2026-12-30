@@ -2,7 +2,7 @@
 from backend.aviation_ref import (REASSIGNED_IATA, REGIONAL_TYPES, airframe_correction, flight_identity, get_airline_info,
                                   legacy_operator_label, legacy_radar_number, normalize_flight_no)
 from backend.database import SOURCE_PRIORITY
-from backend.flight_legs import EVIDENCE, PENDING, RADAR, merge_radar_times, remember
+from backend.flight_legs import EVIDENCE, PENDING, RADAR, WESTERN_AIRLINES, merge_radar_times, remember
 
 
 def _legacy(row):
@@ -96,7 +96,9 @@ def deduplicate(rows, day=""):
                                           row.get("source"), row.get("airline_name"))
             if label:
                 row = remember(dict(row, callsign=label[0], airline_name=label[1]), row)
-        if row.get("source") in RADAR or row.get("source") in {"adsb_trace", "airport_ctu", "airport_hak"}:
+        source = row.get("source")
+        if (source in RADAR or source in {"adsb_trace", "airport_ctu", "airport_hak"}
+                or (source in WESTERN_AIRLINES and row.get("model_source") == "tar1090")):
             correction = airframe_correction(row.get("registration"), row.get("icao_hex"),
                                              row.get("actual_aircraft"), row.get("flight_date") or day)
             if correction:

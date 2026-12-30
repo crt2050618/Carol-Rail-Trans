@@ -9,7 +9,7 @@ import pytest
 import movement_feed as m
 import western_feed as w
 from backend.aviation_ref import (REGIONAL_TYPES, flight_identity, flight_no_to_callsign,
-                                  normalize_aircraft_code)
+                                  matching_airframe, normalize_aircraft_code)
 from backend.database import get_conn, init_db, upsert_flight_record
 from backend.flight_dedupe import deduplicate
 from backend.flight_legs import PENDING, apply_evidence, merge_radar_times
@@ -58,6 +58,62 @@ def test_airframe_correction_requires_three_matching_fields_and_retains_original
     proof = w.identify(sc, {}, {"B-30D8": ("A20N","781866")}, NOW)
     assert proof["actual_aircraft"] == "A21N" and proof["model_url"] == corrected["model_url"]
     assert not w.identify(sc, {}, {"B-30D8": ("A20N","781860")}, NOW)
+
+
+@pytest.mark.parametrize("reg,hx,raw,expected", [
+    ("B-32E6", "781F4D", "A319", "A19N"),
+    ("B-32KK", "7821E5", "A319", "A19N"),
+    ("B-32S3", "782443", "A319", "A19N"),
+    ("B-328C", "781D14", "A319", "A19N"),
+    ("B-32MF", "782280", "A319", "A19N"),
+    ("B-323J", "781B77", "A19N", "A319"),
+    ("B-320G", "7819DA", "A19N", "A319"),
+    ("B-HNE", "78016D", "B77W", "B773"),
+])
+def test_documented_variant_conflicts_only_adjust_matching_airframes(reg, hx, raw, expected):
+    row = dict(HIT, registration=reg, icao_hex=hx, actual_aircraft=raw)
+    adjusted, = deduplicate([row])
+    assert adjusted["actual_aircraft"] == expected and adjusted["status"] == PENDING
+    assert adjusted["model_source"] == "airframe_reference" and adjusted["model_url"].startswith("https://")
+    assert adjusted["prior_observations"] == [row]
+    assert deduplicate([adjusted]) == [adjusted]
+    for a, b in [(raw, expected), (expected, raw)]:
+        assert matching_airframe((reg, a), reg, hx, b)
+        assert not matching_airframe((reg, a), reg, "777777", b)
+        assert not matching_airframe(("B-7000", a), reg, hx, b)
+        assert not matching_airframe((reg, "A320"), reg, hx, b)
+    for other in [dict(row, source="manual_import"), dict(row, source="airline_cz", model_source="airline_cz"),
+                  dict(row, registration="B-HNR", icao_hex="780A9C", actual_aircraft="B77W")]:
+        assert deduplicate([other]) == [other]
+
+
+def test_wrong_registry_variant_cannot_override_known_ceo_or_an_explicit_type():
+    leg, = parse("airline_tv", [{"FlightLegInfo": [TV]}], "TV1234")
+    tail = {"B-323J": ("A19N", "781B77")}
+    row = dict(HIT, registration="B-323J", icao_hex="781B77")
+    fixed = w.identify(leg, w.radar_index([row]), tail, NOW)
+    assert fixed["actual_aircraft"] == "A319" and fixed["registration"] == "B-323J"
+    old = dict(fixed, model_source="tar1090", actual_aircraft="A19N")
+    old.pop("model_url")
+    assert deduplicate([old]) == [dict(fixed, prior_observations=[old])]
+    # Matching codes and times do not resolve a contradiction in the
+    # carrier's explicit aircraft variant.
+    assert not w.identify(w.Leg(**dict(vars(leg), model="A319neo")), w.radar_index([row]), tail, NOW)
+
+
+def test_timed_archive_accepts_only_proven_model_discrepancies():
+    from archive_collect import timed_sightings
+    stamp = datetime.fromisoformat(HIT["captured_at"]).timestamp()
+    points = [[0., 35., 99., 22600, 372, 180., 0, 100, dict(type="adsb_icao", nic=8, flight="TBA1234")]]
+    data = dict(r="B-32E6", icao="781F4D", t="A319", timestamp=stamp, trace=points)
+    catalog = {"781F4D": ("B-32E6", "A19N")}
+    hit, = timed_sightings(data, catalog)
+    assert hit["actual_aircraft"] == "A319"  # keep the reported type as evidence
+    leg, = parse("airline_tv", [{"FlightLegInfo": [TV]}], "TV1234")
+    event = w.identify(leg, w.radar_index([hit]), {"B-32E6": ("A19N", "781F4D")}, NOW)
+    assert event["actual_aircraft"] == "A19N"
+    assert not list(timed_sightings(dict(data, t="A320"), catalog))
+    assert not list(timed_sightings(dict(data, r="B-32E7"), catalog))
 
 
 def test_verified_neo_keeps_pending_status_and_matching_observation_time(tmp_path):

@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Verified registration and variant for western actuals
+
+- Added 56 exact registration, Mode S address and reported type corrections. [Tibet / Xizang](https://flyteam.jp/airline/tibet-airlines/aircrafts) includes A319-115 and A319-153N, with four registry errors in the other direction. Also checked [China Southern](https://flyteam.jp/airline/china-southern-airlines/aircrafts/current?filtercode=a319neo&filtertype=model), [Air China](https://flyteam.jp/airline/air-china/aircrafts?filtercode=a319neo&filtertype=model&order=desc&sort=regnumbername), West Air and [Cathay](https://flyteam.jp/airline/cathay-pacific-airways/aircrafts/current?filtercode=777-300&filtertype=model). No prefix substitutions. B-HNR stays B77W. B-8339 remains A320 and conflicting CZ6249 and CZ6250 movements stay unassigned.
+- On the 17:39 BJT input, 431 labels changed across 11 days (216 A319 to A19N, 28 A19N to A319, 187 B77W to B773). Exact original reports remain available and every complete typed key survived. Fourteen additional TV movements matched in-window independent registrations before the final merge check. Keep new assignments separate from these label counts.
+- The desktop processes old days once with checkpoint generation 5. On this PC verified all 59 affected fleet codes and labels after the existing AutoSync task. No changes to special livery, photo, notes, cabin, WiFi or age fields. The 17:56 run succeeded with 11 saved checkpoints. No source credential is required.
+- First remote v8 archive attempt 52724453241 failed inside the collector before publication. The regular live feed continues independently. Validation passed 323 Python tests, 33 Node tests and the standard-library static build.
+
 ## 2026-12-30 — Archive v8, terminal evidence at the edge of receiver coverage
 
 - Keep the existing close low-altitude fix at one airport. On routes of 125 km or more the opposite field may use two independent named climb/descent positions, a unique adjacent airport in the itinerary, height, vertical rate, elapsed time, ground speed vs distance, separation from other fields and the full track checks. At least eight named high-integrity fixes must survive. No extension at both ends, no synthetic actual times, no relaxation on short sectors.

@@ -12,7 +12,7 @@ import re
 
 from backend.aviation_ref import (
     AIRCRAFT_TYPES, ICAO_OPERATORS, REGIONAL_TYPES, SHARED_OPERATORS, airframe_correction,
-    flight_identity, flight_no_to_callsign,
+    flight_identity, flight_no_to_callsign, matching_airframe,
     get_airline_info, normalize_aircraft_code, normalize_flight_no, normalize_registration,
 )
 from backend.flight_legs import distance
@@ -152,9 +152,13 @@ def candidate(ac, index, mainland, aircraft, now):
         return None
     if hit:
         known_reg, known_model = hit
-        if (known_reg and normalize_registration(known_reg) != reg
-                or known_model and normalize_aircraft_code(known_model) not in (model, "UNKNOWN")):
+        known_reg = normalize_registration(known_reg)
+        if known_reg and known_reg != reg:
             return None
+        if known_model:
+            variant = normalize_aircraft_code(known_model)
+            if variant not in (model, "UNKNOWN") and not matching_airframe((known_reg, variant), reg, hx, model):
+                return None
     extra = {}
     correction = airframe_correction(reg, hx, model, observed.date().isoformat())
     if correction:

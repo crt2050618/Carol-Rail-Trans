@@ -6,7 +6,7 @@ import re
 
 from archive_terminal import verified_segments
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_correction, flight_identity, get_airline_info,
-                                  normalize_aircraft_code, normalize_registration)
+                                  matching_airframe, normalize_aircraft_code, normalize_registration)
 from backend.flight_legs import PENDING, RADAR, apply_evidence, distance
 from backend.services.collector import is_china_related
 from global_feed import fits_leg, freighter, operator, plausible_model
@@ -73,7 +73,7 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
     if (not known or not re.fullmatch("[A-F0-9]{6}", hx) or hx in ("000000", "FFFFFF")
             or not reg or reg in ("UNKNOWN", "NONE", "NULL", "NIL")
             or not re.fullmatch("[A-Z0-9]{1,4}-?[A-Z0-9]{2,6}", reg)
-            or model not in AIRCRAFT_TYPES or known != (reg, model)):
+            or model not in AIRCRAFT_TYPES or not matching_airframe(known, reg, hx, model)):
         return
     extra = {}
     if data.get("timestamp"):

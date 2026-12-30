@@ -22,6 +22,7 @@ from backend.aviation_ref import (
     normalize_aircraft_code,
     normalize_flight_no,
     normalize_registration,
+    verified_airframe_variants,
 )
 from backend.config import DB_PATH
 
@@ -299,6 +300,21 @@ def init_db(db_path: Path = DB_PATH) -> None:
             _repair_operator_labels(conn)
             _hold_unverified_cache_routes(conn)
             conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('operators_20261230b',?)", (now_iso(),))
+
+        if not conn.execute("SELECT 1 FROM migration_history WHERE name='fleet_labels_20261230'").fetchone():
+            # Old automatic updates changed the code but retained a stale generated label.
+            # Only repair recognized generated names on independently verified airframes.
+            for reg, hx, reported, variant in verified_airframe_variants():
+                info = get_aircraft_info(variant)
+                old = get_aircraft_info(reported)["name"]
+                conn.execute("""
+                    UPDATE aircraft_fleet SET aircraft_name=?, aircraft_icao=?, is_widebody=?, updated_at=?
+                    WHERE registration=? AND icao_hex=? AND aircraft_icao IN (?,?)
+                      AND aircraft_name IN (?,?,?) AND source NOT IN ('manual_import','ai_vision_import','demo')
+                      AND (aircraft_icao != ? OR aircraft_name != ?)
+                """, (info["name"], variant, int(info["is_widebody"]), now_iso(), reg, hx, reported, variant,
+                      old, info["name"], "空客 A319" if variant in ("A319", "A19N") else old, variant, info["name"]))
+            conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('fleet_labels_20261230',?)", (now_iso(),))
 
 
 def _hold_unverified_cache_routes(conn):
@@ -595,6 +611,11 @@ def upsert_aircraft_fleet(conn: sqlite3.Connection, item: dict[str, Any]) -> Non
     if not reg:
         return
     ac_icao = normalize_aircraft_code(item.get("aircraft_icao")) or "UNKNOWN"
+    name = item.get("aircraft_name")
+    if 1 < SOURCE_PRIORITY.get(item.get("source"), 0) < SOURCE_PRIORITY["manual_import"]:
+        correction = airframe_correction(reg, (item.get("icao_hex") or "").upper(), ac_icao)
+        if correction:
+            ac_icao, name = correction[0], None
     ac_info = get_aircraft_info(ac_icao)
     airline_iata = (item.get("airline_iata") or "").upper()
     airline_name = item.get("airline_name") or (get_airline_info(airline_iata)["name_zh"] if airline_iata else "")
@@ -602,6 +623,12 @@ def upsert_aircraft_fleet(conn: sqlite3.Connection, item: dict[str, Any]) -> Non
 
     existing = conn.execute("SELECT * FROM aircraft_fleet WHERE registration = ?", (reg,)).fetchone()
     if existing:
+        if ac_icao == "UNKNOWN":
+            ac_info = get_aircraft_info(existing["aircraft_icao"])
+        old_name = existing["aircraft_name"]
+        if (ac_icao != "UNKNOWN" and ac_icao != existing["aircraft_icao"]
+                and old_name == get_aircraft_info(existing["aircraft_icao"])["name"]):
+            old_name = ""
         conn.execute(
             """
             UPDATE aircraft_fleet
@@ -614,7 +641,7 @@ def upsert_aircraft_fleet(conn: sqlite3.Connection, item: dict[str, Any]) -> Non
             (
                 item.get("icao_hex") or existing["icao_hex"],
                 ac_icao if ac_icao != "UNKNOWN" else existing["aircraft_icao"],
-                item.get("aircraft_name") or existing["aircraft_name"] or ac_info["name"],
+                name or old_name or ac_info["name"],
                 int(item["is_widebody"]) if item.get("is_widebody") is not None else int(ac_info["is_widebody"]),
                 airline_iata or existing["airline_iata"],
                 airline_name or existing["airline_name"],
@@ -643,7 +670,7 @@ def upsert_aircraft_fleet(conn: sqlite3.Connection, item: dict[str, Any]) -> Non
                 reg,
                 (item.get("icao_hex") or "").upper(),
                 ac_icao,
-                item.get("aircraft_name") or ac_info["name"],
+                name or ac_info["name"],
                 int(item["is_widebody"]) if item.get("is_widebody") is not None else int(ac_info["is_widebody"]),
                 airline_iata,
                 airline_name,

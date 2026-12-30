@@ -190,7 +190,8 @@ def test_existing_operator_db_applies_new_aliases_once_and_retains_ids(tmp_path)
             assert [r[0] for r in conn.execute("SELECT id FROM flight_observations ORDER BY id")] == [1, 2, 3]
             prior, = conn.execute("SELECT prior_json FROM flight_record_history WHERE record_id=1")
             assert json.loads(prior[0])["flight_no"] == "CD401"
-            assert conn.execute("SELECT COUNT(*) FROM migration_history").fetchone()[0] == 1
+            assert conn.execute("SELECT COUNT(*) FROM migration_history "
+                                "WHERE name='operators_20261230b'").fetchone()[0] == 1
 
 
 def test_previous_airline_codes_require_positive_operator_evidence():

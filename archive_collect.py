@@ -18,7 +18,7 @@ from archive_terminal import TerminalIndex
 import western_feed
 from archive_schedule import VERSION, next_day, record_report, select_day
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, extract_airline_iata, flight_identity,
-                                  flight_no_to_callsign, get_airline_info, normalize_aircraft_code,
+                                  flight_no_to_callsign, get_airline_info, matching_airframe, normalize_aircraft_code,
                                   normalize_flight_no, normalize_registration)
 from movement_feed import tail_index
 from backend.services.cloud_git import read_rows, save_rows, write_snapshot
@@ -187,7 +187,7 @@ def timed_sightings(data, aircraft):
     hx = (data.get("icao") or "").upper()
     tail = normalize_registration(data.get("r"))
     model = normalize_aircraft_code(data.get("t"))
-    if (model not in AIRCRAFT_TYPES or not tail.startswith("B-") or aircraft.get(hx) != (tail, model)
+    if (model not in AIRCRAFT_TYPES or not tail.startswith("B-") or not matching_airframe(aircraft.get(hx), tail, hx, model)
             or not re.fullmatch("[0-9A-F]{6}", hx)):
         return
     stamps = {}

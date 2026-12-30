@@ -800,10 +800,81 @@ def normalize_registration(raw: str | None) -> str:
     return s
 
 
+# Airframe registers checked against the Mode S addresses in the local
+# aircraft index. An operator or a registration prefix is never a match.
+_FLEET_TV = "https://flyteam.jp/airline/tibet-airlines/aircrafts"
+_FLEET_CZ = "https://flyteam.jp/airline/china-southern-airlines/aircrafts/current?filtercode=a319neo&filtertype=model"
+_FLEET_CA = ("https://flyteam.jp/airline/air-china/aircrafts"
+             "?filtercode=a319neo&filtertype=model&order=desc&sort=regnumbername")
+_FLEET_CX = ("https://flyteam.jp/airline/cathay-pacific-airways/aircrafts/current"
+             "?filtercode=777-300&filtertype=model")
+
+
 # Corrections require the registration, ICAO24 and the specific conflicting
 # type. A future reassignment or a different reported model is not a match.
 # B-30D8 is also confirmed as A321-271N at flightradar24.com/data/aircraft/b-30d8.
 _AIRFRAME_CORRECTIONS = {
+    ("B-32LD", "782213", "A319"): ("A19N", _FLEET_CA),
+    ("B-32M1", "782259", "A319"): ("A19N", _FLEET_CA),
+    ("B-32NG", "7822DB", "A319"): ("A19N", _FLEET_CA),
+    ("B-32NH", "7822DC", "A319"): ("A19N", _FLEET_CA),
+    ("B-32NJ", "7822DD", "A319"): ("A19N", _FLEET_CA),
+    ("B-32NX", "782318", "A319"): ("A19N", _FLEET_CA),
+    ("B-32QP", "7823AB", "A319"): ("A19N", _FLEET_CA),
+    ("B-32QQ", "7823AC", "A319"): ("A19N", _FLEET_CA),
+    ("B-32S2", "782442", "A319"): ("A19N", _FLEET_CA),
+    ("B-32S3", "782443", "A319"): ("A19N", _FLEET_CA),
+    # 777-367 and 777-31H. B-HNR is a 777-367ER and must stay B77W.
+    ("B-HNE", "78016D", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNF", "78016E", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNG", "78016F", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNH", "780170", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNI", "780171", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNJ", "780172", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNK", "780173", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNM", "7801AF", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNN", "7801B0", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNO", "7801B7", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNP", "7801CC", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNQ", "7801DC", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNS", "78921B", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNU", "78921C", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNV", "789235", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNW", "789236", "B77W"): ("B773", _FLEET_CX),
+    ("B-HNX", "789237", "B77W"): ("B773", _FLEET_CX),
+    ("B-328A", "781D13", "A319"): ("A19N", _FLEET_CZ),
+    ("B-328C", "781D14", "A319"): ("A19N", _FLEET_CZ),
+    ("B-32AU", "781E1E", "A319"): ("A19N", _FLEET_CZ),
+    ("B-32HP", "78213E", "A319"): ("A19N", _FLEET_CZ),
+    ("B-32JJ", "782186", "A319"): ("A19N", _FLEET_CZ),
+    ("B-32JY", "7821B3", "A319"): ("A19N", _FLEET_CZ),
+    ("B-32KX", "782202", "A319"): ("A19N", _FLEET_CZ),
+    ("B-32LM", "782233", "A319"): ("A19N", _FLEET_CZ),
+    ("B-32JM", "78218B", "A319"): ("A19N",
+        "https://www.planespotters.net/airframe/airbus-a319neo-b-32jm-west-air/341pq1"),
+    ("B-32MF", "782280", "A319"): ("A19N",
+        "https://flyteam.jp/registration/B-32MF"),
+    # These four are A319-115. The newer A319-153N records below go the other way.
+    ("B-320F", "7819D9", "A19N"): ("A319", _FLEET_TV),
+    ("B-320G", "7819DA", "A19N"): ("A319", _FLEET_TV),
+    ("B-322D", "781AFF", "A19N"): ("A319", _FLEET_TV),
+    ("B-323J", "781B77", "A19N"): ("A319", _FLEET_TV),
+    ("B-329H", "781D9B", "A319"): ("A19N", _FLEET_TV),
+    ("B-32AJ", "781DFA", "A319"): ("A19N", _FLEET_TV),
+    ("B-32AK", "781DFB", "A319"): ("A19N", _FLEET_TV),
+    ("B-32C0", "781E37", "A319"): ("A19N", _FLEET_TV),
+    ("B-32C1", "781E38", "A319"): ("A19N", _FLEET_TV),
+    ("B-32E6", "781F4D", "A319"): ("A19N", _FLEET_TV),
+    ("B-32E7", "781F4E", "A319"): ("A19N", _FLEET_TV),
+    ("B-32FF", "781FD5", "A319"): ("A19N", _FLEET_TV),
+    ("B-32GJ", "7820AB", "A319"): ("A19N", _FLEET_TV),
+    ("B-32J7", "782162", "A319"): ("A19N", _FLEET_TV),
+    ("B-32J8", "782163", "A319"): ("A19N",
+        "https://www.flightradar24.com/data/aircraft/b-32j8"),
+    ("B-32KJ", "7821E4", "A319"): ("A19N", _FLEET_TV),
+    ("B-32KK", "7821E5", "A319"): ("A19N", _FLEET_TV),
+    ("B-32LJ", "782221", "A319"): ("A19N", _FLEET_TV),
+    ("B-32Q0", "78237D", "A319"): ("A19N", _FLEET_TV),
     ("B-30D8", "781866", "A20N"): (
         "A21N", "https://www.planespotters.net/airframe/airbus-a321neo-b-30d8-sichuan-airlines/rmdl1g"),
     ("B-30EE", "781919", "A20N"): (
@@ -822,3 +893,23 @@ def airframe_correction(registration, icao_hex, reported, flight_date=""):
             and flight_date >= "2026-01-01"):
         return ("BCS3", "https://www.planespotters.net/airframe/airbus-a220-300-c-fhpe-air-canada/e9xxyq")
     return _AIRFRAME_CORRECTIONS.get((registration, icao_hex, reported))
+
+
+def verified_airframe_variants():
+    """Yield only the documented non-temporal corrections for fleet metadata."""
+    for (registration, hx, reported), (variant, _) in _AIRFRAME_CORRECTIONS.items():
+        yield registration, hx, reported, variant
+
+
+def matching_airframe(known, registration, icao_hex, reported):
+    """Compare archive and registry without accepting conflicts between variants."""
+    if not known or not registration or known[0] != registration:
+        return False
+    if known[1] == reported:
+        return True
+    # A specific documented discrepancy may originate on either side.
+    for suspect, confirmed in ((reported, known[1]), (known[1], reported)):
+        reference = airframe_correction(registration, icao_hex, suspect)
+        if reference and reference[0] == confirmed:
+            return True
+    return False

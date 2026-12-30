@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from backend.database import get_conn, init_db, upsert_flight_record
+from backend.database import get_conn, init_db, upsert_aircraft_fleet, upsert_flight_record
 from backend.services import cloud_sync as sync
 from backend.services.cloud_git import SyncError
 
@@ -37,6 +37,58 @@ def snapshots(tmp_path, monkeypatch):
 
 def run(pair, publisher=None):
     return sync._sync_snapshots(*pair, publisher or Publisher(), True, automatic=True)
+
+
+def test_verified_fleet_label_migration_ignores_custom_and_manual_rows(tmp_path):
+    db = tmp_path / "fleet.sqlite"
+    init_db(db)
+    with get_conn(db) as c:
+        c.execute("DELETE FROM migration_history WHERE name='fleet_labels_20261230'")
+        for reg, hx, source, label in [
+            ("B-323J", "781B77", "airline_tv", "空客 A319"),
+            ("B-320F", "7819D9", "manual_import", "空客 A319"),
+            ("B-322D", "781AFF", "adsb_lol", "自定义备注机型"),
+            ("B-320G", "7819DB", "adsb_lol", "空客 A319"),
+        ]:
+            c.execute("""INSERT INTO aircraft_fleet
+                         (registration,icao_hex,aircraft_icao,aircraft_name,livery_name,photo_url,notes,source,updated_at)
+                         VALUES (?,?, 'A19N', ?, 'custom', 'photo','note',?, 'day')""", (reg, hx, label, source))
+    init_db(db)
+    init_db(db)
+    with get_conn(db) as c:
+        rows = {r["registration"]: dict(r) for r in c.execute("SELECT * FROM aircraft_fleet")}
+        assert rows["B-323J"]["aircraft_name"] == "空客 A319ceo"
+        assert rows["B-323J"]["aircraft_icao"] == "A319"
+        assert all(rows[reg]["updated_at"] == "day" for reg in ("B-320F", "B-322D", "B-320G"))
+        upsert_aircraft_fleet(c, dict(registration="B-323J", icao_hex="781B77", aircraft_icao="A19N",
+                                      aircraft_name="空客 A319neo", source="adsb_fi"))
+        r = c.execute("SELECT * FROM aircraft_fleet WHERE registration='B-323J'").fetchone()
+        assert (r["aircraft_icao"], r["aircraft_name"]) == ("A319", "空客 A319ceo")
+        assert (r["livery_name"], r["photo_url"], r["notes"]) == ("custom", "photo", "note")
+
+
+def test_reapply_new_type_references_once_even_if_snapshot_bytes_are_unchanged(snapshots):
+    import hashlib
+    db, files = snapshots
+    data = dict(ROW, flight_date=PREV, flight_no="TV1234", registration="B-323J", icao_hex="781B77",
+                source="airline_tv", model_source="tar1090", actual_aircraft="A19N", status="landed")
+    raw = json.dumps([data]).encode()
+    (files / (PREV + ".json")).write_bytes(raw)
+    with get_conn(db) as c:
+        assert upsert_flight_record(c, data) == "inserted"
+        original_id = c.execute("SELECT id FROM flight_records").fetchone()[0]
+        c.execute("INSERT INTO snapshot_checkpoints VALUES (?,?,1,1)",
+                  (PREV, "4:" + hashlib.sha256(raw).hexdigest()))
+    result = run(snapshots)
+    assert result["updated"] == 1 and not result["cached_days"]
+    with get_conn(db) as c:
+        restored = c.execute("SELECT id, actual_aircraft, registration FROM flight_records WHERE flight_date=?",
+                             (PREV,)).fetchone()
+        assert tuple(restored) == (original_id, "A319", "B-323J")
+        assert json.loads(c.execute("SELECT * FROM flight_record_history").fetchone()[2])["actual_aircraft"] == "A19N"
+        assert c.execute("SELECT aircraft_icao FROM aircraft_fleet WHERE registration='B-323J'").fetchone()[0] == "A319"
+    second = run(snapshots)
+    assert second["cached_days"] == 2 and not second["updated"]
 
 
 def test_skip_both_directions_only_for_unchanged_files_and_sqlite(snapshots, monkeypatch):
