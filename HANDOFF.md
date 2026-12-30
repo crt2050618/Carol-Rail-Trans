@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Tibet Airlines confirmed movements, batch O
+
+- Added 29 confirmed western arrivals across 14 directed sectors on 2026-12-20, 2026-12-28, 2026-12-29. Includes both TV9709 and TV9710 via LJG, TV9883 via BPX, and CTU–LXA in both directions. These trips have actual times but lack an unambiguous independent aircraft match.
+- Checked every new movement in the local and Pages flight results with the actual takeoff and landing times. No unverified aircraft or schedule-only services included. Typed flights and their original IDs were unchanged. The SQLite replica retained 720785 IDs, passed the integrity check and had no changes on repeat sync. 3549 typed control records matched and 650 awaiting-aircraft records matched across both clients.
+
 ## 2026-12-31 — Reconcile verified PC radar fixes with unassigned cloud copies
 
 - Dec 30 FY6896 KUL–JHB and 5Y328 HKG–ANC each had one blank cloud observation plus a route-bearing PC fix. SQLite counted the imported copy as a second leg and suppressed the PC upload. Both local fixes were collected at 20:11 BJT after the desktop position check was deployed.
