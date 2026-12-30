@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Dated western airline reconciliation, batch F
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 251 mainland sectors (105 Sichuan, 73 HNA group, 59 China Southern, 14 Tibet) with 249 registrations. Mainland 69110 → 69361 records, 3554 → 3561 directed pairs. Western pairs 443 → 446 and 43 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
+- Preserved every original observation or its complete prior copy, all existing typed legs and assigned tails. All 681799 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 2650 comparison records matched both the generated site and the backup. 544 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — Protect archive downloads, report the failed step and refresh HET
 
 - The initial v8 run failed inside the Python step, with no publication. No signed-in GitHub CLI is needed for the new diagnostics. Future failure annotations expose only stage, source line, error class and numeric HTTP or OS status. The original cause was not visible on the public page.
