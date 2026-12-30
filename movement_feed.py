@@ -337,6 +337,8 @@ def western_plan(directory, today):
         return [], []
     from itertools import zip_longest
     dates = defaultdict(set)
+    sectors = defaultdict(set)
+    covered = defaultdict(set)
     plateau = set()
     available = set()
     for offset in range(1, 8):
@@ -351,10 +353,18 @@ def western_plan(directory, today):
             for row in rows:
                 fn = row.get("flight_no", "")
                 a, b = row.get("origin"), row.get("destination")
+                if (row.get("flight_date") == day and a in WEST and b in WEST and a != b
+                        and row.get("source") in RADAR | {"adsb_trace", "airline_hna"}
+                        and row.get("status") not in (PENDING, "cancelled", "scheduled")
+                        and row.get("actual_aircraft") not in (None, "", "UNKNOWN")):
+                    name = flight_identity(fn)
+                    if name[:2] in CARRIERS:
+                        covered[name, offset].add((a, b))
                 if (row.get("source") == "airline_hna" and row.get("flight_date") == day
                         and row.get("status") == "landed" and a in WEST and b in WEST
                         and FLIGHT.fullmatch(fn) and fn[:2] in CARRIERS):
                     dates[fn].add(offset)
+                    sectors[fn].add((a, b))
                     if offset <= 3 and (a in PLATEAU or b in PLATEAU):
                         plateau.add(fn)
             available.add(offset)
@@ -372,8 +382,9 @@ def western_plan(directory, today):
     leads = leads[:216]
 
     # One historical lookup per sweep. Distribute attempts over the last six
-    # eligible days and skip dates already confirmed by the airline.
-    gaps = []
+    # eligible days. Leave complete radar-only legs for spare slots. A
+    # different leg on the same number is not coverage of this direction.
+    gaps, rechecks = [], []
     candidates = [fn for fn in (*FOCUS, *leads) if fn in recent]
     if candidates:
         shift = today.toordinal() * 31 % len(candidates)
@@ -382,10 +393,11 @@ def western_plan(directory, today):
         for i, fn in enumerate(candidates):
             age = 2 + (i + turn - today.toordinal()) % 6
             if age in available and age not in dates[fn]:
-                gaps.append([fn, age])
+                queue = rechecks if sectors[fn] <= covered[fn, age] else gaps
+                queue.append([fn, age])
                 if len(gaps) == 144:
                     return leads, gaps
-    return leads, gaps
+    return leads, (gaps + rechecks)[:144]
 
 
 def recent_western_numbers(directory, today):

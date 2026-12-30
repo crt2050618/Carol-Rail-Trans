@@ -437,6 +437,51 @@ def test_history_shares_budget_preserves_core_and_never_fabricates_legs(
     assert yesterday.read_text(encoding="utf8") == "[]"
 
 
+def test_pending_number_only_skips_a_complete_unambiguous_day(tmp_path):
+    directory = tmp_path / "flights"
+    directory.mkdir()
+    index = VrsBulkRouteIndex()
+    index.routes = {"CSC1234": ("KMG", "XIY", "AKU")}
+    rows = [dict(HIT, flight_no="3U1234", callsign="CSC1234")]
+    def pending():
+        return w._open_numbers("airline_3u", directory, DATE, rows, index)
+
+    def save(item):
+        leg, = parse("airline_3u", [item], "3U1234")
+        w.history.store(tmp_path / "movements", [("airline_3u", DATE, "3U1234", [w.receipt(leg)])], NOW)
+
+    assert pending() == ["3U1234"]
+    save(SC)
+    assert pending() == ["3U1234"]
+    following = dict(SC, deptCityCode="XIY", destCityCode="AKU", std="10:30", atd="10:32", ata="13:22")
+    save(following)
+    assert pending() == []
+    save(dict(following, ata="14:12"))
+    assert pending() == ["3U1234"]
+    assert rows[0]["status"] == PENDING
+
+
+@pytest.mark.parametrize("source,carrier,cap,minimum", [
+    ("airline_3u", "3U", 288, 80), ("airline_cz", "CZ", 144, 30)])
+def test_large_pair_pool_cannot_starve_expiring_queries(source, carrier, cap, minimum, tmp_path, monkeypatch):
+    for age in range(1, 8):
+        day = str(NOW.date() - timedelta(days=age))
+        (tmp_path / (day + ".json")).write_text("[]", encoding="utf8")
+    core = w.PRIORITY[source].split()
+    pool = core + ["URC" + a + b + "X" for a in "ABCDEFGHJKLMNOP" for b in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+    gaps = [[carrier + str(i+1000), 7 - i % 6] for i in range(160)]
+    monkeypatch.setattr(w, "historical_gaps", lambda *args: gaps)
+    monkeypatch.setattr(w, "pair_pool", lambda *args: pool)
+    monkeypatch.setattr(w, "unresolved_numbers", lambda *args: [carrier + str(2000+i) for i in range(56)])
+    jobs = w.plan(source, NOW.date(), tmp_path, VrsBulkRouteIndex(), APS)
+    assert len(jobs) == len(set(map(tuple, jobs))) == cap
+    assert all([pair, 1] in jobs for pair in core)
+    assert sum(age > 1 and n.isalpha() for n, age in jobs) >= 18
+    timed = [job for job in jobs if job[0].startswith(carrier) and job[1] > 1]
+    assert len(timed) >= minimum and timed == gaps[:len(timed)]
+    assert gaps[0] in jobs[:16]
+
+
 def test_failed_lookup_retries_and_does_not_pin_airport(monkeypatch, tmp_path):
     async def broken(*args):
         raise ValueError("outage")

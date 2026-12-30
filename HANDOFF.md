@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Dated stopover queues under the existing per-host limits
+
+- The western airport pair pool alone can exceed a daily queue. Keep core and rotating radar-dark airport searches, interleave time-stamped stopovers before their dates expire and preserve order through truncation. A repeat of yesterday's number may be skipped only if each directed leg has an unambiguous actual arrival. HNA prioritizes a missing direction over a fully typed radar day. Existing cursors run to completion and the next Beijing service day builds the new queue. No change to data acceptance or request limits.
+- Offline replay using Dec 23–29 files at 4fd6d33 and 514 separately recovered domestic airline legs in the 18:31 test set. The old queues addressed 227 of them and the new queues 365 (Sichuan 51 → 165, China Southern 19 → 43, HNA 154 and Tibet 3 unchanged). No old hit was lost in this sample. This measures which queries would be scheduled, not additional published flights or a measured network success rate.
+- Public Pages now serves the calendar fix. Tested five registrations at 390 px and 1366 px. Every flight and registration view loaded its real photo. From the Dec 20 replay, N929SW and N657AE also loaded on both clients. N241BA only has the external search link. Dec 21 replay deb8aa9 verified +89 including 37 regional, no raw observation or existing registration lost.
+- 337 pytest and 34 Node tests passed, Python stdlib Pages build passed.
+
 ## 2026-12-30 — Keep the selected aircraft photo when flight data refreshes
 
 - Reproduced the online background refresh switching TV9827 LXA → XIY on Dec 22 from B-32Q0 to the current day. A forced refresh with a real Pages bundle now keeps the date and leg. The shared calendar remembers only navigation state for the current query and resolves aircraft details again from the latest data.

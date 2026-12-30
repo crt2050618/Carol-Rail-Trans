@@ -429,6 +429,23 @@ def historical_gaps(source, days, directory, index, airports):
     return [[number, -negative_age] for _, _, negative_age, number in sorted(leads)]
 
 
+def _open_numbers(source, directory, day, rows, index):
+    """Skip a by-number repeat only when every leg has its own actual arrival."""
+    numbers = unresolved_numbers(source, rows, index)
+    try:
+        _, arrivals = history.read_day(directory.parent / "movements", day)
+    except (OSError, ValueError):
+        return numbers
+    confirmed = {item[:3] for item in history.unambiguous(arrivals)}
+    remaining = []
+    for fn in numbers:
+        route = index.itinerary(flight_no_to_callsign(fn))
+        if (not route or len(route) < 2 or len(set(route)) != len(route)
+                or any((fn, a, b) not in confirmed for a, b in zip(route, route[1:]))):
+            remaining.append(fn)
+    return remaining
+
+
 def plan(source, today, directory, index, airports):
     """Reconstruct the small daily query queue only once. No extra scheduler."""
     days = {age: (today - timedelta(days=age)).isoformat() for age in range(1, 8)}
@@ -466,8 +483,7 @@ def plan(source, today, directory, index, airports):
         return jobs[:144]
     pairs = pair_pool(source, index, airports, today)
     jobs = [[p, 1] for p in pairs] if 1 in days else []
-    # A quarter of the early slots reviews past days, including routes
-    # on which no plane was seen. Prefer yesterday after the first pass.
+    # Reserve dated airport searches even where there was no radar contact.
     history = []
     for i in range(min(36, len(pairs))):
         age = 2 + (today.toordinal() + i) % 6
@@ -478,22 +494,34 @@ def plan(source, today, directory, index, airports):
     gaps = historical_gaps(source, days, directory, index, airports)
     displaced = []
     offset = (today.toordinal() // 6) % 2
-    for i, gap in zip(range(offset, len(history), 2), gaps):
+    for i, _ in zip(range(offset, len(history), 2), gaps):
         displaced.append(history[i])
-        history[i] = gap
+        history[i] = None  # Assign ranked timed leads after slot placement.
+    spacing = 4 if source == "airline_3u" else 2
     for i, job in enumerate(history):
-        jobs.insert(4*i + 3, job)
+        jobs.insert(spacing*i + 3, job)
     if 1 in days:
         rows = json.loads((directory / (days[1] + ".json")).read_bytes())
-        numbers = unresolved_numbers(source, rows, index)
+        numbers = _open_numbers(source, directory, days[1], rows, index)
         # Keep the core route lookups even without a radar hit. One pass
         # by number can separately resolve both sides of an intermediate stop.
-        interval = 5 if source == "airline_3u" else 3
+        interval = 4 if source == "airline_3u" else 3
         for i, fn in enumerate(numbers[:56]):
             jobs.insert((i + 1) * interval - 1, [fn, 1])
+    # The rotating pool may itself exceed a whole day of requests. Appending
+    # timed leads after it used to strand all but 18 until their dates expired.
+    # Retain the core, the dated blind searches and a rotation of unseen pairs.
+    stride = 4 if source == "airline_3u" else 8
+    cap = 288 if source == "airline_3u" else 144
+    for slot, _ in zip(range(16, cap, stride), gaps[len(displaced):]):
+        jobs.insert(slot, None)
+    # Consume in rank order, so the cap or an early stop never skips a
+    # higher-priority dated leg in favour of a lower-ranked one.
+    timed = iter(gaps)
+    jobs = [job if job is not None else next(timed) for job in jobs]
     jobs.extend(displaced)
-    jobs.extend(gaps[len(displaced):])
-    return jobs[:288 if source == "airline_3u" else 144]
+    jobs.extend(timed)
+    return jobs[:cap]
 
 
 def _sightings(directory, legs, extra=()):

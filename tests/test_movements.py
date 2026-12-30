@@ -423,6 +423,21 @@ def test_western_plan_includes_later_carriers_and_skips_confirmed_dates(tmp_path
     assert all(age == 2 for _, age in gaps)
 
 
+def test_western_plan_prioritizes_unseen_direction_over_a_complete_radar_day(tmp_path):
+    yesterday = str(NOW.date() - timedelta(days=1))
+    row = dict(parse(details())[0], origin="HTN", destination="URC", flight_date=yesterday)
+    numbers = [f"GS{n}" for n in range(4000, 4170)]
+    save_rows(tmp_path / f"{yesterday}.json", [dict(row, flight_no=fn) for fn in numbers])
+    seen = [dict(RADAR, flight_no=n, origin="HTN", destination="URC") for n in numbers[:-3]]
+    seen += [dict(RADAR, flight_no=numbers[-3], origin="URC", destination="HTN"),
+             dict(RADAR, flight_no=numbers[-2], origin="HTN", destination="URC", status=PENDING)]
+    save_rows(tmp_path / f"{DAY}.json", seen)
+    _, jobs = m.western_plan(tmp_path, NOW.date())
+    assert len(jobs) == len(set(map(tuple, jobs))) == 144
+    assert {fn for fn, age in jobs[:3] if age == 2} == set(numbers[-3:])
+    assert m.western_plan(tmp_path, NOW.date())[1] == jobs
+
+
 def test_hna_missing_dates_are_queries_only_and_require_same_route(tmp_path):
     for age in [1, 2, 3]:
         day = str(NOW.date() - timedelta(days=age))
