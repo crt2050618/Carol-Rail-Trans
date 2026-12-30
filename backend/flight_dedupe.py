@@ -3,7 +3,8 @@ from backend.aviation_ref import (REASSIGNED_IATA, REGIONAL_TYPES, airframe_corr
                                   flight_identity, get_airline_info,
                                   legacy_operator_label, legacy_radar_number, normalize_flight_no)
 from backend.database import SOURCE_PRIORITY
-from backend.flight_legs import EVIDENCE, PENDING, RADAR, WESTERN_AIRLINES, merge_radar_times, remember
+from backend.flight_legs import (PENDING, RADAR, WESTERN_AIRLINES, merge_radar_times,
+                                  remember, separate_radar_evidence)
 
 
 def _legacy(row):
@@ -64,7 +65,7 @@ def combine(group):
                 if item not in prior:
                     prior.append(item)
             best["prior_observations"] = prior
-        if best.get("source") in EVIDENCE and other.get("source") in RADAR:
+        if separate_radar_evidence(best, other):
             best = remember(best, other)
             continue
         if best.get("status") == PENDING or other.get("status") == PENDING:

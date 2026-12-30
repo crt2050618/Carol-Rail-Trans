@@ -142,6 +142,17 @@ def merge_radar_times(best, other):
     return dict(best, radar_times=[list(pair) for pair in sorted(samples)])
 
 
+def separate_radar_evidence(best, other):
+    """Keep a pair of observed times and its identity intact across merges."""
+    if other.get("source") == "radar_segment":
+        # An overlapping run can independently confirm the same aircraft.
+        # Don't attach its times to a different observation or duplicate an
+        # identical primary just because one copy carries older history.
+        return any(best.get(field) != value for field, value in other.items()
+                   if field != "prior_observations")
+    return best.get("source") in EVIDENCE and other.get("source") in RADAR
+
+
 def remember(best, other):
     """Attach the prior record once. Never nest history on repeated sync or rebase."""
     prior = list(best.get("prior_observations", []))

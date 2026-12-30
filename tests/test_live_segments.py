@@ -113,6 +113,31 @@ def test_revalidate_saved_data_and_recognize_possible_direct_overflight():
     assert not run(600, [fix(600)], state, airports={"AAA", "BBB"})[1]["added"]
 
 
+def test_concurrent_confirmations_keep_both_time_pairs_but_one_result():
+    from backend.flight_dedupe import deduplicate
+    from backend.services.cloud_git import merge_rows
+
+    def confirm(t):
+        _, state = run(t, [fix(t)])
+        rows, _ = run(t + 300, [fix(t + 300)], state)
+        return rows[-1]
+
+    earlier, later = confirm(0), confirm(600)
+    assert earlier["radar_times"] != later["radar_times"]
+    for merge in (merge_rows, deduplicate):
+        row, = merge([earlier, later])
+        assert row == dict(later, prior_observations=[earlier])
+        assert merge([later, earlier]) == [row]
+        assert merge([row, earlier, later, row]) == [row]
+        assert list(visible_rows([pending(), row], DAY)) == [row]
+        # If actual clocks arrive independently, the observation window
+        # stays with its two radar measurements.
+        board = {k: v for k, v in later.items() if k not in ("confirmed_at", "radar_times")}
+        board.update(source="airline_cz", status="landed", arr_time_actual="15:34")
+        resolved, = merge([row, board])
+        assert resolved == dict(board, prior_observations=[earlier, later])
+
+
 def test_raw_position_quality_is_kept_with_the_normalized_hit():
     item = AdsbLolProvider(cloud=True)._normalize_ac(
         {"type": "adsb_icao", "nic": 8, "seen_pos": 1.2, "t": "A20N", "hex": HX, "r": REG}, "adsb_fi")

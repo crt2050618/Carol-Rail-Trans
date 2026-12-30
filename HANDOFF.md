@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Preserve overlapping stopover evidence in publication and sync
+
+- Cloud run bc4c72c independently confirmed HU7897 and UQ3519. UQ3519 HAK → INC overlapped with the five-sweep sample in f2acb36. Recovered the earlier two observations from that commit alongside the later pair. Daily diff is one line, the primary registration B-205T is unchanged, and the 57,291 snapshot records and query keys are unchanged. Git union and application deduplication now preserve distinct time pairs without borrowing fields from other observations.
+- 414 pytest and 37 Node checks passed, including a replay of both merge orders and a subsequent airline upgrade. Stdlib site built. Mobile-width live test showed matching thumbnails on both the flight and registration pages for six domestic aircraft, including B-3381 and B-659Q. D2-TFE linked directly to the credited JetPhotos page.
+- The Dec 20–29 window from 4fd6d33 to dc0e591 gained 828 mainland legs net, 215 western, 4,494 worldwide including 465 regional. 2,054 of 2,661 dated movement receipts had aircraft evidence, up from 1,594 at the same keys. This is a matched sample, not national completeness.
+
 ## 2026-12-30 — Western reconstruction from dated airline movements, batch J
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 51 mainland sectors (25 Sichuan, 20 HNA group, 6 Tibet) with 51 registrations. Mainland 69639 → 69690 records, 3590 → 3591 directed pairs. Western pairs 457 → 458 and 30 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.

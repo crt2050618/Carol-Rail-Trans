@@ -11,7 +11,8 @@ from datetime import date
 from pathlib import Path
 
 from backend.database import SOURCE_PRIORITY
-from backend.flight_legs import EVIDENCE, PENDING, RADAR, conflicts, global_counts, merge_radar_times, remember
+from backend.flight_legs import (EVIDENCE, PENDING, RADAR, conflicts, global_counts,
+                                  merge_radar_times, remember, separate_radar_evidence)
 from backend.services.collector import is_china_related
 
 STATUS = "cloud_data/latest_status.json"
@@ -63,9 +64,9 @@ def merge_rows(*groups):
                         or "global" in (best.get("capture_method"), other.get("capture_method"))):
                     best = remember(best, other)
                 continue
-            if best.get("source") in EVIDENCE and other.get("source") in RADAR:
+            if separate_radar_evidence(best, other):
                 best = remember(best, other)
-                continue  # no model, tail or time inheritance from a guessed route
+                continue  # Never transfer a time or tail between observations.
             best = merge_radar_times(best, other)
             if other.get("prior_observations"):
                 prior = best.get("prior_observations", []).copy()
