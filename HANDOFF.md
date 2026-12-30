@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Dated airline reconciliation including Dec 20 stopovers, batch I
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 71 mainland sectors (36 Sichuan, 22 HNA group, 13 Tibet) with 71 registrations. Mainland 69567 → 69636 records, 3587 → 3588 directed pairs. Western pairs 454 → 455 and 33 newly identified western records before corrections. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
+- On Dec 20, Sichuan recorded B-1822 flying HRB → CGO → KMG 08:06–14:35 on 3U8244 and KMG → CGO → HRB 16:09–22:21 on 3U8243. The same registration and Mode S identity were previously assigned to KMG ⇄ JHG. The 15:23 radar capture is between flights, so rely on the dated airline times, retaining the original radar observations. Net mainland growth was 69 legs and net western growth 31. No other previous keys disappeared. Both clients rejected both false results. All 689261 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 3078 comparison records matched both the generated site and the backup. 587 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — Overnight recovery for service days 8–10
 
 - Sichuan and Tibet use otherwise idle early-morning slots for dated stopovers, with at most 24 and 12 extra lookbacks subtracted from their existing 288 and 144 daily slots. HNA reserves up to 12 rotating slots for older dates. Prefer the existing targeted and core rotations. Keep China Southern at seven days pending older positive responses.
