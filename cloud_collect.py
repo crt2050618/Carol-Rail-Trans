@@ -27,6 +27,7 @@ from backend.aviation_ref import (
     extract_airline_iata,
     flight_no_to_callsign,
     get_airline_info,
+    legacy_radar_number,
     normalize_flight_no,
     normalize_registration,
 )
@@ -432,6 +433,10 @@ async def run_cloud_collection() -> dict[str, Any]:
         if ori and dst:
             routes_matched += 1
         flight_no = rt.get("flight_no") or normalize_flight_no(cs)
+        corrected = legacy_radar_number(flight_no, cs, ac.get("source") or "adsb_lol")
+        if corrected:
+            flight_no = corrected
+            rt = dict(rt, airline_iata=corrected[:2], airline_name=get_airline_info(corrected[:2])["name_zh"])
         st = _merge_record({
             "flight_no": flight_no,
             "callsign": cs,

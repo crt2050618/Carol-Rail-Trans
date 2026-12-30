@@ -151,15 +151,23 @@ class SnapshotGit:
     @contextmanager
     def exclusive(self):
         self.gitdir = Path(self.run("rev-parse", "--absolute-git-dir"))
-        lock = self.gitdir / "aeropattern-sync.lock"
-        try:
-            lock.mkdir()
-        except FileExistsError:
+        # Respect old clients until their directory lock is gone. A kernel
+        # lock on a stable file survives neither process death nor a reboot.
+        # Never unlink the file, or a waiter could lock a different inode.
+        if (self.gitdir / "aeropattern-sync.lock").exists():
             raise SyncError("已有同步任务运行，请稍后重试或检查 .git/aeropattern-sync.lock")
-        try:
+        with (self.gitdir / "aeropattern-sync.guard").open("a+b") as guard:
+            guard.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise SyncError("已有同步任务运行，请稍后重试") from exc
             yield
-        finally:
-            lock.rmdir()
 
     def rebasing(self):
         return any((self.gitdir / name).exists() for name in ("rebase-merge", "rebase-apply"))

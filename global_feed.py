@@ -11,7 +11,8 @@ from math import atan2, cos, degrees, isfinite, radians, sin
 import re
 
 from backend.aviation_ref import (
-    AIRCRAFT_TYPES, ICAO_OPERATORS, REGIONAL_TYPES, flight_identity, flight_no_to_callsign,
+    AIRCRAFT_TYPES, ICAO_OPERATORS, REGIONAL_TYPES, SHARED_OPERATORS, airframe_correction,
+    flight_identity, flight_no_to_callsign,
     get_airline_info, normalize_aircraft_code, normalize_flight_no, normalize_registration,
 )
 from backend.flight_legs import distance
@@ -83,6 +84,8 @@ def operator(cs):
     # Guard reused or conflicting entries in the world airline reference.
     if cs[:3] in ICAO_OPERATORS:
         return cs[:3]
+    if cs[:3] in SHARED_OPERATORS:
+        return SHARED_OPERATORS[cs[:3]]
     prefix = normalize_flight_no(cs[:3] + "1234")
     if (len(prefix) != 6 or prefix[:2].isdigit()
             or flight_no_to_callsign(prefix) != cs[:3] + "1234"):
@@ -122,9 +125,6 @@ def candidate(ac, index, mainland, aircraft, now):
     a, b = route
     if a == b or not on_route(ac, index.positions[a], index.positions[b]):
         return None
-    if not plausible_model(model, ac["alt_baro"], ac["ground_speed"],
-                           distance(index.positions[a], index.positions[b])):
-        return None
     hit = aircraft.get(hx)
     if model in COMMUTER and hit != (reg, model):
         return None
@@ -133,12 +133,20 @@ def candidate(ac, index, mainland, aircraft, now):
         if (known_reg and normalize_registration(known_reg) != reg
                 or known_model and normalize_aircraft_code(known_model) not in (model, "UNKNOWN")):
             return None
+    extra = {}
+    correction = airframe_correction(reg, hx, model, observed.date().isoformat())
+    if correction:
+        extra.update(model_source="airframe_reference", reported_aircraft=model, model_url=correction[1])
+        model = correction[0]
+    if not plausible_model(model, ac["alt_baro"], ac["ground_speed"],
+                           distance(index.positions[a], index.positions[b])):
+        return None
     # Keep suffixes. An operating identifier is not a marketing flight number.
     return dict(flight_no=flight_identity(cs), callsign=cs, airline_iata=airline,
                 airline_name=get_airline_info(airline)["name_zh"], origin=a, destination=b,
                 actual_aircraft=model, registration=reg, icao_hex=hx, source="adsb_lol",
                 status="observed", capture_method="global", flight_date=now.date().isoformat(),
-                captured_at=observed.isoformat(timespec="seconds"))
+                captured_at=observed.isoformat(timespec="seconds"), **extra)
 
 
 def continuing(row, old, index, now):

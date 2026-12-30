@@ -4,7 +4,7 @@ from datetime import date
 
 import global_feed as g
 from backend.aviation_ref import (REGIONAL_TYPES, flight_no_to_callsign, get_aircraft_info,
-                                  legacy_lam_number, normalize_aircraft_code, normalize_flight_no)
+                                  legacy_radar_number, normalize_aircraft_code, normalize_flight_no)
 from backend.database import get_conn, init_db, upsert_flight_record
 from backend.flight_dedupe import deduplicate, leg_key
 from backend.services.collector import is_china_related
@@ -20,7 +20,7 @@ def test_only_proven_mozambique_labels_change_and_survive_merges():
     for number, sign in [("LM301", "LOG301"), ("TM301", "LAM301"), ("9K13", "KAP13"), ("9X12", "FDY12"),
                          ("WST123", "WST123"), ("BHA71", "BHA71"), ("RVP501", "RVP501")]:
         assert flight_no_to_callsign(number) == sign and normalize_flight_no(sign) == number
-    assert legacy_lam_number("LM0301", "LAM301", "adsb_fi") == "TM0301"
+    assert legacy_radar_number("LM0301", "LAM301", "adsb_fi") == "TM0301"
     for extra in [dict(callsign="LOG301"), dict(callsign=None), dict(source="manual_import"),
                   dict(callsign="LAM302"), dict(callsign="LAM301A")]:
         r = dict(OLD, **extra)
@@ -40,6 +40,87 @@ def test_local_passenger_operators_and_distinct_overseas_callsigns():
     for cs in ("BHA954", "SZN404", "CFH24", "CGA321"):
         assert not is_china_related(cs, "")
         assert is_china_related(cs, "", dest="PEK")
+
+
+def test_legacy_operator_needs_evidence_from_matching_radar_number():
+    for old, cs, new in [("V7123", "SNG123", "LT123"), ("GDC71", "GDC71", "CN71"),
+                         ("TTW201", "TTW201", "IT201"), ("CNM52A", "CNM52A", "CA52A"),
+                         ("CCD1122", "CCD1122", "CA1122")]:
+        sample = dict(OLD, flight_no=old, callsign=cs)
+        fixed, = deduplicate([sample])
+        assert fixed["flight_no"] == normalize_flight_no(cs) == new
+        assert fixed["airline_iata"] == new[:2] and fixed["callsign"] == cs
+        assert fixed["prior_observations"] == [sample]
+        assert legacy_radar_number(old, cs + "1", "adsb_lol") == ""
+        assert not legacy_radar_number(old, cs, "manual_import")
+    volotea = dict(OLD, flight_no="V7123", callsign="VOE123")
+    assert deduplicate([volotea]) == [volotea]
+    assert normalize_flight_no("VOE123") == "V7123"
+    assert flight_no_to_callsign("LT123") == "SNG123"
+    for cs in ("KFR812", "YCP812", "LTU812"):
+        assert normalize_flight_no(cs) == cs
+
+
+def test_shared_operator_midnight_and_source_only_changes_survive_replays(tmp_path):
+    early = dict(OLD, flight_no="CA1122", callsign="CCD1122", origin="DLC", destination="PEK",
+                 registration="B-1111", captured_at=DAY+"T00:05:00+08:00")
+    late = dict(early, flight_no="CCD1122", registration="B-2222", captured_at=DAY+"T23:05:00+08:00")
+    for previous in (early, dict(early, source="opensky", registration=late["registration"])):
+        result, = deduplicate([late, previous])
+        assert result["flight_no"] == "CA1122" and result["registration"] == late["registration"]
+        assert previous in result["prior_observations"] and late in result["prior_observations"]
+        assert deduplicate([result, previous, late]) == [result]
+    db = tmp_path/"operators.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        conn.executescript("DROP VIEW flight_observations; CREATE VIEW flight_observations AS SELECT * FROM flight_records;")
+        for row in [early, late, dict(early, flight_no="CA1010", callsign="CCD1010", source="opensky"),
+                    dict(early, flight_no="CCD1010", callsign="CCD1010")]:
+            note = "GitHub 云端 24h 抓拍 ("+row["captured_at"]+")"
+            conn.execute("""INSERT INTO flight_records(flight_no,callsign,flight_date,origin,destination,
+                actual_aircraft,registration,source,created_at,updated_at,notes)
+                VALUES(?, ?, ?, 'DLC','PEK','E190',?,?,'0','0',?)""",
+                         (row["flight_no"], row["callsign"], DAY, row["registration"], row["source"], note))
+    flights = tmp_path/"cloud"
+    flights.mkdir()
+    (flights/(DAY+".json")).write_text(json.dumps([late, early, dict(early, flight_no="CCD1010",
+                                                                    callsign="CCD1010")]), encoding="utf8")
+    for _ in range(2):
+        init_db(db)
+        assert _sync_snapshots(db, flights, automatic=True)["inserted"] == 0
+        with get_conn(db) as conn:
+            assert [r[0] for r in conn.execute("SELECT id FROM flight_records ORDER BY id")] == [1, 2, 3, 4]
+            assert [tuple(r) for r in conn.execute("SELECT id,registration,source FROM flight_observations ORDER BY id")] == [
+                (1, "B-2222", "adsb_lol"), (3, "B-1111", "adsb_lol")]
+            history = {i: json.loads(v) for i, v in conn.execute("SELECT record_id,prior_json FROM flight_record_history")}
+            assert history[1]["registration"] == "B-1111" and history[3]["source"] == "opensky"
+        assert _export_local_real_flights_to_cloud_files(0, db, flights, automatic=True) == (0, [])
+
+
+def test_reassigned_registration_requires_date_hex_and_reported_type():
+    row = dict(OLD, flight_no="AC439", callsign="ACA439", flight_date="2026-12-25", registration="C-FHPE",
+               actual_aircraft="DH3T", icao_hex="C01407", capture_method="archive_regional")
+    corrected, = deduplicate([row])
+    assert corrected["actual_aircraft"] == "BCS3" and corrected["capture_method"] == "archive_global"
+    assert corrected["prior_observations"] == [row] and corrected["model_source"] == "airframe_reference"
+    for change in [dict(flight_date="2015-10-26"), dict(flight_date=None), dict(actual_aircraft="DHC6"),
+                   dict(icao_hex="C01408"), dict(registration="C-FHPD"), dict(source="manual_import")]:
+        unproven = dict(row, **change)
+        assert deduplicate([unproven]) == [unproven]
+
+
+def test_operator_metadata_correction_is_specific_and_reversible():
+    for old, cs, name in (
+        (dict(OLD, source="airport_syx", flight_no="LT1307", callsign="LTU1307",
+              airline_name="Air Lituanica"), "SNG1307", "龙江航空"),
+        (dict(OLD, flight_no="IT3062", callsign="TTW3062",
+              airline_name="Kingfisher Airlines"), "TTW3062", "台湾虎航"),
+    ):
+        fixed, = deduplicate([old])
+        assert fixed["callsign"] == cs and fixed["airline_name"] == name
+        assert fixed["prior_observations"] == [old]
+        manual = dict(old, source="manual_import")
+        assert deduplicate([manual]) == [manual]
 
 
 def test_existing_lam_rows_retain_history_ids_and_do_not_duplicate_on_sync(tmp_path):

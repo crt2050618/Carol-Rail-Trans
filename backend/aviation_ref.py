@@ -13,6 +13,8 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "MU": ("CES", "中国东航", "China Eastern"),
     "CZ": ("CSN", "中国南航", "China Southern"),
     "HU": ("CHH", "海南航空", "Hainan Airlines"),
+    "CN": ("GDC", "大新华航空", "Grand China Air"),
+    "LT": ("SNG", "龙江航空", "Longjiang Airlines"),
     "3U": ("CSC", "四川航空", "Sichuan Airlines"),
     "ZH": ("CSZ", "深圳航空", "Shenzhen Airlines"),
     "MF": ("CXA", "厦门航空", "XiamenAir"),
@@ -61,6 +63,8 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "JX": ("SJX", "星宇航空", "STARLUX"),
     "B7": ("UIA", "立荣航空", "UNI Air"),
     "AE": ("MDA", "华信航空", "Mandarin Airlines"),
+    "IT": ("TTW", "台湾虎航", "Tigerair Taiwan"),
+    "V7": ("VOE", "西班牙沃罗特航空", "Volotea"),
     "SQ": ("SIA", "新加坡航空", "Singapore Airlines"),
     "TR": ("TGW", "酷航", "Scoot"),
     "NH": ("ANA", "全日空", "All Nippon Airways"),
@@ -166,6 +170,15 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
 }
 
 ICAO_TO_IATA_AIRLINE: dict[str, str] = {v[0]: k for k, v in AIRLINES.items()}
+# Dalian and Air China Inner Mongolia carry CA flight numbers. Keep the
+# operator's actual callsign in the record, including where CCA also flew it.
+SHARED_OPERATORS = {"CCD": "CA", "CNM": "CA"}
+ICAO_TO_IATA_AIRLINE.update(SHARED_OPERATORS)
+
+# Obsolete airline pairs in the historical world reference. Only these exact
+# labels with a matching operating callsign can be corrected automatically.
+LEGACY_NUMBERS = {"LAM": "LM", "GDC": "GDC", "SNG": "V7", "TTW": "TTW",
+                  "CCD": "CCD", "CNM": "CNM"}
 
 # Keep the actual operating designator for regional services without a
 # distinct, reliable two-letter identifier. Do not guess a marketing flight.
@@ -554,22 +567,40 @@ def normalize_flight_no(raw: str) -> str:
             return cleaned
         if prefix in ICAO_TO_IATA_AIRLINE:
             return f"{ICAO_TO_IATA_AIRLINE[prefix]}{num}"
+        if prefix in {"YCP", "LTU", "KFR"}:
+            return cleaned
         wa = _load_world_airlines().get("by_icao", {}).get(prefix)
         if wa and wa[0]:
             return f"{wa[0]}{num}"
     return cleaned
 
 
-def legacy_lam_number(number: str, callsign: str, source: str) -> str:
-    """An older table assigned Mozambique's LAM to LM (Loganair). Require the raw callsign."""
-    if (isinstance(number, str) and number.startswith("LM")
-            and isinstance(callsign, str) and callsign.startswith("LAM")
-            and source in ("adsb_lol", "adsb_fi", "airplanes_live", "opensky", "adsb_trace")
-            and re.fullmatch(r"LM\d{1,4}[A-Z]?", number)
-            and re.fullmatch(r"LAM\d{1,4}[A-Z]?", callsign)
-            and number[2:].lstrip("0") == callsign[3:].lstrip("0")):
-        return "TM" + number[2:]
+def legacy_radar_number(number: str, callsign: str, source: str) -> str:
+    """Resolve stale radar labels by positive, same-number operator evidence."""
+    if not isinstance(callsign, str) or not isinstance(number, str):
+        return ""
+    prefix = callsign[:3]
+    old = LEGACY_NUMBERS.get(prefix)
+    if (not old or not number.startswith(old)
+            or source not in ("adsb_lol", "adsb_fi", "airplanes_live", "opensky", "adsb_trace")):
+        return ""
+    n, sign = number[len(old):], callsign[3:]
+    if (re.fullmatch(r"\d{1,4}[A-Z]?", n) and re.fullmatch(r"\d{1,4}[A-Z]?", sign)
+            and n.lstrip("0") == sign.lstrip("0")):
+        return ICAO_TO_IATA_AIRLINE[prefix] + n
     return ""
+
+
+def legacy_operator_label(number, callsign, source, airline_name):
+    """Fix two old display lookups, including SYX's generated callsign."""
+    if not isinstance(number, str) or not re.fullmatch(r"(IT|LT)\d{1,4}[A-Z]?", number):
+        return None
+    if (number.startswith("LT") and source == "airport_syx" and callsign == "LTU"+number[2:]
+            and airline_name == "Air Lituanica"):
+        return "SNG"+number[2:], AIRLINES["LT"][1]
+    if (number.startswith("IT") and source in {"adsb_lol", "adsb_fi", "opensky", "airplanes_live"}
+            and callsign == "TTW"+number[2:] and airline_name == "Kingfisher Airlines"):
+        return callsign, AIRLINES["IT"][1]
 
 
 def flight_identity(raw: str) -> str:
@@ -606,7 +637,7 @@ def extract_airline_iata(flight_no: str) -> str:
     m3 = re.match(r"^([A-Z]{3})\d+[A-Z]?$", norm)
     if m3:
         code3 = m3.group(1)
-        if code3 in ICAO_OPERATORS:
+        if code3 in ICAO_OPERATORS or code3 in {"YCP", "LTU", "KFR"}:
             return code3
         if code3 in ICAO_TO_IATA_AIRLINE:
             return ICAO_TO_IATA_AIRLINE[code3]
@@ -738,6 +769,12 @@ _AIRFRAME_CORRECTIONS = {
 }
 
 
-def airframe_correction(registration, icao_hex, reported):
+def airframe_correction(registration, icao_hex, reported, flight_date=""):
     """Return a verified type and source only for a known registry discrepancy."""
+    # Canada re-used the registration and Mode S code. Never apply the
+    # A220 delivery to historic Otter observations or to undated lookups.
+    if ((registration, icao_hex, reported) == ("C-FHPE", "C01407", "DH3T")
+            and isinstance(flight_date, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", flight_date)
+            and flight_date >= "2026-01-01"):
+        return ("BCS3", "https://www.planespotters.net/airframe/airbus-a220-300-c-fhpe-air-canada/e9xxyq")
     return _AIRFRAME_CORRECTIONS.get((registration, icao_hex, reported))

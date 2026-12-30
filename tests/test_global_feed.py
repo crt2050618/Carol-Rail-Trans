@@ -53,6 +53,16 @@ def test_airborne_only_and_idempotent(index):
     assert match(index, yesterday=[dict(other, origin="CCC")])[0]
 
 
+def test_reissued_airframe_is_checked_before_speed_filter(index):
+    index.routes["ACA439"] = ("AAA", "BBB")
+    plane = dict(FIX, hex="C01407", callsign="ACA439", registration="C-FHPE",
+                 aircraft_icao="DH3T", ground_speed=395, alt_baro=19000)
+    hit = {"C01407": ("C-FHPE", "DH3T")}
+    rows, _ = match(index, [plane], tar=hit)
+    assert [(r["actual_aircraft"], r["reported_aircraft"]) for r in rows] == [("BCS3", "DH3T")]
+    assert not match(index, [plane], tar={"C01407": ("C-FHPD", "DH3T")})[0]
+
+
 def test_ambiguous_calls_signals_and_references(index):
     for different in ({"hex": "A124AB", "registration": "N124AB"},
                       {"callsign": "PDT124", "registration": "N124AB"},

@@ -47,7 +47,7 @@ CN_CALLSIGN_PREFIXES = {
     "LKE", "HBH", "OKA", "EPA", "RLH", "FZA", "YZR", "HXA", "CUH", "QDA",
     "JYH", "CGH", "CJX", "OTC", "CBG", "CGN", "CSS", "CYZ", "CPA", "CRK",
     "HKE", "AMU", "AHK", "HGB", "EVA", "CAL", "SJX", "CGZ",
-    "CKK", "CAO", "GDC", "LHA", "HTK", "NMG", "JOY", "CCD", "CNM",
+    "CKK", "CAO", "GDC", "LHA", "HTK", "NMG", "JOY", "CCD", "CNM", "SNG", "TTW",
 }
 
 CN_AIRPORTS_PRIORITY = {

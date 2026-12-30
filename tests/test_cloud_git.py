@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 from datetime import date, timedelta
 
 import pytest
@@ -148,6 +149,22 @@ def test_no_parallel_sync(repos):
     pc, _ = repos
     with SnapshotGit(pc, "git").exclusive():
         assert "已有同步" in sync(pc)["summary"]
+    assert_clean(pc)
+
+
+def test_sync_lock_released_even_when_process_interrupted(repos):
+    pc, _ = repos
+    child = """import os,sys
+from pathlib import Path
+from backend.services.cloud_git import SnapshotGit
+with SnapshotGit(Path(sys.argv[1]), 'git').exclusive():
+    os._exit(23)
+"""
+    assert subprocess.run([sys.executable, "-c", child, str(pc)], timeout=30).returncode == 23
+    with SnapshotGit(pc, "git").exclusive():
+        with pytest.raises(SyncError, match="已有同步"):
+            with SnapshotGit(pc, "git").exclusive():
+                pytest.fail("lock was not exclusive")
     assert_clean(pc)
 
 

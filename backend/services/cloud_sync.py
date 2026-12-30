@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from backend.flight_dedupe import deduplicate, leg_key
 import re
@@ -158,16 +159,17 @@ async def backfill_local_routes(db_path: Path = DB_PATH) -> dict[str, int]:
     return {"loaded": loaded, "updated": updated}
 
 
-def _export_days(db_path, cutoff_str, automatic):
+def _export_days(db_path, cutoff_str, automatic, skip_days=()):
     """Iterate one service day at a time from a consistent SQLite read."""
     with get_conn(db_path) as conn:
         sql = """
             SELECT f.flight_no, f.callsign, f.airline_iata, f.airline_name, f.flight_date,
-                   f.origin, f.destination, f.actual_aircraft, f.registration, f.source, f.updated_at,
+                   f.origin, f.destination, f.actual_aircraft, f.registration, f.source, f.status, f.updated_at,
                    COALESCE(fl.icao_hex, '') AS icao_hex
             FROM flight_records f
             LEFT JOIN aircraft_fleet fl ON f.registration != '' AND f.registration = fl.registration
             WHERE f.source != 'demo' AND f.status != 'route_pending'
+            AND f.id NOT IN (SELECT record_id FROM flight_alias_duplicates)
         """
         params: list[Any] = []
         if cutoff_str:
@@ -177,6 +179,17 @@ def _export_days(db_path, cutoff_str, automatic):
             sql += """ AND f.source IN ('adsb_lol','adsb_fi','opensky','airplanes_live','airport_tpe')
                        AND f.actual_aircraft NOT IN ('','UNKNOWN') AND f.flight_date <= ?"""
             params.append(date.today().isoformat())
+            if skip_days:
+                # Filter on the date index before joining aircraft_fleet.
+                # A missing snapshot is never in skip_days and must be rebuilt.
+                pending = [r[0] for r in conn.execute(
+                    "SELECT DISTINCT flight_date FROM flight_records WHERE flight_date>=? AND flight_date<=?",
+                    (cutoff_str, params[-1])) if r[0] not in skip_days]
+                if not pending:
+                    return
+                if len(pending) <= 900:
+                    sql += " AND f.flight_date IN (" + ",".join("?" for _ in pending) + ")"
+                    params.extend(pending)
         cursor = conn.execute(sql + " ORDER BY f.flight_date, f.id", params)
         for day, group in groupby(cursor, key=lambda r: (r["flight_date"] or "")[:10]):
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
@@ -187,7 +200,7 @@ def _export_local_real_flights_to_cloud_files(
     retention_days: int,
     db_path: Path = DB_PATH,
     flights_dir: Path = FLIGHTS_DIR,
-    *, automatic=False,
+    *, automatic=False, skip_days=(),
 ) -> tuple[int, list[str]]:
     """Merge local SQLite real flights back into cloud_data/flights/YYYY-MM-DD.json."""
     cutoff_str = (date.today() - timedelta(days=retention_days)).isoformat() if retention_days > 0 else ""
@@ -195,9 +208,11 @@ def _export_local_real_flights_to_cloud_files(
     added_to_cloud = 0
     paths = []
 
-    for d_str, rows in _export_days(db_path, cutoff_str, automatic):
+    for d_str, rows in _export_days(db_path, cutoff_str, automatic, skip_days):
         fpath = flights_dir / f"{d_str}.json"
         existing = read_rows(fpath.read_bytes(), d_str) if fpath.exists() else []
+        if automatic:
+            existing = deduplicate(existing, d_str)
         by_key = {(r["flight_no"], r.get("origin", "")): r for r in existing}
         if len(by_key) != len(existing):
             by_key = {(r["flight_no"], r.get("origin", "")): r for r in merge_rows(existing)}
@@ -247,6 +262,10 @@ def _export_local_real_flights_to_cloud_files(
             }
             if not ex:
                 added_to_cloud += 1
+                # Radar observations have no landing evidence. Keep their
+                # state across a desktop -> snapshot -> desktop round trip.
+                if r["status"] in {"active", "observed"}:
+                    merged["status"] = r["status"]
             combined = merge_rows([ex, merged])[0] if ex else merged
             if not ex or any(combined.get(k) and not ex.get(k) for k in ("destination", "registration", "icao_hex")):
                 by_key[key] = combined
@@ -314,6 +333,9 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
     inserted = 0
     updated = 0
     skipped = 0
+    cached_days = 0
+    already_exported = set()
+    imported = {}
 
     if flights_dir.exists():
         daily_paths = sorted(flights_dir.glob("*.json"))
@@ -321,9 +343,27 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
             for p in daily_paths:
                 if cutoff_str and re.match(r"^\d{4}-\d{2}-\d{2}$", p.stem) and p.stem < cutoff_str:
                     continue
-                rows = deduplicate(read_rows(p.read_bytes(), p.stem), p.stem)
+                raw = p.read_bytes()
                 files_read += 1
                 if automatic:
+                    # Increment this prefix when normalization or eligibility changes.
+                    digest = "2:" + hashlib.sha256(raw).hexdigest()
+                    saved = conn.execute("SELECT row_count,exported FROM snapshot_checkpoints "
+                                         "WHERE flight_date=? AND digest=?", (p.stem, digest)).fetchone()
+                    if saved:
+                        cached_days += 1
+                        skipped += saved[0]
+                        if saved[1]:
+                            already_exported.add(p.stem)
+                        else:
+                            imported[p.stem] = digest
+                        continue
+                rows = deduplicate(read_rows(raw, p.stem), p.stem)
+                del raw
+                if automatic:
+                    # No concurrent write between the local comparison and
+                    # the checkpoint. Parsing and Git never hold this lock.
+                    conn.execute("BEGIN IMMEDIATE")
                     local = {(r[0], r[1]): tuple(r[2:]) for r in conn.execute(
                         "SELECT flight_no,origin,destination,actual_aircraft,registration,source,status,dep_time_actual,arr_time_actual "
                         "FROM flight_records WHERE flight_date=?", (p.stem,))}
@@ -387,14 +427,28 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                         updated += 1
                     else:
                         skipped += 1
+                if automatic:
+                    conn.execute("INSERT OR REPLACE INTO snapshot_checkpoints(flight_date,digest,row_count) "
+                                 "VALUES(?,?,?)", (p.stem, digest, len(rows)))
+                    conn.commit()
+                    imported[p.stem] = digest
+                    del local, aliases, rows
 
     # Optional two-way merge: push local PC real flights back to cloud_data/ -> GitHub Pages updates automatically!
     pushed_added = 0
     if push_git:
         git.check()
         pushed_added, paths = _export_local_real_flights_to_cloud_files(
-            retention_days, db_path=db_path, flights_dir=flights_dir, automatic=automatic)
+            retention_days, db_path=db_path, flights_dir=flights_dir, automatic=automatic,
+            skip_days=already_exported)
         git_pushed = git.publish(paths)
+        if automatic and imported:
+            # Only existing checkpoints can advance. Triggers invalidate
+            # local edits during publication, and rebased files hash anew.
+            with get_conn(db_path) as conn:
+                conn.executemany("UPDATE snapshot_checkpoints SET exported=1 "
+                                 "WHERE flight_date=? AND digest=? AND flight_date<=?",
+                                 [(d, digest, date.today().isoformat()) for d, digest in imported.items()])
         git_message += " 快照已推送。" if git_pushed else " 没有待推送的快照。"
 
     pruned = prune_old_records(retention_days=retention_days, db_path=db_path)
@@ -429,6 +483,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
         "git_pushed": git_pushed,
         "git_message": git_message,
         "files_read": files_read,
+        "cached_days": cached_days,
         "inserted": inserted,
         "updated": updated,
         "pushed_added": pushed_added,

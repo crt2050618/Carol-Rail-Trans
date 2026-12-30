@@ -399,7 +399,8 @@
     if (call && !state.flightNumbers.has(fn)) {
       const aliases = Object.entries(state.bundle?.airline_icao || {}).filter(([iata, icao]) =>
         icao === call[1] && iata.length === 2);
-      if (aliases.length === 1) fn = aliases[0][0] + call[2];
+      const airline = state.bundle?.shared_operators?.[call[1]] || (aliases.length === 1 && aliases[0][0]);
+      if (airline) fn = airline + call[2];
     }
     if (!fn) return;
     if (record) AeroLibrary.remember(fn);

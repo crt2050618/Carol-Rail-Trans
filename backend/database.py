@@ -15,7 +15,9 @@ from backend.aviation_ref import (
     flight_no_to_callsign,
     get_aircraft_info,
     get_airline_info,
-    legacy_lam_number,
+    LEGACY_NUMBERS,
+    legacy_radar_number,
+    legacy_operator_label,
     normalize_aircraft_code,
     normalize_flight_no,
     normalize_registration,
@@ -74,7 +76,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
         view = conn.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name='flight_observations'").fetchone()
         # Replace the previous view atomically. Keep both raw IDs where an
         # old CGZ callsign and its public GY number describe the same leg.
-        migrate = view and ("CGZ" not in view[0] or "LAM" not in view[0])
+        migrate = view and "flight_alias_duplicates" not in view[0]
         conn.executescript(
             ("BEGIN; DROP VIEW flight_observations;" if migrate else "") +
             """
@@ -119,18 +121,18 @@ def init_db(db_path: Path = DB_PATH) -> None:
             -- A pending sighting contributes no invented route or extra count.
             CREATE INDEX IF NOT EXISTS idx_fr_pending ON flight_records(flight_no, flight_date)
                 WHERE status='route_pending';
+            CREATE TABLE IF NOT EXISTS flight_alias_duplicates (
+                record_id INTEGER PRIMARY KEY REFERENCES flight_records(id) ON DELETE CASCADE,
+                canonical_id INTEGER NOT NULL REFERENCES flight_records(id) ON DELETE CASCADE,
+                CHECK(record_id != canonical_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_alias_canonical ON flight_alias_duplicates(canonical_id);
             CREATE VIEW IF NOT EXISTS flight_observations AS
                 SELECT * FROM flight_records f WHERE COALESCE(status, '') != 'route_pending'
+                AND f.id NOT IN (SELECT record_id FROM flight_alias_duplicates)
                 AND NOT (f.flight_no GLOB 'CGZ[0-9]*' AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')
                     AND EXISTS (SELECT 1 FROM flight_records g
                                 WHERE g.flight_no='GY'||substr(f.flight_no,4) AND g.flight_date=f.flight_date
-                                AND g.origin=f.origin AND g.destination=f.destination
-                                AND g.status!='route_pending' AND g.source!='demo'))
-                AND NOT (f.flight_no GLOB 'LM[0-9]*' AND COALESCE(f.callsign,'') GLOB 'LAM[0-9]*'
-                    AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live','adsb_trace')
-                    AND ltrim(substr(f.flight_no,3),'0')=ltrim(substr(f.callsign,4),'0')
-                    AND EXISTS (SELECT 1 FROM flight_records g
-                                WHERE g.flight_no='TM'||substr(f.flight_no,3) AND g.flight_date=f.flight_date
                                 AND g.origin=f.origin AND g.destination=f.destination
                                 AND g.status!='route_pending' AND g.source!='demo'))
                 UNION ALL
@@ -139,6 +141,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                        p.is_widebody,p.registration,p.status,p.dep_time_sched,p.dep_time_actual,
                        p.arr_time_sched,p.arr_time_actual,p.source,p.confidence,p.notes,p.created_at,p.updated_at
                 FROM flight_records p WHERE p.status='route_pending'
+                AND p.id NOT IN (SELECT record_id FROM flight_alias_duplicates)
                 AND NOT EXISTS (SELECT 1 FROM flight_records x WHERE x.flight_no=p.flight_no
                     AND x.flight_date=p.flight_date AND x.source!='demo' AND
                     ((x.status!='route_pending' AND x.origin!='' AND x.destination!='')
@@ -147,6 +150,35 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 record_id INTEGER NOT NULL, saved_at TEXT NOT NULL, prior_json TEXT NOT NULL,
                 UNIQUE(record_id, prior_json)
             );
+
+            -- A checkpoint only certifies the exact input and the local day
+            -- that consumed it. Cover direct SQL, moves and manual imports.
+            CREATE TABLE IF NOT EXISTS snapshot_checkpoints (
+                flight_date TEXT PRIMARY KEY, digest TEXT NOT NULL,
+                row_count INTEGER NOT NULL, exported INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TRIGGER IF NOT EXISTS snapshot_new AFTER INSERT ON flight_records
+            BEGIN
+                DELETE FROM snapshot_checkpoints WHERE flight_date=NEW.flight_date;
+            END;
+            CREATE TRIGGER IF NOT EXISTS snapshot_change AFTER UPDATE ON flight_records
+            BEGIN
+                DELETE FROM snapshot_checkpoints WHERE flight_date IN (OLD.flight_date, NEW.flight_date);
+            END;
+            CREATE TRIGGER IF NOT EXISTS snapshot_remove AFTER DELETE ON flight_records
+            BEGIN
+                DELETE FROM snapshot_checkpoints WHERE flight_date=OLD.flight_date;
+            END;
+            CREATE TRIGGER IF NOT EXISTS snapshot_alias_insert AFTER INSERT ON flight_alias_duplicates
+            BEGIN
+                DELETE FROM snapshot_checkpoints WHERE flight_date=
+                    (SELECT flight_date FROM flight_records WHERE id=NEW.record_id);
+            END;
+            CREATE TRIGGER IF NOT EXISTS snapshot_alias_delete AFTER DELETE ON flight_alias_duplicates
+            BEGIN
+                DELETE FROM snapshot_checkpoints WHERE flight_date=
+                    (SELECT flight_date FROM flight_records WHERE id=OLD.record_id);
+            END;
 
             CREATE TABLE IF NOT EXISTS aircraft_fleet (
                 registration TEXT PRIMARY KEY,
@@ -229,23 +261,73 @@ def init_db(db_path: Path = DB_PATH) -> None:
         )
         if migrate:
             _normalize_cgz(conn)
-            _normalize_lam(conn)
+            _normalize_operators(conn)
+        _repair_operator_labels(conn)
 
 
-def _normalize_lam(conn):
-    """Correct only old Mozambique radar labels. Keep both IDs on a collision."""
+def _repair_operator_labels(conn):
     import json
-    for row in conn.execute("""SELECT * FROM flight_records f WHERE f.flight_no GLOB 'LM[0-9]*'
-            AND f.callsign GLOB 'LAM[0-9]*'
-            AND NOT EXISTS (SELECT 1 FROM flight_records g WHERE g.flight_no='TM'||substr(f.flight_no,3)
-                AND g.flight_date=f.flight_date AND g.origin=f.origin)""").fetchall():
-        fn = legacy_lam_number(row["flight_no"], row["callsign"], row["source"])
-        if not fn:
-            continue
+    for prefix in ("IT", "LT"):
+        rows = conn.execute("""SELECT * FROM flight_records WHERE flight_no GLOB ?
+                AND airline_name IN ('Kingfisher Airlines','Air Lituanica')""", (prefix+"[0-9]*",))
+        for row in rows.fetchall():
+            label = legacy_operator_label(row["flight_no"], row["callsign"], row["source"], row["airline_name"])
+            if label:
+                conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",
+                             (row["id"], now_iso(), json.dumps(dict(row), ensure_ascii=False)))
+                conn.execute("UPDATE flight_records SET callsign=?,airline_name=? WHERE id=?",
+                             (*label, row["id"]))
+
+
+def _normalize_operators(conn):
+    """Atomically re-label known radar aliases, retaining every original database ID."""
+    import json
+    from backend.flight_legs import PENDING, RADAR
+
+    def backup(row):
         conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",
                      (row["id"], now_iso(), json.dumps(dict(row), ensure_ascii=False)))
-        conn.execute("UPDATE flight_records SET flight_no=?,airline_iata='TM',airline_name=? WHERE id=?",
-                     (fn, get_airline_info("TM")["name_zh"], row["id"]))
+
+    def capture(row):
+        # Imported observations store the original timestamp in the cloud note.
+        # Never mistake a local synchronization timestamp for the flight time.
+        note = row["notes"] or ""
+        prefix = "GitHub 云端 24h 抓拍 ("
+        return note[len(prefix):-1] if note.startswith(prefix) and note.endswith(")") else ""
+
+    for label in LEGACY_NUMBERS.values():
+        aliases = conn.execute("SELECT * FROM flight_records WHERE flight_no GLOB ?", (label+"[0-9]*",))
+        for row in aliases.fetchall():
+            fn = legacy_radar_number(row["flight_no"], row["callsign"], row["source"])
+            if not fn:
+                continue
+            target = conn.execute("""SELECT * FROM flight_records WHERE flight_no=?
+                    AND flight_date=? AND origin=?""", (fn, row["flight_date"], row["origin"])).fetchone()
+            name = get_airline_info(fn[:2])["name_zh"]
+            if not target:
+                backup(row)
+                conn.execute("UPDATE flight_records SET flight_no=?,airline_iata=?,airline_name=? WHERE id=?",
+                             (fn, fn[:2], name, row["id"]))
+                continue
+            if (not row["origin"] or not row["destination"] or target["destination"] != row["destination"]
+                    or target["source"] == "demo" or target["status"] == PENDING):
+                continue
+            # Both IDs survive. Retain the previously displayed observation
+            # even if the next import only changes which radar supplied it.
+            if any(row[k] != target[k] for k in ("source", "callsign", "actual_aircraft", "registration")):
+                backup(target)
+            if (target["source"] in RADAR and row["source"] in RADAR and row["status"] != PENDING
+                    and row["registration"] and row["registration"] != target["registration"]
+                    and capture(row) and capture(target)
+                    and (SOURCE_PRIORITY[row["source"]], capture(row))
+                    > (SOURCE_PRIORITY[target["source"]], capture(target))):
+                conn.execute("""UPDATE flight_records SET callsign=?, airline_iata=?, airline_name=?,
+                        actual_aircraft=?, aircraft_subtype=?, is_widebody=?, registration=?,
+                        source=?, confidence=?, status=?, notes=?, updated_at=? WHERE id=?""",
+                        (row["callsign"], fn[:2], name, row["actual_aircraft"], row["aircraft_subtype"],
+                         row["is_widebody"], row["registration"], row["source"], row["confidence"],
+                         row["status"], row["notes"], now_iso(), target["id"]))
+            conn.execute("INSERT OR IGNORE INTO flight_alias_duplicates VALUES (?,?)", (row["id"], target["id"]))
 
 
 def _normalize_cgz(conn):
@@ -282,9 +364,10 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
     airline_info = get_airline_info(airline_iata)
     airline_name = rec.get("airline_name") or airline_info["name_zh"]
     callsign = (rec.get("callsign") or flight_no_to_callsign(flight_no)).upper()
-    corrected = legacy_lam_number(flight_no, callsign, rec.get("source"))
+    corrected = legacy_radar_number(rec.get("flight_no"), callsign, rec.get("source"))
     if corrected:
-        flight_no, airline_iata, airline_name = corrected, "TM", get_airline_info("TM")["name_zh"]
+        flight_no, airline_iata = corrected, corrected[:2]
+        airline_name = get_airline_info(airline_iata)["name_zh"]
     if flight_no.startswith("GY") and callsign.startswith("CGZ"):
         airline_iata, airline_name = "GY", get_airline_info("GY")["name_zh"]
     registration = normalize_registration(rec.get("registration"))
@@ -326,7 +409,7 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
             return "skipped"
         flag_only = (status == PENDING and source in RADAR and existing["source"] in RADAR
                      and destination == existing["destination"] and origin)
-        correction = airframe_correction(registration, rec.get("icao_hex"), existing["actual_aircraft"])
+        correction = airframe_correction(registration, rec.get("icao_hex"), existing["actual_aircraft"], flight_date)
         if (correction and correction[0] == actual_aircraft and registration == existing["registration"]
                 and source == existing["source"] and source in RADAR | {"airport_ctu", "airport_hak", "adsb_trace"}
                 and status == existing["status"] and destination == existing["destination"]):

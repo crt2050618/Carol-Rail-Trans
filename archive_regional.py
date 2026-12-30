@@ -5,7 +5,7 @@ from itertools import combinations
 import re
 
 from archive_terminal import verified_segments
-from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, flight_identity, get_airline_info,
+from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_correction, flight_identity, get_airline_info,
                                   normalize_aircraft_code, normalize_registration)
 from backend.flight_legs import PENDING, apply_evidence, distance
 from backend.services.collector import is_china_related
@@ -71,6 +71,12 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
             or not re.fullmatch("[A-Z0-9]{1,4}-?[A-Z0-9]{2,6}", reg)
             or model not in AIRCRAFT_TYPES or known != (reg, model)):
         return
+    extra = {}
+    if data.get("timestamp"):
+        correction = airframe_correction(reg, hx, model, datetime.fromtimestamp(data["timestamp"], BJT).date().isoformat())
+        if correction:
+            extra.update(model_source="airframe_reference", reported_aircraft=model, model_url=correction[1])
+            model = correction[0]
     domestic = is_china_related("", reg, icao_hex=hx)
     routes, found = {}, {}
 
@@ -91,7 +97,7 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
                    actual_aircraft=model, registration=reg, icao_hex=hx, flight_date=when.date().isoformat(),
                    status="observed", source="adsb_trace" if method == METHODS[0] else "adsb_lol",
                    capture_method=method, captured_at=when.isoformat(timespec="seconds"),
-                   confirmed_at=datetime.fromtimestamp(ts, BJT).isoformat(timespec="seconds"))
+                   confirmed_at=datetime.fromtimestamp(ts, BJT).isoformat(timespec="seconds"), **extra)
         if path and len(path) > 2:
             row["archive_path"] = list(path)
         if terminal:

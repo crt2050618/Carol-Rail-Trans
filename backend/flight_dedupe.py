@@ -1,14 +1,14 @@
 """Shared comparison for daily snapshots, Pages and local cleanup."""
-from backend.aviation_ref import (airframe_correction, flight_identity, get_airline_info,
-                                  legacy_lam_number, normalize_flight_no)
+from backend.aviation_ref import (REGIONAL_TYPES, airframe_correction, flight_identity, get_airline_info,
+                                  legacy_operator_label, legacy_radar_number, normalize_flight_no)
 from backend.database import SOURCE_PRIORITY
 from backend.flight_legs import EVIDENCE, PENDING, RADAR, merge_radar_times, remember
 
 
 def leg_key(row, day=""):
     date = row.get("flight_date") or day
-    number = flight_identity(legacy_lam_number(row.get("flight_no"), row.get("callsign"),
-                                              row.get("source")) or row.get("flight_no"))
+    number = flight_identity(legacy_radar_number(row.get("flight_no"), row.get("callsign"),
+                                                row.get("source")) or row.get("flight_no"))
     origin = (row.get("origin") or "").strip().upper()
     dest = (row.get("destination") or "").strip().upper()
     if date and number and origin and dest:
@@ -36,6 +36,20 @@ def combine(group):
         for record in ordered:
             if record != best:
                 best = remember(best, record)
+    if any(legacy_radar_number(old.get("flight_no"), old.get("callsign"), old.get("source"))
+           for item in ordered for old in item.get("prior_observations", [])):
+        # A second label may have a different tail near midnight. Keep both
+        # observations intact and never borrow its aircraft or timestamps.
+        for item in ordered[1:]:
+            if any(legacy_radar_number(raw.get("flight_no"), raw.get("callsign"), raw.get("source"))
+                   and raw.get("callsign") == item.get("callsign")
+                   and raw.get("captured_at") == item.get("captured_at")
+                   for raw in item.get("prior_observations", [])):
+                for original in item["prior_observations"]:
+                    best = remember(best, original)
+            else:
+                best = remember(best, item)
+        return best
     for other in ordered[1:]:
         if other.get("source") == "demo":
             continue
@@ -71,16 +85,24 @@ def combine(group):
 def deduplicate(rows, day=""):
     groups = {}
     for i, row in enumerate(rows):
-        correct = legacy_lam_number(row.get("flight_no"), row.get("callsign"), row.get("source"))
+        correct = legacy_radar_number(row.get("flight_no"), row.get("callsign"), row.get("source"))
         if correct:
-            row = remember(dict(row, flight_no=correct, airline_iata="TM",
-                                airline_name=get_airline_info("TM")["name_zh"]), row)
+            row = remember(dict(row, flight_no=correct, airline_iata=correct[:2],
+                                airline_name=get_airline_info(correct[:2])["name_zh"]), row)
+        elif (row.get("flight_no") or "").startswith(("IT", "LT")):
+            label = legacy_operator_label(row.get("flight_no"), row.get("callsign"),
+                                          row.get("source"), row.get("airline_name"))
+            if label:
+                row = remember(dict(row, callsign=label[0], airline_name=label[1]), row)
         if row.get("source") in RADAR or row.get("source") in {"adsb_trace", "airport_ctu", "airport_hak"}:
-            correction = airframe_correction(row.get("registration"), row.get("icao_hex"), row.get("actual_aircraft"))
+            correction = airframe_correction(row.get("registration"), row.get("icao_hex"),
+                                             row.get("actual_aircraft"), row.get("flight_date") or day)
             if correction:
                 model, url = correction
                 row = remember(dict(row, actual_aircraft=model, model_source="airframe_reference",
                                     model_url=url), row)
+                if row.get("capture_method") == "archive_regional" and model not in REGIONAL_TYPES:
+                    row["capture_method"] = "archive_global"
         key = leg_key(row, day)
         # A fresh archive can use the IATA spelling while an older radar hit
         # still has the ICAO one. Both address the same SQLite row even when
