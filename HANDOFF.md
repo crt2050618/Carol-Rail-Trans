@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Dated western airline reconciliation, batch M
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 64 mainland sectors (25 Sichuan, 39 HNA group) with 64 registrations. Mainland 69881 → 69945 records, 3600 → 3600 directed pairs. Western pairs 465 → 465 and 22 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
+- Preserved every original observation or its complete prior copy, all existing typed legs and assigned tails. All 701153 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 3407 comparison records matched both the generated site and the backup. 616 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — Faster first flight when the worldwide history is large
 
 - A public mobile test on a constrained network hit the previous 30-second full-index timeout. The optional start.json manifest now points to the same verified flight groups plus SHA-256 checked score groups. A separate complete ratings.json accompanies the background day sync. Only verified full snapshots can update offline storage. No new scores are computed in JavaScript. Existing index.json, bundle.json, day hashes, user data and installed clients remain supported.
