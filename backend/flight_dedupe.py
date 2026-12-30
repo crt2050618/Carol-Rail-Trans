@@ -107,7 +107,7 @@ def deduplicate(rows, day=""):
             if label:
                 row = remember(dict(row, callsign=label[0], airline_name=label[1]), row)
         source = row.get("source")
-        if (source in RADAR or source in {"adsb_trace", "airport_ctu", "airport_hak", "airport_xmn", "radar_segment"}
+        if (source in RADAR or source in {"adsb_trace", "airport_ctu", "airport_hak", "airport_xmn", "airport_hgh", "radar_segment"}
                 or (source in WESTERN_AIRLINES and row.get("model_source") == "tar1090")):
             correction = airframe_correction(row.get("registration"), row.get("icao_hex"),
                                              row.get("actual_aircraft"), row.get("flight_date") or day)

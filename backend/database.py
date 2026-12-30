@@ -41,6 +41,7 @@ SOURCE_PRIORITY: dict[str, float] = {
     "airport_ctu": 3.2,
     "airport_hak": 3.2,
     "airport_xmn": 3.2,
+    "airport_hgh": 3.2,
     "verified_history": 3.25,
     "adsb_trace": 3.3,
     "airport_syx": 3.35,
@@ -499,7 +500,7 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
         # An independent type correction can coexist with a higher-priority
         # local radar source. Require the same aircraft, call and directed leg.
         same_observation = (source == existing["source"] and status == existing["status"]
-                            and source in RADAR | {"airport_ctu", "airport_hak", "airport_xmn", "adsb_trace", "radar_segment"})
+                            and source in RADAR | {"airport_ctu", "airport_hak", "airport_xmn", "airport_hgh", "adsb_trace", "radar_segment"})
         radar_pair = (source in RADAR and existing["source"] in RADAR and origin and destination
                       and existing["callsign"] and existing["callsign"] == rec.get("callsign")
                       and (status == PENDING) == (existing["status"] == PENDING))

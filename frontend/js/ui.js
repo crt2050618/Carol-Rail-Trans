@@ -35,6 +35,7 @@ window.AeroUI = (() => {
       airport_syx: ["三亚凤凰机场", "badge-real"],
       airport_hak: ["海口美兰机场与雷达", "badge-real"],
       airport_xmn: ["厦门高崎机场与雷达", "badge-real"],
+      airport_hgh: ["杭州萧山机场与雷达", "badge-real"],
       airport_hyn: ["台州机场", "badge-real"],
       adsb_trace: ["归档轨迹", "badge-real"],
       radar_segment: ["雷达连续观测", "badge-real"],

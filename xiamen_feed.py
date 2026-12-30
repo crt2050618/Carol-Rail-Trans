@@ -119,7 +119,7 @@ def movements(entries, direction, stamp, names, airports, index):
     return sorted(result)
 
 
-def match(items, day, rows, index, tails, now):
+def match(items, day, rows, index, tails, now, *, source=SOURCE):
     """Do not carry a registration through a stop. Validate the exact observed time and airframe."""
     history = radar_index(rows)
     matches = defaultdict(dict)
@@ -157,7 +157,7 @@ def match(items, day, rows, index, tails, now):
             times.update(dep_date_actual=day, dep_time_actual=off)
         if end:
             times.update(arr_date_actual=day, arr_time_actual=on)
-        row = observed(fn, day, a, b, hit["actual_aircraft"], SOURCE, now, reg, hit["icao_hex"],
+        row = observed(fn, day, a, b, hit["actual_aircraft"], source, now, reg, hit["icao_hex"],
                        model_source=hit["source"], radar_captured_at=hit["captured_at"],
                        status="landed" if end else "departed", **times)
         matches[(flight_identity(fn), a)][(b, off, on, reg)] = row

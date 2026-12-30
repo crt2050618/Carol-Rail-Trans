@@ -12,6 +12,7 @@ import re
 import httpx
 import haikou_feed
 import xiamen_feed
+import hangzhou_feed
 import sanya_feed
 import western_feed
 from western_feed import PLATEAU, WEST
@@ -733,7 +734,7 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
             state["overnight"] = dict(state["overnight"])
         if name in ("airline_3u", "airline_cz", "airline_tv"):
             state.update(matched=0, awaiting=0)
-        if name in ("airport_ctu", haikou_feed.SOURCE, xiamen_feed.SOURCE):
+        if name in ("airport_ctu", haikou_feed.SOURCE, xiamen_feed.SOURCE, hangzhou_feed.SOURCE):
             state["matched"] = 0
         stats[name] = state
         if state.get("retry_at", "") > now.isoformat():
@@ -778,8 +779,13 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
     async def xiamen(client, state):
         await xiamen_feed.collect(client, state, now, names, airports, index, tails, directory, events)
 
+    async def hangzhou(client, state):
+        await hangzhou_feed.collect(client, state, now, names, airports, index, tails, directory, events)
+
     if airports:
         extra = [run(xiamen_feed.SOURCE, xiamen)] if "XMN" in airports and directory else []
+        if "HGH" in airports and directory:
+            extra.append(run(hangzhou_feed.SOURCE, hangzhou))
         await asyncio.gather(*extra, run("airline_hna", airline), run("airport_hyn", taizhou),
                              run(sanya_feed.SOURCE, sanya),
                              run(haikou_feed.SOURCE, haikou),

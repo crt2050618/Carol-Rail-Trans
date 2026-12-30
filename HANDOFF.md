@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Hangzhou Xiaoshan actual arrivals and archive v10 first day
+
+- The [HGH public arrivals board](https://www.hzairport.com/flight/arrive.html) provides a dated actual landing time, aircraft family, carrier and ordered stopover. One public number lookup per eligible sweep, restricted to unresolved domestic radar observations with an independently indexed airframe. Western and regional connections are first. Retry an unconfirmed item after one hour within the same day. The normal per-provider backoff still applies.
+- Require a unique arrival with today's date, the same operating number, carrier, aircraft family, ordered three-airport itinerary and a single matching radar registration and hex during the last-leg window. Only the final leg is eligible. The local and Pages clients both show the source. Public samples on Dec 30 confirmed MU2274 XIY–HGH (B-8648) and GJ8618 LYI–HGH (B-8145). GJ8658 had only an earlier sighting, NS3338 fell outside the time window, and schedules were excluded. The first MU2274 sighting had a different tail, retained separately.
+- [Archive run 52761789825](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52761789825) added 2,217 complete sectors for Dec 20, including 390 regional aircraft sectors, with zero previous identifiers, tails or observations lost. Four Tibet Airlines receipts were resolved, including TV6047 XIY–ZAT and TV9964 XIY–LXA. With batch L and commit 1316f79, the public website and local SQLite agreed on all 616,134 typed legs for Dec 20–29 and all 32 reference registrations. Coverage remains observational.
+- 458 Python tests and 40 JavaScript tests passed. A standard-library-only build produced 696,937 rows across 11 days.
+
 ## 2026-12-30 — Dated western airline reconciliation and legacy radar labels, batch L
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 79 mainland sectors (40 Sichuan, 39 HNA group) with 79 registrations. Mainland 69790 → 69869 records, 3598 → 3599 directed pairs. Western pairs 463 → 464 and 22 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
