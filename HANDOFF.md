@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Western flights and Dec 20 UTC trace review, batch P
+
+- Verified both public ADSB.lol archive parts (3,541,895,680 bytes). Reviewed a local sample of 3,266 Chinese and 1,375 other aircraft traces. The partial pass did not advance the scheduled archive watermark. Added 214 legs on Dec 20–21 BJT including GJ8657 ENH–XIY and 42 regional aircraft legs.
+- Six more legs for CZ6249/6250 were confirmed in time with B-8339 on Dec 26 and B-8847 on Dec 29. The combined 220 additions all have registrations, including seven mainland and three west-to-west. The original raw observations and aircraft labels were retained. An independent scan found no earlier flight on the same aircraft in any proposed archive time interval.
+- Added 35 more confirmed Tibet Airlines movements, all west-to-west across ten directions. They have no independent aircraft identity and stay out of aircraft statistics. Dates, airports and times agree on both clients.
+- Comparing the staged snapshots to HEAD found no lost keys and no changes of known registration or model. All 726,171 SQLite IDs survived, integrity passed, and repeat sync wrote zero. All 220 additions, 2,228 typed checks and 678 pending movements matched on both clients.
+
 ## 2026-12-31 — Separate the CZ A320NEO board label from a verified variant
 
 - Found seven timed A320 observations across CZ6249/6250 at Xi'an on Dec 26 and 29 where the carrier response said A320NEO. Both [B-8339](https://www.planespotters.net/airframe/airbus-a320-200-b-8339-china-southern-airlines/epw664) and [B-8847](https://www.planespotters.net/airframe/airbus-a320-200-b-8847-china-southern-airlines/egz2md) are A320-214s.
