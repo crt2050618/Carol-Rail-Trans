@@ -664,14 +664,16 @@ def list_popular_routes(include_demo: bool = True, db_path: Path = DB_PATH) -> l
 
 def list_special_liveries(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     with get_conn(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT fl.*,
-                   (SELECT COUNT(*) FROM flight_observations fr WHERE fr.registration = fl.registration) AS record_count,
-                   (SELECT MAX(flight_date) FROM flight_observations fr WHERE fr.registration = fl.registration) AS last_flight_date
-            FROM aircraft_fleet fl
-            WHERE fl.is_special_livery = 1
-            ORDER BY fl.aircraft_icao, fl.registration
-            """
-        ).fetchall()
-    return [dict(r) for r in rows]
+        # A correlated subquery on the UNION view can scan the entire fleet
+        # twice per livery. Bound values use idx_fr_reg_date on both branches.
+        conn.execute("BEGIN")
+        fleet = [dict(row) for row in conn.execute(
+            "SELECT * FROM aircraft_fleet WHERE is_special_livery=1 ORDER BY aircraft_icao,registration"
+        )]
+        for item in fleet:
+            count, last = conn.execute(
+                "SELECT COUNT(*),MAX(flight_date) FROM flight_observations WHERE registration=?",
+                (item["registration"],),
+            ).fetchone()
+            item.update(record_count=count, last_flight_date=last)
+    return fleet

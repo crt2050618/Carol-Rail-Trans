@@ -109,6 +109,24 @@ def test_db_seed_priority_and_analytics(tmp_path: Path):
     assert stats["real_records"] == 1
 
 
+def test_livery_stats_count_only_visible_flights_and_keep_empty_aircraft(tmp_path: Path):
+    from backend.services.analytics import list_special_liveries
+    db = tmp_path / "liveries.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        conn.executemany("""INSERT INTO aircraft_fleet
+            (registration,aircraft_icao,is_special_livery,updated_at) VALUES (?, ?, ?, '0')""",
+            [("B-1234", "B738", 1), ("B-5678", "A319", 1), ("B-9999", "A320", 0)])
+        sample = dict(flight_no="CA1234", callsign="CCA1234", flight_date="2026-12-28",
+                      registration="B-1234", actual_aircraft="B738", source="adsb_lol")
+        upsert_flight_record(conn, dict(sample, origin="PEK", destination="XIY"))
+        upsert_flight_record(conn, dict(sample, origin="", destination="", status="route_pending"))
+        upsert_flight_record(conn, dict(sample, flight_date="2026-12-29", origin="XIY", destination="URC"))
+    rows = list_special_liveries(db)
+    assert [(r["registration"], r["record_count"], r["last_flight_date"]) for r in rows] == [
+        ("B-5678", 0, None), ("B-1234", 2, "2026-12-29")]
+
+
 def test_smart_text_and_csv_importer(tmp_path: Path):
     db_file = tmp_path / "imp.db"
     init_db(db_file)

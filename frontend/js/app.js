@@ -30,12 +30,6 @@
     await loadAuthStatus();
     setInterval(refreshAfterSync, 60000);
     document.addEventListener("visibilitychange", refreshAfterSync);
-    const [flightsData] = await Promise.all([
-      loadPopularFlights(),
-      loadPopularRoutes(),
-      loadSpecialLiveries(),
-      loadWatchlist(),
-    ]);
     const params = new URLSearchParams(location.search);
     const initial = (params.get("flight") || "").toUpperCase();
     const selected = !state.currentFlight && /^[A-Z0-9]{2,12}$/.test(initial) ? initial : "";
@@ -43,9 +37,20 @@
     const destination = (params.get("to") || "").toUpperCase();
     const leg = selected && /^[A-Z]{3}$/.test(origin) && /^[A-Z]{3}$/.test(destination)
       ? {origin, destination} : null;
-    const firstFlight = state.currentFlight || selected || AeroLibrary.latest() || flightsData?.flights?.[0]?.flight_no || "";
+    const preferred = state.currentFlight || selected || AeroLibrary.latest();
+    // Start the selected flight before the secondary panels. Only request
+    // the popularity ranking when it is needed for the initial suggestion.
+    const [flightsData] = await Promise.all([
+      preferred || queryVersion ? null : loadPopularFlights(),
+      preferred && !queryVersion ? searchFlight(preferred, false, leg) : null,
+      loadPopularRoutes(),
+      loadSpecialLiveries(),
+      loadWatchlist(),
+    ]);
+    if (queryVersion) return;
+    const firstFlight = flightsData?.flights?.[0]?.flight_no;
     if (firstFlight) {
-      await searchFlight(firstFlight, false, leg);
+      await searchFlight(firstFlight, false);
     } else {
       document.getElementById("flightResultContainer").innerHTML = `
         <div class="card empty-state">

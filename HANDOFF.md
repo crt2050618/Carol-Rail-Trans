@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Desktop startup and post-sync audit
+
+- 45c192c and automatic sync 9b975e2 verified. At 17:30 BJT the public site and desktop had exactly the same 653,663 complete typed sectors including all 608,852 on the ten closed dates. Confirmed on both clients: all 32 reference samples, 766 new domestic and 349,503 archive additions.
+- Improved desktop startup by fetching the selected flight immediately and binding registration values when reading through flight_observations. Avoid computing the full popularity list if a selection or saved flight is available. On a 680,090-row copy the livery lookup took 0.0055 s vs 5.9453 s, with exact equality on all 12 aircraft and 232 appearances. The real desktop server returned HTTP 200. With six identical dated searches the first selection appeared after 2 s vs 12 s, and the sixth after 25 s vs 82 s. All 12 photo checks passed on desktop and mobile. Network timings vary.
+- Passed 297 Python and 33 Node tests, JS syntax validation and the standard-library Pages build.
+
 ## 2026-12-30 — Align radar, archive and desktop observations
 
 - de6eaf2 was published. The 17:14 BJT public snapshot and desktop agreed on all 766 verified domestic additions, 2,363 comparison records, the 32 reference samples and the then-current 348,370 archive additions. The next replay b29763b9 recovered 1,133 additional dated sectors on Dec 21 including 11 mainland and 122 regional. A new browser check covered C909s B-91A1 and B-656X, PN6444, UQ2595, GS7519 and TV9890, with photos in both the flight and registration views.
