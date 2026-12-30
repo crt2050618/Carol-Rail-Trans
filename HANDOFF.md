@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Verified release checkpoint (BJT 04:00)
+
+- On 9064a77 the complete suite passed with 522 Python tests and 52 JavaScript tests. The test client reports a Starlette deprecation warning. The stdlib Pages build and headless Chrome checks passed. Retain the zero-build frontend.
+- Compared all 12 published day files by SHA-256 at the Pages revision generated 03:52:25 BJT. At 04:00 BJT the site and computer matched on all 711,918 complete, typed flight legs for Dec 20–30, all 749 pending mainland movements for Dec 20–29 and all 85 additional airline receipts (12 typed, 73 pending). All 27 B-32SK rows were corrected on the computer with 27 historical copies, six route flags intact and all 21 complete public records reporting A20N. The 750,525 original database row IDs in the final rehearsal remained present. Later same-day totals will change.
+- Coverage files are local under the ignored data/reports directory. The offline western_review_20261231.html includes 370 new western legs, 683 confirmed western movements awaiting a type and 13 withdrawn western labels. Filtering, pagination, CSV export and both themes were tested at 320, 390 and 1270 px across the three runs. No report, cache, local database or credential belongs in Git.
+- Resume with the 353 CZ and 330 TV unresolved actual movements. Several repeats are TV9881 LXA–CTU, TV9917 LXA–MIG and CZ6824 YIN–URC. Do not infer a model or registration from another leg or a timetable. Keep the existing bounded cloud jobs active. The manual city-pair run has exited. Further confirmed thumbnails for N495SA, N150KJ and N241BA remain open. A scheduled task can lag or retry, so use the last successful snapshot time when reporting freshness.
+
 ## 2026-12-31 — Keep route review independent of aircraft identity
 
 - Revision 9 updated 22 of the 27 documented B-32SK observations in the PC database. The other five shared an existing pending route flag. Revision 10 lets a dated correction update only the aircraft fields when the previous radar row, exact endpoints, complete callsign, date and registration all agree with the verified assignment. It cannot confirm a route, change a registration or promote a different flight. Keep the 10: checkpoint prefix when replaying existing daily snapshots.
