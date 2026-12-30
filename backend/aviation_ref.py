@@ -1003,6 +1003,10 @@ _AIRFRAME_CORRECTIONS = {
 # Apply only to dated commercial radar observations matching the entire old
 # tuple and the operator, never to historical aircraft pages or airline data.
 _DATED_TRANSPONDERS = {
+    # Spring Airlines MSN 13306, Airbus A320-251N. A stale radio database
+    # labels the same registration PA27 on several independent feeds.
+    "782472": ("CQH", "B-32SK", "PA27", "B-32SK", "A20N",
+               "https://www.planespotters.net/airframe/airbus-a320neo-b-32sk-spring-airlines/38ojxz"),
     "899145": ("SJX", "B-17010", "AT76", "B-58555", "A35K",
                "https://www.planespotters.net/airframe/airbus-a350-1000-b-58555-starlux-airlines/e5zjnx"),
     "89913F": ("EVA", "B-15237", "DH8C", "B-17889", "B789",

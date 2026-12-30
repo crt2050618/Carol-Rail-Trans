@@ -138,8 +138,10 @@ class SnapshotGit:
         # snapshots. Allow progress on a slow link, but stop a stalled HTTP
         # transfer before the Windows task reaches its nine-minute limit.
         timeout = 60
-        if args[0] in ("fetch", "clone"):
-            timeout = 360
+        if args[0] in ("fetch", "clone", "pull"):
+            # A pull performs another fetch before the rebase. Give it time
+            # to update large daily files even on a busy Windows machine.
+            timeout = 150 if args[0] == "pull" else 360
             env.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "256")
             env.setdefault("GIT_HTTP_LOW_SPEED_TIME", "50")
         try:

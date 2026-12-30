@@ -17,6 +17,7 @@ RAW = dict(flight_date=DAY, flight_no="BR004", origin="TPE", destination="SFO",
 
 
 @pytest.mark.parametrize("cs,fn,hx,tail,model,new,confirmed", [
+    ("CQH7137", "9C7137", "782472", "B-32SK", "PA27", "B-32SK", "A20N"),
     ("EVA004", "BR004", "89913F", "B-15237", "DH8C", "B-17889", "B789"),
     ("SJX012", "JX12", "899145", "B-17010", "AT76", "B-58555", "A35K"),
     ("POE514", "PD514", "C0616E", "C-GKXH", "DH8D", "C-GKXH", "E295"),
@@ -46,20 +47,25 @@ def test_do_not_apply_to_other_dates_sources_aircraft_or_calls():
     assert dated_airframe(RAW, "2026-12-27") is RAW
 
 
-def test_older_snapshot_replayed_without_changing_source_bytes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("record,expected", [
+    (RAW, ("B-17889", "B789", 1)),
+    (dict(RAW, flight_no="9C7137", callsign="CQH7137", origin="CGO", destination="YIN",
+          icao_hex="782472", registration="B-32SK", actual_aircraft="PA27"), ("B-32SK", "A20N", 0)),
+])
+def test_older_snapshot_replayed_without_changing_source_bytes(tmp_path, monkeypatch, record, expected):
     db, folder = tmp_path / "db", tmp_path / "flights"
     folder.mkdir()
     init_db(db)
     monkeypatch.setattr(cloud_sync, "load_settings", lambda: {"collector": {"retention_days": 0}})
     f = folder / (DAY + ".json")
-    f.write_text(json.dumps([RAW]), encoding="utf8")
+    f.write_text(json.dumps([record]), encoding="utf8")
     raw = f.read_bytes()
     with get_conn(db) as c:
         # Before the correction existed the local table had no ICAO column.
-        upsert_flight_record(c, dict(RAW, icao_hex=""))
+        upsert_flight_record(c, dict(record, icao_hex=""))
         before = dict(c.execute("SELECT * FROM flight_records").fetchone())
         c.execute("INSERT INTO snapshot_checkpoints VALUES (?,?,1,1)",
-                  (DAY, "5:" + hashlib.sha256(raw).hexdigest()))
+                  (DAY, "8:" + hashlib.sha256(raw).hexdigest()))
     result = cloud_sync._sync_snapshots(db, folder, automatic=True)
     assert result["updated"] == 1 and result["inserted"] == 0
     assert cloud_sync._sync_snapshots(db, folder, automatic=True)["cached_days"] == 1
@@ -67,7 +73,7 @@ def test_older_snapshot_replayed_without_changing_source_bytes(tmp_path, monkeyp
     with get_conn(db) as c:
         saved, = c.execute("SELECT * FROM flight_records")
         assert (saved["id"], saved["registration"], saved["actual_aircraft"], saved["is_widebody"]) == (
-            before["id"], "B-17889", "B789", 1)
+            before["id"], *expected)
         prior, = c.execute("SELECT prior_json FROM flight_record_history")
         assert json.loads(prior[0]) == before
 

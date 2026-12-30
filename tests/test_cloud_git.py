@@ -20,8 +20,8 @@ def test_slow_snapshot_catchup_bounds_stalled_downloads(tmp_path, monkeypatch):
     monkeypatch.delenv("GIT_HTTP_LOW_SPEED_LIMIT", raising=False)
     monkeypatch.delenv("GIT_HTTP_LOW_SPEED_TIME", raising=False)
     def inspect(command, **kwargs):
-        if command[1] in ("fetch", "clone"):
-            assert 60 < kwargs["timeout"] < 540
+        if command[1] in ("fetch", "clone", "pull"):
+            assert kwargs["timeout"] == (150 if command[1] == "pull" else 360)
             assert kwargs["env"]["GIT_HTTP_LOW_SPEED_LIMIT"] == "256"
             assert kwargs["env"]["GIT_HTTP_LOW_SPEED_TIME"] == os.getenv("GIT_HTTP_LOW_SPEED_TIME", "50")
         else:
@@ -32,6 +32,7 @@ def test_slow_snapshot_catchup_bounds_stalled_downloads(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", inspect)
     repo = SnapshotGit(tmp_path, "git")
     assert repo.run("fetch", "origin", "main") == "ok"
+    assert repo.run("pull", "--rebase", "--no-autostash", "origin", "main") == "ok"
     monkeypatch.setenv("GIT_HTTP_LOW_SPEED_TIME", "110")
     assert repo.run("clone", "origin") == "ok"
     assert repo.run("status") == "ok"
