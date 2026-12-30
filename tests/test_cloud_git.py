@@ -108,6 +108,62 @@ def test_rebase_two_commits_and_retry_pending_push(repos):
     assert_clean(pc)
 
 
+def test_ci_rebase_unions_dated_airline_checks_and_preserves_ambiguous_times(repos):
+    from backend import movement_history as mh
+    from cloud_gate import publish
+    pc, cloud = repos
+    directory = "cloud_data/movements"
+    def receipt(number, destination, arrival="09:00"):
+        return (number, "LXA", destination, DAY+"T07:30:00+08:00", DAY+"T07:45:00+08:00",
+                DAY+"T"+arrival+":00+08:00", "A319", "")
+    a = receipt("TV9873", "XNN")
+    b = receipt("TV9873", "XNN", "09:08")
+    c = receipt("TV9874", "CTU")
+    d = receipt("3U8675", "CKG")
+    for repo, group, checked in [(pc, {a, c}, {"TV9873", "TV9874"}), (cloud, {b, c, d}, {"3U8675"})]:
+        (repo / directory).mkdir(parents=True, exist_ok=True)
+        mh.write_day(repo / directory, DAY, checked, group)
+        commit(repo, [BASE], "11" if repo == pc else "12")
+    git(cloud, "push")
+    # Automatic desktop pushes are still limited to flight snapshots.
+    with pytest.raises(SyncError):
+        SnapshotGit(pc, "git").check_outgoing()
+    publish(pc)
+    assert_clean(pc)
+    checked, saved = mh.read_day(pc / directory, DAY)
+    assert checked == {"TV9873", "TV9874", "3U8675"}
+    assert saved == {a, b, c, d}
+    assert mh.unambiguous(saved) == {c[:6], d[:6]}
+    assert json.loads((pc / STATUS).read_bytes())["source_counts"] == {"adsb_lol": 12}
+    assert git(pc, "rev-parse", "HEAD") == git(pc, "rev-parse", "origin/main")
+
+
+def test_invalid_arrival_payload_aborts_ci_rebase_without_overwrite(repos):
+    from cloud_gate import publish
+    pc, cloud = repos
+    filename = f"cloud_data/movements/{DAY}.json"
+    for root, extra in [(pc, {}), (cloud, {"unknown": ["do not discard"]})]:
+        target = root / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(dict(day=DAY, checked=["TV9873"], arrivals=[], **extra)))
+        commit(root, [BASE], "11" if root == pc else "12")
+    git(cloud, "push")
+    before = git(pc, "rev-parse", "HEAD")
+    with pytest.raises(SyncError):
+        publish(pc)
+    assert_clean(pc)
+    assert git(pc, "rev-parse", "HEAD") == before
+    assert "unknown" not in json.loads((pc / filename).read_bytes())
+
+
+def test_competing_radar_airframes_keep_the_original_fix_once():
+    old = dict(BASE, flight_date=DAY, captured_at=DAY+"T07:20:00+08:00", registration="B-4321")
+    new = dict(old, captured_at=DAY+"T10:15:00+08:00", registration="B-1234", destination="LXA")
+    merged, = merge_rows([old], [new])
+    assert merged == dict(new, prior_observations=[old])
+    assert merge_rows([merged], [old]) == [merged]
+
+
 def test_malformed_conflict_aborts(repos):
     pc, cloud = repos
     commit(pc, [BASE, dict(BASE, flight_no="CA102")], "11")

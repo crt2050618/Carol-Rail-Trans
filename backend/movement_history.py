@@ -58,7 +58,14 @@ def read_day(directory, day):
     path = directory / (day + ".json")
     if not path.exists():
         return set(), set()
-    saved = json.loads(path.read_bytes())
+    return decode_day(path.read_bytes(), day)
+
+
+def decode_day(content, day, *, merging=False):
+    """Validate committed data and unmerged Git stages with the same schema."""
+    saved = json.loads(content)
+    if merging and (not isinstance(saved, dict) or set(saved) != {"day", "checked", "arrivals"}):
+        raise ValueError("Unrecognized movement schema")
     if (not isinstance(saved, dict) or saved.get("day") != day
             or not isinstance(saved.get("checked"), list)
             or not isinstance(saved.get("arrivals"), list)
@@ -69,9 +76,17 @@ def read_day(directory, day):
     return set(saved["checked"]), {tuple(item) for item in saved["arrivals"]}
 
 
+def write_day(directory, day, checked, saved):
+    from backend.services.cloud_git import write_snapshot
+
+    lines = [json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in sorted(saved)]
+    header = json.dumps({"day": day, "checked": sorted(checked)})
+    write_snapshot(directory / (day + ".json"), header[:-1] + ', "arrivals": [\n'
+                   + ",\n".join(lines) + "\n]}\n")
+
+
 def store(directory, checks, now, retention=30):
     """Union immutable observations. Never replace a malformed existing file."""
-    from backend.services.cloud_git import write_snapshot
 
     grouped = defaultdict(list)
     cutoff = str(now.date() - timedelta(days=retention)) if retention > 0 else ""
@@ -91,10 +106,7 @@ def store(directory, checks, now, retention=30):
         if size == (len(checked), len(saved)):
             continue
         directory.mkdir(parents=True, exist_ok=True)
-        lines = [json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in sorted(saved)]
-        header = json.dumps({"day": day, "checked": sorted(checked)})
-        write_snapshot(directory / (day + ".json"), header[:-1] + ', "arrivals": [\n'
-                       + ",\n".join(lines) + "\n]}\n")
+        write_day(directory, day, checked, saved)
     if cutoff:
         for path in directory.glob("????-??-??.json"):
             if path.stem < cutoff and re.fullmatch(r"\d{4}-\d\d-\d\d", path.stem):

@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Concurrent airline receipts, successful v8 replay and batch F
+
+- First successful v8 full replay 66f9479, Dec 20 BJT. Confirmed dated legs 58,867 → 58,964 (+97, including 46 regional and 18 additional directional pairs). No missing published observation, changed registration or missing original key. All 251 F additions are in the actual desktop database. Five selected registrations loaded photos on both desktop flight and aircraft panels.
+- GitHub Actions can now reconcile two edits to the same dated movement file. Merge the union of validated arrival tuples and checked flight numbers, keeping conflicting times separately. Missing stages, malformed data and unknown schemas stop publication. Preserve competing radar airframes in prior observations. Automatic PC outgoing paths remain restricted to daily flights and the status file.
+- Tested real simultaneous commits on isolated local remotes, abort/rollback on malformed receipts and idempotence. Full suite passed 333 Python tests, 33 Node tests and a standard-library static build.
+
 ## 2026-12-30 — Dated western airline reconciliation, batch F
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 251 mainland sectors (105 Sichuan, 73 HNA group, 59 China Southern, 14 Tibet) with 249 registrations. Mainland 69110 → 69361 records, 3554 → 3561 directed pairs. Western pairs 443 → 446 and 43 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.

@@ -1,5 +1,6 @@
 """Guard GitHub snapshot synchronization. Git diagnostics can contain credentials."""
 import json
+from backend import movement_history
 from backend.flight_dedupe import deduplicate
 import os
 import re
@@ -15,6 +16,7 @@ from backend.services.collector import is_china_related
 
 STATUS = "cloud_data/latest_status.json"
 DAILY = re.compile(r"cloud_data/flights/(\d{4}-\d{2}-\d{2})\.json")
+MOVEMENTS = re.compile(r"cloud_data/movements/(\d{4}-\d{2}-\d{2})\.json")
 
 
 class SyncError(RuntimeError):
@@ -57,6 +59,7 @@ def merge_rows(*groups):
             if (conflicts(best, other) or (best.get("status") == PENDING) != (other.get("status") == PENDING)):
                 if (best.get("source") in EVIDENCE or best.get("status") == PENDING
                         or other.get("source") in EVIDENCE or other.get("status") == PENDING
+                        or (best.get("source") in RADAR and other.get("source") in RADAR)
                         or "global" in (best.get("capture_method"), other.get("capture_method"))):
                     best = remember(best, other)
                 continue
@@ -189,7 +192,7 @@ class SnapshotGit:
 
     def resolve(self):
         conflicts = self.run("diff", "--name-only", "--diff-filter=U", "-z").rstrip("\0").split("\0")
-        if any(p != STATUS and not DAILY.fullmatch(p) for p in conflicts):
+        if any(p != STATUS and not DAILY.fullmatch(p) and not MOVEMENTS.fullmatch(p) for p in conflicts):
             raise SyncError("存在非快照冲突或没有可自动合并的文件")
         versions = None
         for path in conflicts:
@@ -197,6 +200,17 @@ class SnapshotGit:
             sides = [self.run("show", f":{stage}:{path}") for stage in (2, 3)]
             if path == STATUS:
                 versions = [json.loads(s) for s in sides]
+            elif match := MOVEMENTS.fullmatch(path):
+                day = match[1]
+                try:
+                    date.fromisoformat(day)
+                    left, right = (movement_history.decode_day(s, day, merging=True) for s in sides)
+                except (TypeError, ValueError) as exc:
+                    raise SyncError("航班实绩凭证格式错误，未合并") from exc
+                # Retain disagreements: the read side withholds ambiguous
+                # times or registrations until independently confirmed.
+                movement_history.write_day((self.root / path).parent, day,
+                                           left[0] | right[0], left[1] | right[1])
             else:
                 day = DAILY.fullmatch(path)[1]
                 save_rows(self.root / path, merge_rows(*(read_rows(s, day) for s in sides)))
