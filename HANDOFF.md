@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Western reconstruction from dated airline movements, batch J
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 51 mainland sectors (25 Sichuan, 20 HNA group, 6 Tibet) with 51 registrations. Mainland 69639 → 69690 records, 3590 → 3591 directed pairs. Western pairs 457 → 458 and 30 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
+- Preserved every original observation or its complete prior copy, all existing typed legs and assigned tails. All 690810 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 3152 comparison records matched both the generated site and the backup. 607 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — Verified domestic stopover observations
 
 - Replayed five public radar sweeps spanning 20:02–20:42 BJT against the latest daily file. Added 7 independently supported sectors with the matching registration and type. No known sector or registration was removed or reassigned. No coordinates persisted with the observations. The result is airborne evidence only and does not imply a landing.
