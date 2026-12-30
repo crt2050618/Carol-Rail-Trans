@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import json
 from datetime import datetime, timedelta
@@ -23,7 +24,8 @@ def test_public_data_and_cache_boundaries(tmp_path):
     worker = (output / "sw.js").read_text("utf8")
     assert "SHELL_VERSION" not in worker
     shell = json.loads(worker.split("const shell = ")[1].split(";")[0])
-    assert "./js/snapshots.js?v=4" in shell
+    assert "./js/snapshots.js?v=5" in shell
+    assert "./js/pages_app.js?v=flight3" in shell
     assert "./js/flight-store.js?v=1" in shell
     assert all(not x.startswith(("./data/", "./api/", "./download/")) for x in shell)
     day_list = json.loads((output / "data/preview.json").read_text("utf8"))["days"]
@@ -100,6 +102,15 @@ def test_daily_updates_rebuild_identical_records_and_provenance(tmp_path):
         assert recovered == part
         sources.update({str(len(records)+int(i)): source for i, source in part["leg_sources"].items()})
         records.extend(part["records"])
+    recovered = []
+    for group, (count, sha) in manifest.pop("flight_groups").items():
+        raw = gzip.decompress((root / "flights" / (group + ".json.gz")).read_bytes())
+        assert hashlib.sha256(raw).hexdigest() == sha
+        entries = json.loads(raw)
+        assert len(entries) == count
+        assert all(group == f"{int(row[0][2:]) % 256:02x}" for row in entries)
+        recovered.extend(entries)
+    assert sorted(recovered) == sorted(row + [sources.get(str(i), "")] for i, row in enumerate(records))
     assert {**manifest, "records": records, "leg_sources": sources} == full
 
 

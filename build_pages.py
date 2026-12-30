@@ -7,6 +7,7 @@ plus mobile-first dual-theme PWA assets and vendored ECharts.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 from backend.flight_legs import EVIDENCE, RADAR, visible_rows
@@ -105,6 +106,36 @@ def _daily_columns(records, sources):
     return columns
 
 
+def _flight_groups(directory, records, sources):
+    """One small, independently verifiable history per number bucket.
+
+    Keep IATA/ICAO variants and leading zero spellings in the same bucket.
+    Group only by the numeric part, never by a passenger account or full query.
+    """
+    groups = defaultdict(list)
+    number = re.compile(r"[A-Z0-9]{2}[A-Z]?([0-9]{1,5})[A-Z]?")
+    for i, row in enumerate(records):
+        match = number.fullmatch(row[0])
+        if match:
+            group = int(match[1]) % 256
+        else:
+            # Preserve alphanumeric operating calls like FIN7PA verbatim.
+            group = 0
+            for char in row[0]:
+                group = (group * 31 + ord(char)) % 256
+        groups[group].append(i)
+    target = directory / "flights"
+    target.mkdir()
+    manifest = {}
+    for group, indices in sorted(groups.items()):
+        label = f"{group:02x}"
+        entries = [records[i] + [sources.get(i, "")] for i in indices]
+        raw = json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        (target / (label + ".json.gz")).write_bytes(gzip.compress(raw, compresslevel=4, mtime=0))
+        manifest[label] = [len(entries), hashlib.sha256(raw).hexdigest()]
+    return manifest
+
+
 def _write_daily_updates(directory: Path, bundle: dict[str, Any]) -> None:
     """Publish replaceable whole days, including corrections and per-row provenance."""
     parts = directory / "days"
@@ -112,6 +143,7 @@ def _write_daily_updates(directory: Path, bundle: dict[str, Any]) -> None:
     index = {k: v for k, v in bundle.items() if k not in ("records", "leg_sources")}
     index["days"] = []
     records = bundle["records"]
+    index["flight_groups"] = _flight_groups(directory, records, bundle["leg_sources"])
     start = 0
     while start < len(records):
         day = records[start][1]

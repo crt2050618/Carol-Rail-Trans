@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import {gzipSync} from "node:zlib";
 import {createHash, webcrypto} from "node:crypto";
 import {readFileSync} from "node:fs";
 
@@ -123,11 +124,61 @@ function modernClient(fetch, space = new Map(), refuse = false) {
     }
   };
   const window = {crypto:webcrypto};
-  const env = {window, TextEncoder, location:{href:"https://unit.example/air/?flight=CA1519"}, URL,
+  const env = {window, DecompressionStream, TextEncoder, location:{href:"https://unit.example/air/?flight=CA1519"}, URL,
     caches:{open:async()=>cache}, Response, AbortController, setTimeout, clearTimeout, fetch};
   vm.runInNewContext(storeCode + "\n" + source, env);
   return {api:window.AeroSnapshots, Store:window.AeroFlightStore, space};
 }
+
+test("isolated cold flight history includes all dates and stopovers, never unrelated rows", async () => {
+  const records = [
+    ["CA1519","2026-12-25","PEK","SHA","A359","B-1234","CA",1,"adsb_trace"],
+    ["MU1519","2026-12-25","PEK","SHA","A320","B-4321","MU",0,""],
+    ["CA1519","2026-12-26","PEK","SHA","A320","B-5678","CA",0,"radar_segment"],
+    ["CA1519","2026-12-26","SHA","XMN","A321","B-5679","CA",0,"airport_xmn"]
+  ];
+  const bytes = JSON.stringify(records);
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const index = {...data, stats:{total_records:4}, airline_icao:{CA:"CCA"}, flight_groups:{ef:[4,hash]}};
+  for (const payload of [bytes, gzipSync(bytes)]) {
+    const {api,space} = modernClient(async url => {
+      assert.equal(url, "./data/flights/ef.json.gz?v=" + hash);
+      return new Response(payload);
+    });
+    for (const q of ["CA1519","CCA1519"]) {
+      const result = await api.byFlight(index, q);
+      assert.equal(result.number, "CA1519");
+      assert.deepEqual(Array.from(result.records.select(() => true), r => r.source),
+        ["adsb_trace","radar_segment","airport_xmn"]);
+      assert(!api.valid(result));
+      assert.equal(space.size, 0);
+    }
+    assert.equal(await api.byFlight(index, "ZZ1519"), null);
+    assert.equal(await api.byFlight(index, "../CA1519"), null);
+    assert.equal(await api.byFlight(index, "CA1519", AbortSignal.abort()), null);
+  }
+});
+
+test("corrupt or incomplete flight group cannot become a partial result", async () => {
+  const rows = [[...data.records[0], "adsb_lol"]];
+  const sha = createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+  const {api} = modernClient(async () => Response.json(rows));
+  for (const entry of [[1,"0".repeat(64)],[2,sha],[1,"wrong"]]) {
+    assert.equal(await api.byFlight({...data, flight_groups:{ef:entry}}, "CA1519"), null);
+  }
+  assert.equal(await api.byFlight(data, "CA1519"), null);
+});
+
+test("preserve exact alphanumeric callsigns instead of fabricating aliases", async () => {
+  const name = "FIN7PA";
+  const key = [...name].reduce((n,c)=>(31*n+c.charCodeAt(0))%256,0).toString(16).padStart(2,"0");
+  const rows = [[name,...data.records[0].slice(1),""]];
+  const sha = createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+  const {api} = modernClient(async () => Response.json(rows));
+  const result = await api.byFlight({...data, flight_groups:{[key]:[1,sha]}}, name);
+  assert.equal(result.number, name);
+  assert.equal(result.records.length, 1);
+});
 
 test("Column transport reuses the original digest, preserving order, leading zeros, flags and sources", async () => {
   const {index} = dailyFixture();

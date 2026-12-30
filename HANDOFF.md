@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — First flight lookup on a cold Pages client
+
+- The growing global archive now also ships 256 optional, hashed flight groups via the existing Python stdlib build. One group contains every available date and leg for a given number, including its source tags. It never becomes the full cache. Restore, route comparisons and registration histories still use the complete verified snapshot. Old hosts, failures and stale groups fall back to that same complete load.
+- Re-expanded all groups against all 688,792 rows in the test bundle, with source equality. Mean compressed group 34.46 KiB. Desktop server HTML shares updated asset versions. A mobile-width local Chrome replay with the same simulated network showed G54445 in 2.01 s vs 8.01 s before, with the same final data. Checked a typed query, alternate callsign, FIN7PA, changing requests, 3U6139 second segment, a deliberately broken group and local cache restore. A jump to an aircraft fetches its own photo once. No new APIs, external storage or required build tools.
+- 414 pytest and 40 Node tests passed. Python -S static build passed.
+
 ## 2026-12-30 — Preserve overlapping stopover evidence in publication and sync
 
 - Cloud run bc4c72c independently confirmed HU7897 and UQ3519. UQ3519 HAK → INC overlapped with the five-sweep sample in f2acb36. Recovered the earlier two observations from that commit alongside the later pair. Daily diff is one line, the primary registration B-205T is unchanged, and the 57,291 snapshot records and query keys are unchanged. Git union and application deduplication now preserve distinct time pairs without borrowing fields from other observations.

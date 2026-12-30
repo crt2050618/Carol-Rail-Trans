@@ -123,18 +123,18 @@
   }
 
   function acInfo(code) {
-    const ref = state.bundle?.aircraft_ref?.[code];
+    const ref = flightMeta()?.aircraft_ref?.[code];
     if (ref) return { code, ...ref };
     const wb = /^(A33|A34|A35|A38|B74|B76|B77|B78)/.test(code || "");
     return { code: code || "?", name: code || "未知", short: code || "未知", is_widebody: wb };
   }
 
   function apName(code) {
-    return state.bundle?.airports?.[code]?.name || code || "-";
+    return flightMeta()?.airports?.[code]?.name || code || "-";
   }
 
   function airlineName(code) {
-    return state.bundle?.airlines?.[code] || code || "未知航司";
+    return flightMeta()?.airlines?.[code] || code || "未知航司";
   }
 
   function renderMd(md) {
@@ -192,6 +192,50 @@
     document.getElementById("cacheWarning").hidden = !stale;
     syncLabel(stale ? (state.bundle ? "上次数据" : "连接失败") : "云端在线");
   }
+  // A cold start may have a verified history for a single number while
+  // the full snapshot is still loading. Never expose it as a route, a
+  // registration history or a snapshot suitable for the offline cache.
+  let firstIndex, firstResult, requested, firstController;
+  const flightMeta = () => state.bundle || firstIndex;
+  function initialQuery() {
+    const params = new URLSearchParams(location.search);
+    const input = params.get("flight") || "";
+    const selected = /^[A-Z0-9]{2,12}$/.test(input) ? input : "";
+    const leg = selected && params.has("from") && params.has("to")
+      ? {origin:params.get("from"), destination:params.get("to")} : null;
+    return {fn:selected || AeroLibrary.latest(), record:false, leg};
+  }
+
+  function firstIndexReady(index) {
+    if (state.bundle) return;
+    firstIndex = index;
+    const query = requested || initialQuery();
+    if (query.fn) requestFlight(query);
+  }
+
+  async function requestFlight(query) {
+    requested = query;
+    firstController?.abort();
+    firstResult = null;
+    const area = document.getElementById("flightResultArea");
+    area.innerHTML = '<div class="card empty-box">正在核对该航班的历史记录…</div>';
+    if (!firstIndex) return;
+    const controller = firstController = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const data = await AeroSnapshots.byFlight(firstIndex, query.fn, controller.signal);
+      if (!data || state.bundle || controller.signal.aborted || requested !== query) return;
+      firstResult = data;
+      requested = null;
+      AeroLibrary.setModels(firstIndex.aircraft_ref);
+      document.getElementById("cloudFreshnessText").textContent = "已核验当前航班，正在同步其余航班";
+      renderFlight(data.number, query.record, query.leg);
+    } catch {
+      // A missing, stale or corrupt group must never produce a false "no flights".
+      // The original all-day loader will handle the same request.
+    } finally { clearTimeout(timer); }
+  }
+
   async function refresh(checkOnly) {
     try {
       if (!state.bundle) {
@@ -199,7 +243,7 @@
         if (saved) display(saved);
       }
       if (!checkOnly || !state.bundle) syncLabel("核对中");
-      const data = await AeroSnapshots.latest(state.bundle, checkOnly, syncLabel);
+      const data = await AeroSnapshots.latest(state.bundle, checkOnly, syncLabel, firstIndexReady);
       if (data && data.generated_at_bjt !== state.bundle?.generated_at_bjt) {
         display(data);
         void AeroSnapshots.persist(data);
@@ -209,7 +253,9 @@
       return true;
     } catch {
       cacheStatus(true);
-      if (!state.bundle) {
+      if (!state.bundle && firstResult) {
+        document.getElementById("cloudFreshnessText").textContent = "当前航班已核验，其余数据同步失败，稍后重试";
+      } else if (!state.bundle) {
         document.getElementById("cloudFreshnessText").textContent = "尚未取得航班数据";
         document.getElementById("flightResultArea").innerHTML =
           '<div class="card empty-box">未能读取航班数据，请联网后点击顶部刷新按钮。</div>';
@@ -220,6 +266,9 @@
   }
   function display(data) {
     const background = !!state.bundle;
+    firstController?.abort();
+    const query = requested;
+    firstIndex = firstResult = requested = firstController = null;
     state.bundle = data;
     // Older snapshots do not yet carry the shared airport priority list.
     for (const code of data.priority_airports || []) {
@@ -239,13 +288,9 @@
 
     if (state.activeTab === "route") renderRouteCompare();
     if (state.activeTab === "aircraft") renderReg(state.currentReg || "B-2002");
-    const params = new URLSearchParams(location.search);
-    const initial = params.get("flight");
-    const selected = !state.currentFlight && /^[A-Z0-9]{2,12}$/.test(initial || "") ? initial : null;
-    const firstFlight = state.currentFlight || selected || AeroLibrary.latest() || firstSuggestion();
-    if (firstFlight) renderFlight(firstFlight, false,
-      selected && params.has("from") && params.has("to")
-        ? {origin:params.get("from"), destination:params.get("to")} : null);
+    const target = query || (state.currentFlight ? {fn:state.currentFlight} : initialQuery());
+    const firstFlight = target.fn || firstSuggestion();
+    if (firstFlight) renderFlight(firstFlight, target.record, target.leg);
     else document.getElementById("flightResultArea").innerHTML = `<div class="card empty-box">云端尚在首次积累数据，稍后刷新查看。</div>`;
   }
 
@@ -354,7 +399,7 @@
 
     const origin = rows[0].origin, dest = rows[0].destination;
     const sample = new Set(rows.filter(r => r.actual_aircraft && r.actual_aircraft !== "UNKNOWN").map(r => r.flight_date)).size;
-    const rating = state.bundle.ratings?.[fn+"|"+origin+"|"+dest]?.[sample];
+    const rating = flightMeta().ratings?.[fn+"|"+origin+"|"+dest]?.[sample];
     const [score,grade,recommend] = rating || [null,"",null];
     const gradeLabel = !origin || !dest ? "航段待核" : grade ? {S:"高度一致", A:"较稳定", B:"有变化", C:"波动较大"}[grade] :
       sample < 7 ? "样本不足" : "评分待更新";
@@ -363,7 +408,7 @@
       .map(([reg, count]) => ({
         reg,
         count,
-        fleet: state.bundle.fleet?.[reg] || null,
+        fleet: flightMeta().fleet?.[reg] || null,
         ac: rows.find((r) => r.registration === reg)?.actual_aircraft || "",
       }));
 
@@ -399,33 +444,33 @@
 
   function renderFlight(flightNo, record = false, leg = null) {
     let fn = (flightNo || "").trim().toUpperCase().replace(/\s+/g, "");
-    const call = fn.match(/^([A-Z]{3})(\d{1,5}[A-Z]?)$/);
-    if (call && !state.flightNumbers.has(fn)) {
-      const aliases = Object.entries(state.bundle?.airline_icao || {}).filter(([iata, icao]) =>
-        icao === call[1] && iata.length === 2);
-      const airline = state.bundle?.shared_operators?.[call[1]] || (aliases.length === 1 && aliases[0][0]);
-      if (airline) fn = airline + call[2];
-    }
     if (!fn) return;
+    if (!state.bundle && firstResult?.number !== fn) {
+      return requestFlight({fn, record, leg});
+    }
+    const call = fn.match(/^([A-Z]{3})(\d{1,5}[A-Z]?)$/);
+    if (state.bundle && call && !state.flightNumbers.has(fn)) {
+      fn = AeroSnapshots.operatorAlias(state.bundle, call) || fn;
+    }
     if (record) AeroLibrary.remember(fn);
     if (!leg && !record && fn === state.currentFlight) leg = state.currentLeg;
     state.currentFlight = fn;
     document.getElementById("flightInput").value = fn;
     const days = Number(document.getElementById("flightDays").value || 30);
-    const d = analyzeFlightLocal(fn, days, leg);
+    const d = analyzeFlightLocal(fn, days, leg, state.bundle ? state.records : firstResult.records);
     if (!d.found && d.legs?.length) {
       toast("该航段在当前窗口无记录，已切换到有记录的航段");
       return renderFlight(fn, false, AeroView.leg(d.legs[0]));
     }
     state.currentLeg = d.found ? {origin:d.origin, destination:d.dest} : null;
     const area = document.getElementById("flightResultArea");
-    const awaiting = state.bundle?.awaiting_aircraft?.[fn];
+    const awaiting = flightMeta()?.awaiting_aircraft?.[fn];
 
     if (!d.found) {
       const arrivals = AeroView.movements(awaiting, days);
       if (arrivals.length) {
         const carrier = fn.slice(0,2);
-        return AeroView.arrivalsOnly(area, fn, arrivals, airlineName(carrier), state.bundle.airline_icao?.[carrier]);
+        return AeroView.arrivalsOnly(area, fn, arrivals, airlineName(carrier), flightMeta().airline_icao?.[carrier]);
       }
       area.innerHTML = `
         <div class="card empty-box">
@@ -535,15 +580,14 @@
     `;
 
     AeroView.mount(area, {
-      resetCalendar:record, fn:d.flight_no, iata:d.airline_iata, icao:state.bundle.airline_icao?.[d.airline_iata], name:d.airline_name,
+      resetCalendar:record, fn:d.flight_no, iata:d.airline_iata, icao:flightMeta().airline_icao?.[d.airline_iata], name:d.airline_name,
       legs:d.legs, origin:d.origin, destination:d.dest, from:apName(d.origin), to:apName(d.dest),
       rows:d.rows, days, awaiting, sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
-      source:"云端记录 · "+d.total+" 条", base:state.authApiBase, publicSnapshot:true
+      source:"云端记录 · "+d.total+" 条", base:state.authApiBase || flightMeta().auth_api_base || "", publicSnapshot:true
     }, selected => renderFlight(fn, false, selected));
     area.querySelectorAll("[data-jump-reg]").forEach((b) =>
       b.addEventListener("click", () => {
-        switchTab("aircraft");
-        renderReg(b.dataset.jumpReg);
+        switchTab("aircraft", b.dataset.jumpReg);
       })
     );
     document.getElementById("btnMobileAiFlight")?.addEventListener("click", () => runMobileAiForFlight(d));
@@ -696,6 +740,10 @@
   }
 
   function renderRouteCompare() {
+    if (!state.bundle) {
+      document.getElementById("routeResultArea").textContent = "正在同步航线，完成后将自动对比";
+      return;
+    }
     const ori = document.getElementById("routeOrigin").value.trim().toUpperCase();
     const dst = document.getElementById("routeDest").value.trim().toUpperCase();
     const bidir = document.getElementById("routeBidir").checked;
@@ -834,6 +882,17 @@
     if (!reg) return;
     state.currentReg = reg;
     document.getElementById("regInput").value = reg;
+    if (!state.bundle) {
+      const area = document.getElementById("regResultArea");
+      area.textContent = "正在同步机号记录，完成后将自动显示";
+      if (firstIndex) {
+        const card = document.createElement("div");
+        card.className = "card reg-identity";
+        area.append(card);
+        AeroLibrary.mountPhoto(card, reg, firstIndex.auth_api_base || "");
+      }
+      return;
+    }
     const fl = state.bundle.fleet?.[reg] || null;
     const alt = reg.startsWith("B-") ? reg.replace("-", "") : reg;
     const rows = state.records
@@ -1164,21 +1223,23 @@
   }
 
   // ==================== Navigation & Init ====================
-  function switchTab(tab) {
+  function switchTab(tab, registration) {
     state.activeTab = tab;
     if (tab === "liveries") AeroLibrary.open();
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab}`));
+    if (tab === "aircraft" && (registration || state.bundle)) {
+      renderReg(registration || state.currentReg || "B-2002");
+    }
     if (!state.bundle) return;
     if (tab === "route") renderRouteCompare();
-    if (tab === "aircraft" && !state.currentReg) renderReg("B-2002");
     if (tab === "cloud") renderCloudOverview();
     setTimeout(resizeCharts, 40);
   }
 
   function init() {
     AeroLibrary.init((fn, leg) => renderFlight(fn, true, leg), reg => {
-      state.currentReg = reg; switchTab("aircraft"); renderReg(reg);
+      switchTab("aircraft", reg);
       window.scrollTo(0, 0);
     }, toast);
     document.getElementById("openArchive").onclick = () => {

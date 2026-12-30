@@ -120,7 +120,61 @@ window.AeroSnapshots = (() => {
     if (await digest(raw) !== sha256) throw new Error("单日快照校验失败");
     return raw;
   }
-  async function daily(current, info, offline, onUpdate = () => {}) {
+  // Only the requested number may be shown before all dates have loaded.
+  // Buckets contain every available date, leg and source for their numbers.
+  async function byFlight(index, fn, signal) {
+    const match = /^[A-Z0-9]{2}[A-Z]?(\d{1,5})[A-Z]?$/.exec(fn);
+    if (!canPack || !/^[A-Z0-9]{2,12}$/.test(fn) || !index?.flight_groups) return null;
+    const bucket = match ? Number(match[1]) % 256 :
+      [...fn].reduce((n,c) => (n * 31 + c.charCodeAt(0)) % 256, 0);
+    const group = bucket.toString(16).padStart(2, "0");
+    const entry = index.flight_groups[group];
+    if (!Array.isArray(entry)) return null;
+    const [count, hash] = entry;
+    if (!Number.isSafeInteger(count) || count < 1 || count > index.stats.total_records
+        || !/^[a-f0-9]{64}$/.test(hash)) return null;
+    const response = await fetch("./data/flights/" + group + ".json.gz?v=" + hash,
+      {signal, cache:"no-store", priority:"high"});
+    if (!response.ok) return null;
+    let bytes = await response.arrayBuffer();
+    // Some static hosts set Content-Encoding and fetch already decoded it.
+    const header = new Uint8Array(bytes);
+    if (header[0] === 31 && header[1] === 139) {
+      if (typeof DecompressionStream === "undefined") return null;
+      bytes = await new Response(new Response(bytes).body
+        .pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+    }
+    if (signal?.aborted || await digest(bytes) !== hash) return null;
+    const rows = await new Response(bytes).json();
+    if (!Array.isArray(rows) || rows.length !== count) return null;
+    const exact = [], alternate = [];
+    const call = fn.match(/^([A-Z]{3})(\d{1,5}[A-Z]?)$/);
+    const alias = call && operatorAlias(index, call);
+    for (const tuple of rows) {
+      if (!Array.isArray(tuple) || tuple.length !== 9 || typeof tuple[8] !== "string") return null;
+      if (tuple[0] === fn) exact.push(tuple);
+      else if (tuple[0] === alias) alternate.push(tuple);
+    }
+    const selected = exact.length ? exact : alternate;
+    if (!selected.length || signal?.aborted) return null;
+    const records = [], leg_sources = {};
+    for (const tuple of selected) {
+      const row = tuple.slice(0, 8);
+      if (!validRow(row)) return null;
+      if (tuple[8]) leg_sources[records.length] = tuple[8];
+      records.push(row);
+    }
+    return {number:records[0][0], records: Store.from({records, leg_sources})};
+  }
+
+  function operatorAlias(index, call) {
+    const aliases = Object.entries(index.airline_icao || {}).filter(([iata, icao]) =>
+      icao === call[1] && iata.length === 2);
+    const airline = index.shared_operators?.[call[1]] || (aliases.length === 1 && aliases[0][0]);
+    return airline ? airline + call[2] : null;
+  }
+
+  async function daily(current, info, offline, onUpdate = () => {}, onIndex) {
     const {days, ...data} = offline || await request("./data/index.json?t=" +
       (Date.parse(info?.generated_at_bjt) || Date.now()), 30000);
     if (!validHeader(data, current) || !Array.isArray(days) || !days.length
@@ -135,6 +189,7 @@ window.AeroSnapshots = (() => {
       total += count;
     }
     if (total !== data.stats.total_records) throw new Error("总记录数不符");
+    if (!current && !offline && data.flight_groups) onIndex?.(data);
     const old = new Map();
     if (packed(current)) {
       for (const p of current.records.parts) old.set(p.day, p);
@@ -217,7 +272,7 @@ window.AeroSnapshots = (() => {
     if (!valid(data, current)) throw new Error("增量快照不完整");
     return data;
   }
-  async function latest(current, checkOnly, onUpdate = () => {}) {
+  async function latest(current, checkOnly, onUpdate = () => {}, onIndex) {
     let info;
     if (current) {
       try {
@@ -234,7 +289,7 @@ window.AeroSnapshots = (() => {
     }
     if ((!current && canPack) || (info?.daily_version === 1 && window.crypto?.subtle)) {
       onUpdate(current ? "同步中" : "首次加载中");
-      try { return await daily(current, info, null, onUpdate); }
+      try { return await daily(current, info, null, onUpdate, onIndex); }
       catch { /* The site may have changed during download. Verify a complete snapshot. */ }
     }
     onUpdate(current ? "完整同步中" : "首次加载中");
@@ -244,5 +299,5 @@ window.AeroSnapshots = (() => {
             && data.records.length !== info.records)) throw new Error("快照无效或版本较旧");
     return data;
   }
-  return {latest, restore, persist, valid};
+  return {latest, restore, persist, valid, byFlight, operatorAlias};
 })();
