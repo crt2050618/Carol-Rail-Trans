@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Dated western airline reconciliation, batch G
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 108 mainland sectors (7 Sichuan, 82 HNA group, 19 China Southern) with 101 registrations. Mainland 69369 → 69477 records, 3563 → 3579 directed pairs. Western pairs 446 → 449 and 42 additional western records. Regional aircraft gained 10 records. All 32 reference samples retained their matching registrations.
+- Preserved every original observation or its complete prior copy, all existing typed legs and assigned tails. All 684560 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 2820 comparison records matched both the generated site and the backup. 558 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — Numeric callsign padding and airport reference checks (archive v9)
 
 - Applied 68 verified coordinate and 23 elevation fixes at read time. Require exact ICAO, IATA and old tuple. For example ZWRQ RQA had reversed axes, ZBEN EJN duplicated the latitude, FNBJ NBJ had the wrong sign. The old VRS file stays intact. Cross-checked against [OurAirports](https://ourairports.com/data/) plus runway positions or an independent reference. Lhasa elevation checked against [CAAC](https://www.caac.gov.cn/ZTZL/RDZT/XJSYY/201511/P020151126413569651867.pdf).
