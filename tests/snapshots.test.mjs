@@ -129,6 +129,68 @@ function modernClient(fetch, space = new Map(), refuse = false) {
   return {api:window.AeroSnapshots, Store:window.AeroFlightStore, space};
 }
 
+test("Column transport reuses the original digest, preserving order, leading zeros, flags and sources", async () => {
+  const {index} = dailyFixture();
+  const ns = [1519, "9I001", 0, -918, "9I53A", "TBA907", -502];
+  const flights = ["CA1519","9I001","CA1519","STA601","9I53A","TBA907","8L99"];
+  const airlines = ["CA","9I","CA","STA","9I","TV","8L"];
+  const all = index.days.map((info, pos) => {
+    const records = flights.map((n,i)=>[n,info.day,i?"LXA":"","CTU","A359","B-1234",airlines[i],i%2]);
+    const leg_sources = {2:"airport_ctu",4:"adsb_trace"};
+    info.columns = 1;
+    info.count = records.length;
+    info.sha256 = createHash("sha256").update(JSON.stringify({records,leg_sources})).digest("hex");
+    return [ns, ...[2,3,4,5,6,7].map(k=>records.map(row=>row[k])), records.map((_,i)=>leg_sources[i]||"")];
+  });
+  index.stats.total_records = flights.length * 2;
+  const calls = [], progress = [];
+  const {api,space} = modernClient(async url=>{
+    if (url.includes("index.json")) return Response.json(index);
+    calls.push(url);
+    const i = index.days.findIndex(d=>url.includes(d.day));
+    if (i === 0) await new Promise(resolve=>setTimeout(resolve, 10));
+    return Response.json(all[i]);
+  });
+  const first = await api.latest(null,false,s=>progress.push(s));
+  assert.equal(calls.length,2);
+  assert(calls.every(url=>url.includes(".cols.json")));
+  assert.match(progress.at(-1),/2\/2/);
+  await api.persist(first);
+  const restored = await modernClient(async()=>{throw Error("offline")},space).api.restore();
+  for (const sample of [first, restored]) {
+    const rows = sample.records.select(()=>true);
+    assert.deepEqual(Array.from(rows,r=>r.flight_no),flights.concat(flights));
+    assert.equal(rows[0].flight_date,index.days[0].day);
+    assert.equal(rows[0].origin,"");
+    assert.equal(rows[1].is_widebody,true);
+    assert.equal(rows[2].source,"airport_ctu");
+    assert.equal(rows.at(-3).source,"adsb_trace");
+  }
+});
+
+test("Damaged or unavailable columns fall back to the same verified date only", async () => {
+  for (const failure of ["offline","shape","hash","bad delta","bad source"]) {
+    const {parts,index} = dailyFixture();
+    index.days[0].columns = 1;
+    const calls = [];
+    const {api} = modernClient(async url=>{
+      if (url.includes("index.json")) return Response.json(index);
+      calls.push(url);
+      if (url.includes(".cols.json")) {
+        if (failure==="offline") throw Error("offline");
+        if (failure==="shape") return Response.json([[123]]);
+        return Response.json([[failure==="bad delta"?-1:1519],["PEK"],["SHA"],["A359"],
+          [failure==="hash"?"B-9999":"B-1234"],["CA"],[1],[failure==="bad source"?null:"airline_hna"]]);
+      }
+      return Response.json(parts[index.days.findIndex(d=>url.includes(d.day))]);
+    });
+    const first = await api.latest(null,false);
+    assert.equal(calls.length,3);
+    assert(!calls.some(url=>url.includes("bundle.json")));
+    assert.equal(first.records.select(()=>true)[0].registration,"B-1234");
+  }
+});
+
 test("Store round-trips source, widebody bit, order and day restrictions across both widths", () => {
   const {Store} = modernClient();
   const {current} = dailyFixture();

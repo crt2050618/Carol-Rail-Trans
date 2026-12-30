@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Smaller first downloads for the enlarged flight archive
+
+- First v7 replay e1d5381 on Dec 20 added 1,322 complete dated segments, including 182 regional and 16 mainland, with 334 additional directional pairs on that date. No original record, leg or registration was lost. The 32 western reference matches and 347,048 earlier archive additions matched the online site and desktop database at 16:37 BJT.
+- A fresh 390 px browser took 91 seconds on this connection to display 11 days of the previous build. The six tested flights and six registration views did eventually load their photos. Retain the day files and hashes used by all previous clients. Added optional gzip-friendly columns with reversible flight-number deltas, bounded parallel downloads and visible progress. Recover one damaged date from its original file before any full refresh. Caches publish only after all days pass their existing hash and row checks.
+- On the identical 674,234-record snapshot, local headless Chrome compared every day, decoded string table, value, flag and source, including offline restoration. No row-file retry was needed. HTTP gzip level 6 daily payloads 7,049,755 → 4,503,580 bytes (−36.1%). Including index 7,527,630 → 4,981,455. Real download time depends on network conditions. Python 287 and Node 33 tests passed. Pure stdlib build verified.
+
 ## 2026-12-30 — Archive v7 and operating flight numbers
 
 - The daily Dec 29 run in 5fa0b40 added 19,586 complete typed legs including 510 mainland, 30 western and 5,523 regional. Across 13 measured archive passes Dec 20–29 the per-run gains total 347,048, with 2,708 mainland and 250 western. Verified the original observations, existing leg keys and registrations for each pass. This is a sum of observed increments, not an estimate of all scheduled traffic.

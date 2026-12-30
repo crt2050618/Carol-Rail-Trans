@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from build_pages import BJT, build_pages
+from build_pages import BJT, _daily_columns, build_pages
 
 
 def test_public_data_and_cache_boundaries(tmp_path):
@@ -23,7 +23,7 @@ def test_public_data_and_cache_boundaries(tmp_path):
     worker = (output / "sw.js").read_text("utf8")
     assert "SHELL_VERSION" not in worker
     shell = json.loads(worker.split("const shell = ")[1].split(";")[0])
-    assert "./js/snapshots.js?v=3" in shell
+    assert "./js/snapshots.js?v=4" in shell
     assert "./js/flight-store.js?v=1" in shell
     assert all(not x.startswith(("./data/", "./api/", "./download/")) for x in shell)
     day_list = json.loads((output / "data/preview.json").read_text("utf8"))["days"]
@@ -86,9 +86,31 @@ def test_daily_updates_rebuild_identical_records_and_provenance(tmp_path):
         assert hashlib.sha256(raw).hexdigest() == item["sha256"]
         part = json.loads(raw)
         assert len(part["records"]) == item["count"] == 2
+        columns = json.loads((root / "days" / (item["day"] + ".cols.json")).read_bytes())
+        assert item["columns"] == 1
+        previous = 0
+        recovered = {"records": [], "leg_sources": {}}
+        for pos, (fn, origin, dest, model, tail, airline, wide, source) in enumerate(zip(*columns)):
+            if isinstance(fn, int):
+                previous += fn
+                fn = airline + str(previous)
+            recovered["records"].append([fn, item["day"], origin, dest, model, tail, airline, wide])
+            if source:
+                recovered["leg_sources"][str(pos)] = source
+        assert recovered == part
         sources.update({str(len(records)+int(i)): source for i, source in part["leg_sources"].items()})
         records.extend(part["records"])
     assert {**manifest, "records": records, "leg_sources": sources} == full
+
+
+def test_column_transport_keeps_operating_prefixes_and_uncertain_routes():
+    labels = [("CA1519", "CA"), ("9I001", "9I"), ("CA1519", "CA"), ("STA601", "STA"),
+              ("9I53A", "9I"), ("TBA907", "TV"), ("8L99", "8L"), ("1234", "")]
+    rows = [[fn, "2026-12-20", "", "", "AT76", "VT-FIB", op, 0] for fn, op in labels]
+    columns = _daily_columns(rows, {2: "airport_ctu", 4: "adsb_trace"})
+    assert columns[0] == [1519, "9I001", 0, -918, "9I53A", "TBA907", -502, "1234"]
+    assert columns[1] == columns[2] == [""] * len(rows)
+    assert columns[-1] == ["", "", "airport_ctu", "", "adsb_trace", "", "", ""]
 
 
 @pytest.mark.parametrize("text", ["{", "[]", "[null]"])

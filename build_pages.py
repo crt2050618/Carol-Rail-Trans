@@ -81,6 +81,29 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
         return dict(result, out_dir=str(out_dir))
 
 
+def _daily_columns(records, sources):
+    """Group like fields for HTTP compression. Only delta-code plain numeric suffixes."""
+    columns = [[] for _ in range(8)]
+    numbers, origins, destinations, models, tails, carriers, wide, provenance = columns
+    previous = 0
+    for i, (fn, _, origin, dest, model, tail, carrier, wb) in enumerate(records):
+        suffix = fn.removeprefix(carrier)
+        if suffix != fn and re.fullmatch("[1-9][0-9]{0,3}", suffix):
+            current = int(suffix)
+            numbers.append(current - previous)
+            previous = current
+        else:
+            numbers.append(fn)  # Preserve leading zeros, operating suffixes and unknown carriers.
+        origins.append(origin)
+        destinations.append(dest)
+        models.append(model)
+        tails.append(tail)
+        carriers.append(carrier)
+        wide.append(wb)
+        provenance.append(sources.get(i, ""))
+    return columns
+
+
 def _write_daily_updates(directory: Path, bundle: dict[str, Any]) -> None:
     """Publish replaceable whole days, including corrections and per-row provenance."""
     parts = directory / "days"
@@ -101,7 +124,13 @@ def _write_daily_updates(directory: Path, bundle: dict[str, Any]) -> None:
         data = {"records": records[start:end], "leg_sources": sources}
         raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         (parts / f"{day}.json").write_bytes(raw)
-        index["days"].append({"day": day, "count": end-start, "sha256": hashlib.sha256(raw).hexdigest()})
+        # Old clients and existing off-line caches keep using the exact same
+        # row file and digest. The optional column form is transport only.
+        columns = _daily_columns(data["records"], sources)
+        (parts / f"{day}.cols.json").write_bytes(
+            json.dumps(columns, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        index["days"].append({"day": day, "count": end-start, "sha256": hashlib.sha256(raw).hexdigest(),
+                              "columns": 1})
         start = end
     (directory / "index.json").write_text(
         json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

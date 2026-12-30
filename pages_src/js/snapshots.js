@@ -8,7 +8,7 @@ window.AeroSnapshots = (() => {
   const canPack = Store && window.crypto?.subtle;
   const packed = data => Store && data?.records instanceof Store;
   const version = response => Date.parse(response?.headers.get("X-Aero-Date")) || 0;
-  const path = d => "./data/days/" + d.day + ".json?v=" + d.sha256;
+  const path = (d, columns = false) => "./data/days/" + d.day + (columns ? ".cols" : "") + ".json?v=" + d.sha256;
   const key = d => new URL(path(d), location.href).href;
 
   function validHeader(data, current) {
@@ -88,7 +88,39 @@ window.AeroSnapshots = (() => {
     const hash = await window.crypto.subtle.digest("SHA-256", bytes);
     return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
   }
-  async function daily(current, info, offline) {
+  function expand(columns, day, count) {
+    if (!Array.isArray(columns) || columns.length !== 8
+        || !columns.every(col => Array.isArray(col) && col.length === count))
+      throw new Error("单日列数或记录数不符");
+    const [numbers, origins, destinations, models, tails, carriers, wide, sources] = columns;
+    const records = new Array(count), leg_sources = {};
+    let previous = 0;
+    for (let i = 0; i < count; i++) {
+      let fn = numbers[i];
+      if (Number.isSafeInteger(fn)) {
+        previous += fn;
+        if (previous < 1 || previous > 9999) throw new Error("航班号无效");
+        fn = carriers[i] + previous;
+      }
+      records[i] = [fn, day, origins[i], destinations[i], models[i], tails[i], carriers[i], wide[i]];
+      if (typeof sources[i] !== "string") throw new Error("数据来源无效");
+      if (sources[i]) leg_sources[i] = sources[i];
+    }
+    return new TextEncoder().encode(JSON.stringify({records, leg_sources}));
+  }
+  async function download(dayInfo) {
+    const {day, count, sha256} = dayInfo;
+    if (dayInfo.columns === 1) {
+      try {
+        const raw = expand(await request(path(dayInfo, true), 45000), day, count);
+        if (await digest(raw) === sha256) return raw;
+      } catch { /* Retry this date with the original representation. */ }
+    }
+    const raw = await request(path(dayInfo), 45000, true);
+    if (await digest(raw) !== sha256) throw new Error("单日快照校验失败");
+    return raw;
+  }
+  async function daily(current, info, offline, onUpdate = () => {}) {
     const {days, ...data} = offline || await request("./data/index.json?t=" +
       (Date.parse(info?.generated_at_bjt) || Date.now()), 30000);
     if (!validHeader(data, current) || !Array.isArray(days) || !days.length
@@ -136,8 +168,7 @@ window.AeroSnapshots = (() => {
       }
       if (!raw) {
         if (offline) throw new Error("离线快照不完整");
-        raw = await request(path(dayInfo), 45000, true);
-        if (await digest(raw) !== sha256) throw new Error("单日快照校验失败");
+        raw = await download(dayInfo);
       }
       const part = await new Response(raw).json();
       if (!Array.isArray(part?.records) || part.records.length !== count
@@ -146,16 +177,30 @@ window.AeroSnapshots = (() => {
           || !Object.entries(part.leg_sources).every(([i,s]) =>
             /^(0|[1-9]\d*)$/.test(i) && +i < count && typeof s === "string"))
         throw new Error("航班数据或来源索引无效");
+      const packedDay = canPack ? Store.pack(part, day, sha256) : part;
       if (cache && !fromDisk) {
         try { await cache.put(key(dayInfo), new Response(raw)); } catch { /* Still usable in memory. */ }
       }
-      return canPack ? Store.pack(part, day, sha256) : part;
+      return packedDay;
     }
-    // Keep at most two decoded daily files in flight. No full-array copy on refresh.
-    const parts = [];
-    for (let i = 0; i < days.length; i += 2) {
-      parts.push(...await Promise.all(days.slice(i, i+2).map(load)));
+    // A slow day should not stall the next pair. Limit parallel transfers,
+    // preserve chronological order and only expose a fully verified set.
+    const parts = new Array(days.length);
+    const parallel = canPack && !offline && !(window.navigator?.deviceMemory <= 2) ? 3 : 2;
+    let next = 0, complete = 0, failed = false;
+    async function worker() {
+      while (!failed && next < days.length) {
+        const i = next++;
+        try {
+          parts[i] = await load(days[i]);
+          if (!failed && !offline && !current) onUpdate("已核验 " + (++complete) + "/" + days.length + " 天");
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
     }
+    await Promise.all(Array.from({length:Math.min(days.length, parallel)}, worker));
     if (canPack) {
       data.days = days;
       data.records = new Store(parts);
@@ -189,7 +234,7 @@ window.AeroSnapshots = (() => {
     }
     if ((!current && canPack) || (info?.daily_version === 1 && window.crypto?.subtle)) {
       onUpdate(current ? "同步中" : "首次加载中");
-      try { return await daily(current, info); }
+      try { return await daily(current, info, null, onUpdate); }
       catch { /* The site may have changed during download. Verify a complete snapshot. */ }
     }
     onUpdate(current ? "完整同步中" : "首次加载中");
