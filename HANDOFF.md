@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Hangzhou stopover arrivals verified against dated sightings
+
+- Two additional sectors established from the public Hangzhou arrival board and timed, registration-matched ADS-B. GJ8618 LYI–HGH B-8145 landed at 19:38 and MU2274 XIY–HGH B-8648 at 21:27 BJT. No transfer of the earlier MU2274 aircraft across a stop. GJ8668 INC–HGH had already arrived through the automated job.
+- On 33f8d38 the route count rose from 62,110 to 62,112. All 65,322 original rows and all prior identified tails preserved. Both additions matched the static bundle and desktop mirror, all 707,067 SQLite IDs retained, integrity check OK and a second sync gave zero inserts and updates.
+
 ## 2026-12-30 — Keep western and regional lookups usable during a slow first sync
 
 - Prioritize small public lookups and retry a timeout, transport failure or transient gateway failure once. Respect cancellation, Retry-After, denials and missing files. Background day and rating downloads now run at lower priority, allow longer transfers, and stop when superseded by snapshot fallback.
