@@ -210,6 +210,7 @@ def identify(leg, sightings, tails, now):
     """Do not propagate the aircraft across a stop, even on the same flight number."""
     extra = {}
     tail = leg.registration
+    sighting = None
     if not tail:
         sighting = _in_air(leg, sightings, tails)
         if sighting:
@@ -217,6 +218,12 @@ def identify(leg, sightings, tails, now):
             extra.update(registration_source=sighting["source"], radar_captured_at=sighting["captured_at"])
     label = leg.model.upper().strip().replace(" ", "")
     full = FULL_TYPES.get(label)
+    # The public CZ board used A320NEO on CZ6249/6250 operated by
+    # B-8339 and B-8847 (both A320-214). Preserve the board label but
+    # require independent in-flight evidence for the actual variant.
+    ambiguous_a320 = leg.source == "airline_cz" and label == "A320NEO"
+    if ambiguous_a320 and not sighting:
+        return None
     if tail:
         if not tails.get(tail):
             return None
@@ -224,7 +231,13 @@ def identify(leg, sightings, tails, now):
         correction = airframe_correction(tail, hx, model)
         if correction:
             model, extra["model_url"] = correction
-        if (label and model not in FAMILIES.get(label, {full or label})):
+        if ambiguous_a320:
+            if (model not in FAMILIES["A320"] or not hx
+                    or (sighting.get("icao_hex") or "").upper() != hx
+                    or sighting.get("actual_aircraft") != model):
+                return None
+            extra["reported_aircraft"] = label
+        elif label and model not in FAMILIES.get(label, {full or label}):
             return None
         extra["model_source"] = "airframe_reference" if correction else "tar1090"
     elif full:

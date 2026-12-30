@@ -186,6 +186,28 @@ def test_cz_ambiguous_32n_needs_independent_registration():
     assert improved["actual_aircraft"] == "A20N" and improved["prior_observations"] == [old]
 
 
+def test_cz_a320neo_label_needs_timed_variant_evidence():
+    leg, = parse("airline_cz", [dict(CZ, acfleet="A320NEO")], "URCKHG")
+    tails = {**TAILS, "B-8847": ("A320", "7803CC")}
+    hit = dict(HIT, callsign="CSN1234", flight_no="CZ1234", icao_hex="7803CC",
+               captured_at=DATE+"T23:31:00+08:00", registration="B-8847", actual_aircraft="A320")
+
+    def identify(*fixes):
+        return w.identify(leg, w.radar_index(fixes), tails, NOW)
+
+    event = identify(hit)
+    assert (event["actual_aircraft"], event["registration"], event["reported_aircraft"]) == (
+        "A320", "B-8847", "A320NEO")
+    assert event["radar_captured_at"] == hit["captured_at"] and event["model_source"] == "tar1090"
+    neo = dict(hit, registration="B-123A", icao_hex="780001", actual_aircraft="A20N")
+    assert identify(neo)["actual_aircraft"] == "A20N"
+    assert identify(neo, hit) is None and identify() is None
+    for change in (dict(icao_hex=""), dict(icao_hex="780000"), dict(actual_aircraft="UNKNOWN"),
+                   dict(callsign="CSN1235"), dict(captured_at=DATE+"T23:05:00+08:00"),
+                   dict(registration="B-3288", icao_hex="780002", actual_aircraft="A319")):
+        assert identify(dict(hit, **change)) is None
+
+
 def test_tibet_only_correlates_unique_callsign_inside_segment():
     first = dict(TV, DepartureAirport={"LocationCode":"CTU"}, ArrivalAirport={"LocationCode":"XNN"},
                  DepartureDateTime={"Scheduled":DATE+" 08:00","Actual":DATE+" 08:10"},

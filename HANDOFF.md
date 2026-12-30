@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Separate the CZ A320NEO board label from a verified variant
+
+- Found seven timed A320 observations across CZ6249/6250 at Xi'an on Dec 26 and 29 where the carrier response said A320NEO. Both [B-8339](https://www.planespotters.net/airframe/airbus-a320-200-b-8339-china-southern-airlines/epw664) and [B-8847](https://www.planespotters.net/airframe/airbus-a320-200-b-8847-china-southern-airlines/egz2md) are A320-214s.
+- Preserve the exact public label in reported_aircraft and dated movements. Require a unique in-flight callsign match inside the actual segment and agreement on registration, ICAO hex and variant with the aircraft reference. Do not propagate an aircraft across a connection or use a seat code. Other model conflicts remain subject to the existing rejection rules.
+- In an isolated replay this restored six typed segments (one of the seven already had independent evidence). 68 targeted tests, 501 full Python tests and 48 JS tests passed. The stdlib build succeeded. Daily query and storage budgets are unchanged.
+
 ## 2026-12-31 — Exclude retired airport positions from new radar matches
 
 - Corrected the shared VRS coordinate index used for live and archived observations. Amon Carter Field (GSW) and Cartierville (YCV) competed with active runways on 20 earlier observations near DFW and YUL. The change excludes the exact retired locations from new evidence. It leaves historical observations in place and never guesses another endpoint.
