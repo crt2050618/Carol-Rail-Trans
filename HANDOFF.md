@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — 78 additional verified mainland legs and preserved radar history
+
+- Compared the same ten Beijing service dates Dec 20–29 against 17e1a1a using the same operator aliases on both sides. Complete typed domestic legs 68,167 → 68,245 and western legs 3,773 → 3,814. 76 airline_hna and two airline_tv additions, all with registration. These fill missing dates and flight numbers across existing routes. No extra claim about coverage of unobserved flights.
+- Examples include 8L9617 JHG → DLU on Dec 23, TV9827 LXA → XIY and TV9917 MIG → SZX on Dec 29. Preserved every original observation as a current or prior JSON record, retained every local row ID, no pre-existing typed leg removed and no changed registration after normalizing aliases. Fewer raw rows reflect duplicate or unresolved sightings consolidated under the original evidence.
+- Verified 2,086 dated reference matches on a SQLite copy and static build. All 32 western reference samples retained their registrations. 504 actual movements still lacked an independently verifiable type in that interval. Retain them in the pending view, outside aircraft analytics. Integrity check OK and second sync made no writes.
+
 ## 2026-12-30 — Resume interrupted desktop imports and retain original operator evidence
 
 - After the sleeping PC missed 41 real-time and seven archive pushes, the scheduled task caught up at 10:22 BJT. It imported 184,921 new rows and updated 1,904. All 34 local additions in e95beb1 were distinct complete radar legs. No previous leg or raw observation was dropped. The existing ten-minute cloud workflows continued independently.
