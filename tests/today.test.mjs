@@ -133,6 +133,28 @@ test("background refresh retains only the chosen flight leg, date and calendar p
   assert.equal(mount({},"2026-12-31").selected,"2026-12-24");
 });
 
+test("untyped arrivals stay on the selected leg and out of reverse routes", () => {
+  const view = {window: {}, HTMLElement:class {}, customElements:{define(){}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {movements, routeMovements, dayAt} = view.window.AeroView;
+  const items = {
+    TV9917:[[dayAt(-1),"LXA","MIG","10:17","12:07"],[dayAt(-1),"MIG","HGH","12:48","15:00"]],
+    TV9918:[[dayAt(0),"MIG","LXA","10:37","13:11"]],
+    TV9999:[[dayAt(-7),"LXA","MIG","08:01","09:11"],null]
+  };
+  const forward = routeMovements(items,7,(a,b)=>a==="LXA" && b==="MIG");
+  assert.equal(forward.length,1);
+  assert.equal(forward[0].fn,"TV9917");
+  assert.equal(forward[0].on,"12:07");
+  const both = routeMovements(items,7,(a,b)=>[a,b].includes("LXA"));
+  assert.equal(both.length,2);
+  assert.equal(both[0].fn,"TV9918");
+  const selected = movements(items.TV9917,7,{origin:"MIG",destination:"HGH"});
+  assert.equal(selected.length,1);
+  assert.equal(selected[0][4],"15:00");
+  assert.equal(routeMovements(undefined,7,()=>true).length,0);
+});
+
 test("confirmed arrivals use the Beijing date window, separate from typed legs", () => {
   const view = {window: {}, HTMLElement: class {}, customElements: {define() {}}};
   vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);

@@ -7,7 +7,9 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from backend import movement_history
 from backend.aviation_ref import (
+    AIRCRAFT_TYPES,
     get_aircraft_info,
     get_airline_info,
     get_airport_info,
@@ -422,6 +424,7 @@ def compare_route(
     same_city: bool = False,
     include_demo: bool = True,
     db_path: Path = DB_PATH,
+    movement_roots: tuple[Path, ...] = (),
 ) -> dict[str, Any]:
     ori = (origin or "").strip().upper()
     dst = (destination or "").strip().upper()
@@ -449,6 +452,20 @@ def compare_route(
         if not include_demo:
             sql += " AND source != 'demo'"
         flight_rows = conn.execute(sql, params).fetchall()
+        pending = {}
+        if movement_roots:
+            pairs = {(a, b) for a in ori_list for b in dst_list}
+            if bidirectional:
+                pairs |= {(b, a) for a, b in pairs}
+            # Keep demo data and reports without a known model from masking
+            # a real movement. Do not mix these receipts into rankings.
+            typed = {(day, fn, a, b) for day, fn, a, b, model in conn.execute(f"""
+                SELECT flight_date, flight_no, origin, destination, actual_aircraft
+                FROM flight_observations
+                WHERE {cond} AND flight_date BETWEEN ? AND ? AND source != 'demo'
+            """, params) if model in AIRCRAFT_TYPES}
+            pending = movement_history.route_pending(
+                movement_roots, pairs, cutoff, today.isoformat(), typed)
 
     seen_flights: dict[tuple[str, str, str], dict[str, str]] = {}
     for r in flight_rows:
@@ -512,6 +529,7 @@ def compare_route(
         "days": days,
         "include_demo": include_demo,
         "flight_count": len(rankings),
+        "awaiting_aircraft": pending,
         "best_widebody": best_wb,
         "most_stable": most_stable,
         "highest_risk": riskiest,

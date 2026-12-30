@@ -552,14 +552,14 @@
     try {
       const d = await window.AeroAPI.getFlightPattern(fn, days, state.includeDemo, leg);
       if (version !== queryVersion) return;
-      if (!d.found && d.legs?.length) {
+      const arrivals = !d.found && AeroView.movements(d.awaiting_aircraft, days, leg);
+      if (!d.found && d.legs?.length && !arrivals.length) {
         showToast("所选航段在当前窗口无记录，已切换到有记录的航段", "info");
         return searchFlight(fn, false, AeroView.leg(d.legs[0]));
       }
       if (!d.found) {
-        const arrivals = AeroView.movements(d.awaiting_aircraft, days);
         if (arrivals.length) {
-          state.currentLeg = null;
+          state.currentLeg = leg;
           return AeroView.arrivalsOnly(container, d.flight_no, arrivals, d.airline?.name_zh, d.airline?.icao);
         }
         container.innerHTML = `
@@ -897,6 +897,18 @@
 
     try {
       const d = await window.AeroAPI.compareRoute(ori, dst, days, bidir, state.includeDemo, sameCity);
+      const pending = AeroView.routeMovements(d.awaiting_aircraft, days, () => true);
+      function showArrivals() {
+        AeroView.routeArrivals(container, pending, !d.flight_count, (fn, leg) => {
+          document.getElementById("flightDays").value = String(days);
+          switchTab("flight");
+          searchFlight(fn, true, leg);
+        });
+      }
+      if (!d.flight_count && pending.length) {
+        container.replaceChildren();
+        return showArrivals();
+      }
       if (!d.flight_count) {
         container.innerHTML = `<div class="card empty-state">近 ${days} 天本地库暂无 ${esc(ori)} → ${esc(dst)} 的航班记录。试试上方热门航线，或导入该航线历史数据。</div>`;
         return;
@@ -992,6 +1004,7 @@
         });
       });
 
+      showArrivals();
       const decorate = AeroLibrary.addFlightLogos(container, d.flights);
       window.AeroCharts.renderRouteComparison("chartRouteCompare", d, decorate);
     } catch (err) {

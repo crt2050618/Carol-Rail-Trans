@@ -61,6 +61,52 @@ def test_desktop_rollover_scope_and_suppression_by_exact_leg_only(tmp_path):
     assert not h.local_pending([tmp_path], "CZ1234", DAY, DAY, ())
 
 
+def test_route_only_movements_have_no_weight_and_follow_city_direction_dates(tmp_path, monkeypatch):
+    from backend.database import init_db, get_conn, upsert_flight_record
+    from backend.services import analytics as a
+    monkeypatch.setattr(a, "_today", lambda: NOW.date())
+    db = tmp_path / "routes.db"
+    init_db(db)
+    roots = (tmp_path / "repo", tmp_path / "mirror")
+    for path in roots:
+        h.store(path, [CHECK, CHECK], NOW)
+
+    def route(origin="URC", dest="KHG", both=False, cities=True):
+        return a.compare_route(origin, dest, bidirectional=both, days=7, same_city=cities,
+                               db_path=db, movement_roots=roots)
+
+    sample = {"CZ6809": [[DAY, "URC", "KHG", "20:50", "22:32"]]}
+    result = route()
+    assert not result["flights"] and result["flight_count"] == 0
+    assert result["best_widebody"] is None and result["most_stable"] is None
+    assert result["awaiting_aircraft"] == sample
+    assert not route("KHG", "URC")["awaiting_aircraft"]
+    assert route("KHG", "URC", True)["awaiting_aircraft"] == sample
+
+    def check(fn, origin, destination):
+        return LEG.source, DAY, fn, [[fn, origin, destination, *ROW[3:]]]
+    h.store(roots[1], [check("CZ6900", "TFU", "KHG")], NOW)
+    assert route("CTU")["awaiting_aircraft"] == {"CZ6900": [[DAY, "TFU", "KHG", "20:50", "22:32"]]}
+    assert not route("CTU", cities=False)["awaiting_aircraft"]
+    h.store(roots[0], [check("CZ6900", "TFU", "URC")], NOW)
+    assert not route("CTU")["awaiting_aircraft"]
+
+    def record(day):
+        with get_conn(db) as conn:
+            upsert_flight_record(conn, dict(flight_no="CZ6809", flight_date=day, origin="URC", destination="KHG",
+                                            actual_aircraft="B738", source="adsb_lol", registration="B-1234"))
+
+    record("2026-12-28")
+    expected = a.compare_route("URC", "KHG", days=7, db_path=db)
+    mixed = route()
+    assert mixed["awaiting_aircraft"] == sample
+    assert mixed["flights"] == expected["flights"] and mixed["flight_count"] == 1
+    record(DAY)
+    assert not route()["awaiting_aircraft"]
+    monkeypatch.setattr(a, "_today", lambda: (NOW + timedelta(days=10)).date())
+    assert not route()["awaiting_aircraft"]
+
+
 def test_original_misses_are_directed_leads_and_no_result_is_not_a_flight(tmp_path):
     assert len(h.WATCH) == 30
     assert h.targets("airline_cz", "KHGURC") == ["CZ6810", "CZ8604"]

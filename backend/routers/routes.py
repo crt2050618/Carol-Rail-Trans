@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Query
 
+from backend.config import BASE_DIR
 from backend.services.analytics import compare_route, list_popular_routes
 
 router = APIRouter(prefix="/api/routes", tags=["routes"])
@@ -32,4 +33,5 @@ def api_compare_route(
         bidirectional=bidirectional,
         same_city=same_city,
         include_demo=include_demo,
+        movement_roots=(BASE_DIR / "cloud_data/movements", BASE_DIR / "data/auto_sync/repo/cloud_data/movements"),
     )

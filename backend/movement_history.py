@@ -155,8 +155,8 @@ def _day_cache(path, modified_ns, size):
     return frozenset(read_day(path.parent, path.stem)[1])
 
 
-def local_pending(roots, fn, cutoff, today, typed):
-    """Union the checkout and the desktop sync mirror. Do not write to SQLite."""
+def _local_arrivals(roots, cutoff, today, fn=None):
+    """Resolve conflicts across mirrors before filtering by destination."""
     dated = defaultdict(set)
     for directory in roots:
         for path in directory.glob("????-??-??.json"):
@@ -167,6 +167,22 @@ def local_pending(roots, fn, cutoff, today, typed):
                 arrivals = _day_cache(path, stat.st_mtime_ns, stat.st_size)
             except (OSError, ValueError):
                 continue
-            dated[path.stem].update(r for r in arrivals if r[0] == fn)
-    return sorted(compact(day, item) for day, rows in dated.items()
-                  for item in unambiguous(rows) if (day, item[1], item[2]) not in typed)
+            dated[path.stem].update(r for r in arrivals if not fn or r[0] == fn)
+    for day, rows in dated.items():
+        for item in unambiguous(rows):
+            yield day, item
+
+
+def local_pending(roots, fn, cutoff, today, typed):
+    """Union the checkout and the desktop sync mirror. Do not write to SQLite."""
+    return sorted(compact(day, item) for day, item in _local_arrivals(roots, cutoff, today, fn)
+                  if (day, item[1], item[2]) not in typed)
+
+
+def route_pending(roots, pairs, cutoff, today, typed):
+    """Same compact shape as Pages. Suppress only the matching dated, identified leg."""
+    pending = defaultdict(list)
+    for day, item in _local_arrivals(roots, cutoff, today):
+        if item[1:3] in pairs and (day, *item[:3]) not in typed:
+            pending[item[0]].append(compact(day, item))
+    return {fn: sorted(rows) for fn, rows in sorted(pending.items())}

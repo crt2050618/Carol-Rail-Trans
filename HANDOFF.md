@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Show confirmed movements even when the aircraft is unknown
+
+- Desktop and Pages route comparison now show the airline's actual takeoff and landing clocks on a separate scrollable list. It opens automatically when no typed flight is available. Clicking keeps the date window and exact direction. Unknown aircraft do not receive a guess, photo, rating or widebody score. A confirmed aircraft for the same date, flight and airport pair suppresses the pending row.
+- Recount from the Pages build at 6529328, Dec 20–29 inclusive, found 616 dated movements (550 western pairs) outside the aircraft inventory. These expose 104 additional flight/route combinations including 34 directed airport pairs without typed coverage (30 western). This is a display gain only. LXA→MIG shows 10 TV9917 movements. URC→YIN shows 25 pending movements alongside the ranking.
+- Tested 320/390px Pages and 1366px desktop, both themes, drilldown, reverse directions, city expansion and typed suppression. 460 pytest and 44 JS tests passed. Python-only build generated 698,159 records. No stored flights or receipts edited.
+
 ## 2026-12-30 — Dated western airline reconciliation, batch M
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 64 mainland sectors (25 Sichuan, 39 HNA group) with 64 registrations. Mainland 69881 → 69945 records, 3600 → 3600 directed pairs. Western pairs 465 → 465 and 22 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.

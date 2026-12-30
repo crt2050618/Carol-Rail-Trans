@@ -63,12 +63,52 @@ window.AeroView = (() => {
   }
   const airlineColors = {"3U":"#df384b", CA:"#e33841", MU:"#2466d0", CZ:"#008ec9", MF:"#2679d2",
     HU:"#d63142", HO:"#a05e39", ZH:"#e25137", SC:"#2866be", "9C":"#4a981f", CX:"#008379"};
-  function movements(items, days) {
+  function movements(items, days, selected = null) {
     const earliest = dayAt(1-days), last = dayAt(0);
     return (Array.isArray(items) ? items : []).filter(item =>
       Array.isArray(item) && item.length === 5 && item.every(value => typeof value === "string") &&
+      (!selected || (item[1] === selected.origin && item[2] === selected.destination)) &&
       item[0] >= earliest && item[0] <= last).sort((a,b) => b[0].localeCompare(a[0]) || a[3].localeCompare(b[3]));
   }
+  function routeMovements(mapping, days, matches) {
+    const rows = [];
+    for (const [fn, items] of Object.entries(mapping || {})) {
+      for (const [day, origin, destination, off, on] of movements(items, days)) {
+        if (matches(origin, destination)) rows.push({fn, day, origin, destination, off, on});
+      }
+    }
+    return rows.sort((a,b) => b.day.localeCompare(a.day) || a.off.localeCompare(b.off)
+      || a.fn.localeCompare(b.fn) || a.origin.localeCompare(b.origin));
+  }
+
+  function routeArrivals(root, rows, only, show, operators = {}) {
+    if (!rows.length) return;
+    const panel = el("details", "av-board");
+    panel.open = only;
+    const header = el("summary", "");
+    const total = new Set(rows.map(r => r.fn)).size;
+    header.append(el("strong", "", "已落地 · 机型待核"),
+      el("span", "", total + " 个航班号 · " + rows.length + " 个航段"));
+    const note = el("p", "av-note", "航司公布的实际起降时间（北京时间）。机型核实前不参与排行。");
+    const list = el("div", "av-board-list");
+    for (const row of rows) {
+      const route = row.origin + " → " + row.destination;
+      const jump = control("", "查看 " + row.fn + " " + route + " 的执飞记录", () => show(row.fn, leg(row)));
+      jump.className = "av-board-row mono";
+      const number = el("strong", "", row.fn);
+      const code = row.fn.slice(0, 2);
+      AeroLibrary.addFlightLogo(number, code, operators[code]);
+      const time = el("time", "", row.day);
+      time.dateTime = row.day;
+      const clock = row.off + " – " + row.on;
+      jump.append(number, el("span", "", route), time, el("span", "", clock));
+      jump.setAttribute("aria-label", [row.fn,route,row.day,clock,"查看执飞记录"].join(" "));
+      list.append(jump);
+    }
+    panel.append(header, note, list);
+    root.prepend(panel);
+  }
+
   function arrivalList(fn, items, open = false) {
     const panel = el("details", "av-arrivals");
     panel.open = open;
@@ -215,5 +255,5 @@ window.AeroView = (() => {
     draw();
     photo();
   }
-  return {mount,choose,dayAt,leg,legKey,movements,arrivalsOnly,calendarState};
+  return {mount,choose,dayAt,leg,legKey,movements,arrivalsOnly,routeMovements,routeArrivals,calendarState};
 })();

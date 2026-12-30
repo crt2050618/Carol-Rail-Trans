@@ -459,16 +459,16 @@
     document.getElementById("flightInput").value = fn;
     const days = Number(document.getElementById("flightDays").value || 30);
     const d = analyzeFlightLocal(fn, days, leg, state.bundle ? state.records : firstResult.records);
-    if (!d.found && d.legs?.length) {
+    const awaiting = flightMeta()?.awaiting_aircraft?.[fn];
+    const arrivals = !d.found && AeroView.movements(awaiting, days, leg);
+    if (!d.found && d.legs?.length && !arrivals.length) {
       toast("该航段在当前窗口无记录，已切换到有记录的航段");
       return renderFlight(fn, false, AeroView.leg(d.legs[0]));
     }
-    state.currentLeg = d.found ? {origin:d.origin, destination:d.dest} : null;
+    state.currentLeg = d.found ? {origin:d.origin, destination:d.dest} : (arrivals.length ? leg : null);
     const area = document.getElementById("flightResultArea");
-    const awaiting = flightMeta()?.awaiting_aircraft?.[fn];
 
     if (!d.found) {
-      const arrivals = AeroView.movements(awaiting, days);
       if (arrivals.length) {
         const carrier = fn.slice(0,2);
         return AeroView.arrivalsOnly(area, fn, arrivals, airlineName(carrier), flightMeta().airline_icao?.[carrier]);
@@ -755,9 +755,22 @@
     const dstSet = new Set(expandCityAirports(dst, sameCity));
 
     const start = AeroView.dayAt(-29), end = AeroView.dayAt(0);
-    const matched = state.records.select((fn, from, to) =>
-      (oriSet.has(from) && dstSet.has(to)) || (bidir && dstSet.has(from) && oriSet.has(to)), start, end);
+    const matches = (from, to) =>
+      (oriSet.has(from) && dstSet.has(to)) || (bidir && dstSet.has(from) && oriSet.has(to));
+    const matched = state.records.select((fn, from, to) => matches(from, to), start, end);
     const area = document.getElementById("routeResultArea");
+    const pending = AeroView.routeMovements(state.bundle.awaiting_aircraft, 30, matches);
+    function showArrivals() {
+      AeroView.routeArrivals(area, pending, !matched.length, (fn, leg) => {
+        document.getElementById("flightDays").value = "30";
+        switchTab("flight");
+        renderFlight(fn, true, leg);
+      }, state.bundle.airline_icao);
+    }
+    if (!matched.length && pending.length) {
+      area.replaceChildren();
+      return showArrivals();
+    }
     if (!matched.length) {
       area.innerHTML = `<div class="card empty-box">近 30 天云端暂未捕获 ${esc([...oriSet].join("/"))} ${bidir ? "⇄" : "→"} ${esc([...dstSet].join("/"))} 的匹配记录，可点击上方热门航线查看。</div>`;
       return;
@@ -821,6 +834,7 @@
     );
 
     const rows = list.map(f => [f.flight_no, f.dominant.short, f.wbRate, f.score, f.origin+" → "+f.dest]);
+    showArrivals();
     const decorate = AeroLibrary.addFlightLogos(area, list, state.bundle.airline_icao);
     mountChart("mChartRoute", (t, chart) => window.routeRankingOption(chart, t, rows, decorate));
   }

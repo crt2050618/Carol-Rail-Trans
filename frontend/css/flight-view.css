@@ -93,6 +93,42 @@ h3 ap-icon { margin-right:3px; color:var(--av-blue); }
 .av-takeaway strong { color:var(--av-good); font-size:14px; }
 .av-takeaway strong.limited { color:var(--av-warn); }
 .av-note { color:var(--av-sub); font-size:12px; margin-top:6px; }
+.av-board {
+  margin:0 0 16px; padding:14px 18px; border:1px solid color-mix(in srgb,var(--av-sub) 22%,transparent);
+  border-radius:16px; background:var(--av-panel); color:var(--av-ink);
+}
+.av-board > summary {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px 14px; cursor:pointer;
+  list-style:none; font-size:14px; min-height:28px;
+}
+.av-board > summary::-webkit-details-marker { display:none; }
+.av-board > summary strong { color:var(--av-warn); }
+.av-board > summary span { color:var(--av-sub); font-size:13px; }
+.av-board > summary::after {
+  content:""; width:7px; height:7px; border:solid var(--av-sub); border-width:0 2px 2px 0;
+  transform:rotate(45deg); margin:0 4px 4px auto;
+}
+.av-board[open] > summary::after { transform:rotate(225deg); margin-bottom:-4px; }
+.av-board-list { max-height:304px; overflow-y:auto; margin-top:10px; scrollbar-width:thin; }
+.av-board-row {
+  display:grid; width:100%; padding:12px 8px; grid-template-columns:1fr 1fr 1fr 1.1fr;
+  align-items:center; gap:5px 10px; border:none; border-radius:0; background:transparent;
+  text-align:left; font-size:14px; font-weight:500; color:var(--av-ink); cursor:pointer;
+  border-top:1px solid color-mix(in srgb,var(--av-sub) 18%,transparent);
+}
+.av-board-row strong { color:var(--av-blue); }
+.av-board-row time { color:var(--av-sub); }
+.av-board-row span:last-child { text-align:right; }
+.av-board-row:hover { background:var(--av-wash); }
+.av-board summary:focus-visible, .av-board-row:focus-visible { outline:2px solid var(--av-blue); outline-offset:-2px; }
+@media(max-width:660px) {
+  .av-board { padding:12px; }
+  .av-board > summary { gap:4px 8px; }
+  .av-board > summary span { order:1; flex-basis:100%; }
+  .av-board-row { grid-template-columns:minmax(0,1fr) auto; font-size:13px; padding:10px 4px; }
+  .av-board-row strong { font-size:14px; }
+  .av-board-row span { text-align:right; }
+}
 .av-arrivals { margin-top:14px; padding:12px 14px; border-radius:12px; background:var(--av-fill); }
 .av-arrivals summary { cursor:pointer; font-size:14px; font-weight:600; color:var(--av-warn); }
 .av-arrivals summary:focus-visible { outline:2px solid var(--av-blue); outline-offset:4px; }
