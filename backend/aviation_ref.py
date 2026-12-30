@@ -884,6 +884,49 @@ _AIRFRAME_CORRECTIONS = {
 }
 
 
+# Verified on Dec 30, 2026. Mode S addresses and registrations can be reused.
+# Apply only to dated commercial radar observations matching the entire old
+# tuple and the operator, never to historical aircraft pages or airline data.
+_DATED_TRANSPONDERS = {
+    "899145": ("SJX", "B-17010", "AT76", "B-58555", "A35K",
+               "https://www.planespotters.net/airframe/airbus-a350-1000-b-58555-starlux-airlines/e5zjnx"),
+    "89913F": ("EVA", "B-15237", "DH8C", "B-17889", "B789",
+               "https://www.planespotters.net/airframe/boeing-787-9-b-17889-eva-air/38o4lg"),
+    "C0616E": ("POE", "C-GKXH", "DH8D", "C-GKXH", "E295",
+               "https://www.flightradar24.com/data/aircraft/C-GKXH"),
+    "C06173": ("POE", "C-GKXM", "DH8D", "C-GKXM", "E295",
+               "https://www.flightradar24.com/data/aircraft/C-GKXM"),
+    "C06183": ("POE", "C-GKYC", "DH8D", "C-GKYC", "E295",
+               "https://www.flightradar24.com/data/aircraft/C-GKYC"),
+}
+
+
+def dated_airframe(row, day=""):
+    """Resolve a stale feed label at read time. Never rewrite the source snapshot."""
+    entry = _DATED_TRANSPONDERS.get(row.get("icao_hex"))
+    if not entry or row.get("source") not in {"adsb_lol", "adsb_fi", "opensky", "airplanes_live"}:
+        return row
+    operator, previous, reported, registration, model, url = entry
+    cs = row.get("callsign") or ""
+    label = row.get("flight_date") or day
+    if (row.get("registration") != previous or row.get("actual_aircraft") != reported
+            or not re.fullmatch(operator + r"[0-9]{1,4}", cs)
+            or flight_identity(cs) != flight_identity(row.get("flight_no"))
+            or not isinstance(label, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", label)
+            or label < "2026-12-20" or (day and label != day)):
+        return row
+    from datetime import date
+    try:
+        date.fromisoformat(label)
+    except ValueError:
+        return row
+    info = get_aircraft_info(model)
+    return dict(row, registration=registration, actual_aircraft=model,
+                reported_registration=previous, reported_aircraft=reported,
+                aircraft_subtype=info["name"], is_widebody=info["is_widebody"],
+                model_source="airframe_reference", model_url=url)
+
+
 def airframe_correction(registration, icao_hex, reported, flight_date=""):
     """Return a verified type and source only for a known registry discrepancy."""
     # Canada re-used the registration and Mode S code. Never apply the

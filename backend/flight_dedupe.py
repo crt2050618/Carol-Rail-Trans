@@ -1,5 +1,6 @@
 """Shared comparison for daily snapshots, Pages and local cleanup."""
-from backend.aviation_ref import (REASSIGNED_IATA, REGIONAL_TYPES, airframe_correction, flight_identity, get_airline_info,
+from backend.aviation_ref import (REASSIGNED_IATA, REGIONAL_TYPES, airframe_correction, dated_airframe,
+                                  flight_identity, get_airline_info,
                                   legacy_operator_label, legacy_radar_number, normalize_flight_no)
 from backend.database import SOURCE_PRIORITY
 from backend.flight_legs import EVIDENCE, PENDING, RADAR, WESTERN_AIRLINES, merge_radar_times, remember
@@ -82,6 +83,14 @@ def combine(group):
                         and (not best.get(partner) or best[partner] == other.get(partner))):
                     best[field] = other[field]
     return best
+
+
+def client_records(rows, day):
+    """Share the same resolved identities between the website and SQLite."""
+    records = deduplicate(rows, day)
+    for i, row in enumerate(records):
+        records[i] = dated_airframe(row, day)
+    return records
 
 
 def deduplicate(rows, day=""):

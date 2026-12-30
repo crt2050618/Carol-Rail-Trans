@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from backend.flight_dedupe import deduplicate, leg_key
+from backend.flight_dedupe import client_records, deduplicate, leg_key
 import re
 import shutil
 import subprocess
@@ -384,7 +384,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                 files_read += 1
                 if automatic:
                     # Increment this prefix when normalization or eligibility changes.
-                    digest = "5:" + hashlib.sha256(raw).hexdigest()
+                    digest = "6:" + hashlib.sha256(raw).hexdigest()
                     saved = conn.execute("SELECT row_count,exported FROM snapshot_checkpoints "
                                          "WHERE flight_date=? AND digest=?", (p.stem, digest)).fetchone()
                     if saved:
@@ -395,7 +395,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                         else:
                             imported[p.stem] = digest
                         continue
-                rows = deduplicate(read_rows(raw, p.stem), p.stem)
+                rows = client_records(read_rows(raw, p.stem), p.stem)
                 del raw
                 if automatic:
                     # No concurrent write between the local comparison and

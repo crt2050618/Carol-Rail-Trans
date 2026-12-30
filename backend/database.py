@@ -10,6 +10,7 @@ from typing import Any, Iterator
 
 from backend.aviation_ref import (
     airframe_correction,
+    dated_airframe,
     extract_airline_iata,
     flight_identity,
     flight_no_to_callsign,
@@ -429,6 +430,7 @@ def _normalize_cgz(conn):
 
 def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
     """Insert or smartly upgrade a flight record. Returns 'inserted', 'updated', or 'skipped'."""
+    rec = dated_airframe(rec)
     flight_no = normalize_flight_no(rec.get("flight_no", ""))
     flight_date = (rec.get("flight_date") or "").strip()[:10]
     if not flight_no or not flight_date:
@@ -491,9 +493,15 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
         flag_only = (status == PENDING and source in RADAR and existing["source"] in RADAR
                      and destination == existing["destination"] and origin)
         correction = airframe_correction(registration, rec.get("icao_hex"), existing["actual_aircraft"], flight_date)
+        # An independent type correction can coexist with a higher-priority
+        # local radar source. Require the same aircraft, call and directed leg.
+        same_observation = (source == existing["source"] and status == existing["status"]
+                            and source in RADAR | {"airport_ctu", "airport_hak", "adsb_trace"})
+        radar_pair = (source in RADAR and existing["source"] in RADAR and origin and destination
+                      and existing["callsign"] and existing["callsign"] == rec.get("callsign")
+                      and (status == PENDING) == (existing["status"] == PENDING))
         if (correction and correction[0] == actual_aircraft and registration == existing["registration"]
-                and source == existing["source"] and source in RADAR | {"airport_ctu", "airport_hak", "adsb_trace"}
-                and status == existing["status"] and destination == existing["destination"]):
+                and destination == existing["destination"] and (same_observation or radar_pair)):
             # A corrected airframe does not change or resolve a pending route.
             import json
             conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",

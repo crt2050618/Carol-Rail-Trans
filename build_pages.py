@@ -11,7 +11,7 @@ import hashlib
 import json
 from backend.flight_legs import EVIDENCE, RADAR, visible_rows
 from backend import movement_history as history
-from backend.flight_dedupe import deduplicate
+from backend.flight_dedupe import client_records
 import re
 import shutil
 import tempfile
@@ -189,7 +189,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
             raise ValueError(f"Invalid snapshot {p.name}, refusing to publish partial data")
         dates_included.append(p.stem)
         typed = set()
-        for r in visible_rows(deduplicate(rows, p.stem), p.stem):
+        for r in visible_rows(client_records(rows, p.stem), p.stem):
             fn = (r.get("flight_no") or "").strip().upper()
             fdate = (r.get("flight_date") or p.stem).strip()[:10]
             if r.get("source") == "demo":

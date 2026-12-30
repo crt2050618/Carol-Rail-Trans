@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.aviation_ref import (
+    dated_airframe,
     extract_airline_iata,
     get_aircraft_info,
     normalize_flight_no,
@@ -466,19 +467,8 @@ async def run_regional_radar_sweep(
             reg = ac.get("registration", "")
             src = ac.get("source") or "adsb_lol"
 
-            if reg:
-                upsert_aircraft_fleet(
-                    conn,
-                    {
-                        "registration": reg,
-                        "icao_hex": ac.get("hex", ""),
-                        "aircraft_icao": ac_code,
-                        "airline_iata": airline_iata,
-                        "source": src,
-                    },
-                )
-
-            rec = {
+            rec = dated_airframe({
+                "icao_hex": ac.get("hex", ""),
                 "flight_no": flight_no,
                 "callsign": cs,
                 "airline_iata": airline_iata,
@@ -492,7 +482,12 @@ async def run_regional_radar_sweep(
                 "source": src,
                 "confidence": 0.95 if src != "opensky" else 0.85,
                 "notes": f"四源雷达捕获[{src}] (高度 {ac.get('alt_baro', '-')} ft, 地速 {ac.get('ground_speed', '-')} kt)",
-            }
+            })
+            if rec["registration"]:
+                upsert_aircraft_fleet(conn, {
+                    "registration": rec["registration"], "icao_hex": rec["icao_hex"],
+                    "aircraft_icao": rec["actual_aircraft"], "airline_iata": airline_iata, "source": src,
+                })
             status = upsert_flight_record(conn, rec)
             if status == "inserted":
                 inserted += 1

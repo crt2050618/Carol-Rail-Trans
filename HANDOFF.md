@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Aircraft identity and desktop consistency
+
+- Replayed archive 1d65eeb on Dec 20 against its immediate parent. 58,964 → 59,506 typed legs (+542 including 525 matched via padded calls, 24 regional, four domestic). Zero lost keys, raw observations or prior assigned registrations. On the published site and PC all 1,125 sectors from airline batches B through G were present. Both views of the eight G samples, including both CZ6655 legs and the C909, loaded actual registration photos at 1366 and 390 px.
+- Matched the former ICAO address, registration, type, operator call, flight number, radar provenance and date before applying dated aircraft references at the client boundary. This leaves the raw source files and undated historical registration lookups unchanged. [STARLUX 899145](https://www.flightradar24.com/data/aircraft/B-58555) and [EVA 89913F](https://www.flightradar24.com/data/aircraft/B-17889) require the new registration as well as type. Porter C-GKXH, C-GKXM and C-GKYC require E195-E2. Do not extrapolate to other calls or dates before Dec 20.
+- A stronger local radar source had prevented five independently verified type corrections from applying. Keep its source, time, notes, route, observation status and ID when only the aircraft type is being corrected. Desktop checkpoint prefix 6 re-reads each changed interpretation once. On an isolated copy of 686,078 local rows, all IDs survived and 129 revisions had exact prior rows in history (53 registration and model, 71 Porter models, five cross-source models). A second run wrote no flight records. All 609,972 dated typed sectors for Dec 20–29 matched the local Pages bundle, including registration and type. SQLite integrity and source-file hash checks passed.
+- 350 pytest, 34 Node checks and the stdlib Pages build passed.
+
 ## 2026-12-30 — Dated western airline reconciliation, batch G
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 108 mainland sectors (7 Sichuan, 82 HNA group, 19 China Southern) with 101 registrations. Mainland 69369 → 69477 records, 3563 → 3579 directed pairs. Western pairs 446 → 449 and 42 additional western records. Regional aircraft gained 10 records. All 32 reference samples retained their matching registrations.
