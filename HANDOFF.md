@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Xiamen backfill on the active day
+
+- Applied only the 24 missing sectors found on the Dec 30 XMN board. At ff3a18b this raised today's routed count from 51,361 to 51,385 without changing the collector timestamp. Examples include SC4786 XMN → TAO, MF8094 YNZ → XMN and FU6717 XMN → HSN. All have an exact in-window registration.
+- All 54,057 prior raw rows retained. Both the Dec 30 test website and the desktop database copy had the 24 named registrations and 51,385 complete legs. All 688,329 SQLite IDs retained, integrity check passed and the second import did not change flight records.
+
 ## 2026-12-30 — Xiamen Gaoqi actual movement board
 
 - The existing collector rotates one page of [departures](https://www.xiamenairport.com.cn/hbxx/hbxx.aspx) or [arrivals](https://www.xiamenairport.com.cn/hbxx/hbxx-lkdd.aspx) after 07:00 BJT. Bounded same-day retry queue for radar delays. Existing per-host backoff, including 403/429, isolates the board from the rest of the sweep.
