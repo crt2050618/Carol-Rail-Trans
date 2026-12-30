@@ -120,6 +120,14 @@ window.AeroSnapshots = (() => {
     if (await digest(raw) !== sha256) throw new Error("单日快照校验失败");
     return raw;
   }
+  async function readRatings(bytes, sha256) {
+    if (!/^[a-f0-9]{64}$/.test(sha256) || await digest(bytes) !== sha256)
+      throw new Error("航段评分校验失败");
+    const scores = await new Response(bytes).json();
+    if (!scores || typeof scores !== "object" || Array.isArray(scores)) throw new Error("航段评分无效");
+    return scores;
+  }
+
   // Only the requested number may be shown before all dates have loaded.
   // Buckets contain every available date, leg and source for their numbers.
   async function byFlight(index, fn, signal) {
@@ -133,10 +141,18 @@ window.AeroSnapshots = (() => {
     const [count, hash] = entry;
     if (!Number.isSafeInteger(count) || count < 1 || count > index.stats.total_records
         || !/^[a-f0-9]{64}$/.test(hash)) return null;
-    const response = await fetch("./data/flights/" + group + ".json.gz?v=" + hash,
-      {signal, cache:"no-store", priority:"high"});
-    if (!response.ok) return null;
-    let bytes = await response.arrayBuffer();
+    const scoreHash = index.rating_groups?.[group];
+    if (index.rating_groups && !/^[a-f0-9]{64}$/.test(scoreHash)) return null;
+    const priority = {signal, cache:"no-store", priority:"high"};
+    const [response, scores] = await Promise.all([
+      fetch("./data/flights/" + group + ".json.gz?v=" + hash, priority),
+      scoreHash && fetch("./data/ratings/" + group + ".json?v=" + scoreHash, priority)
+    ]);
+    if (!response.ok || (scoreHash && !scores.ok)) return null;
+    const [payload, ratings] = await Promise.all([
+      response.arrayBuffer(), scores && scores.arrayBuffer().then(raw => readRatings(raw, scoreHash))
+    ]);
+    let bytes = payload;
     // Some static hosts set Content-Encoding and fetch already decoded it.
     const header = new Uint8Array(bytes);
     if (header[0] === 31 && header[1] === 139) {
@@ -164,7 +180,7 @@ window.AeroSnapshots = (() => {
       if (tuple[8]) leg_sources[records.length] = tuple[8];
       records.push(row);
     }
-    return {number:records[0][0], records: Store.from({records, leg_sources})};
+    return {number:records[0][0], records: Store.from({records, leg_sources}), ratings};
   }
 
   function operatorAlias(index, call) {
@@ -174,8 +190,8 @@ window.AeroSnapshots = (() => {
     return airline ? airline + call[2] : null;
   }
 
-  async function daily(current, info, offline, onUpdate = () => {}, onIndex) {
-    const {days, ...data} = offline || await request("./data/index.json?t=" +
+  async function daily(current, info, offline, onUpdate = () => {}, onIndex, start) {
+    const {days, ...data} = offline || start || await request("./data/index.json?t=" +
       (Date.parse(info?.generated_at_bjt) || Date.now()), 30000);
     if (!validHeader(data, current) || !Array.isArray(days) || !days.length
         || (info && (data.generated_at_bjt !== info.generated_at_bjt
@@ -189,7 +205,7 @@ window.AeroSnapshots = (() => {
       total += count;
     }
     if (total !== data.stats.total_records) throw new Error("总记录数不符");
-    if (!current && !offline && data.flight_groups) onIndex?.(data);
+    if (!current && !offline && data.flight_groups) onIndex?.({...data});
     const old = new Map();
     if (packed(current)) {
       for (const p of current.records.parts) old.set(p.day, p);
@@ -255,7 +271,17 @@ window.AeroSnapshots = (() => {
         }
       }
     }
-    await Promise.all(Array.from({length:Math.min(days.length, parallel)}, worker));
+    // Only complete, matching scores can enter the offline cache. A small
+    // response for one requested number never becomes a global score table.
+    const tasks = Array.from({length:Math.min(days.length, parallel)}, worker);
+    if (start) {
+      const hash = data.ratings_sha256;
+      tasks.push(request("./data/ratings.json?v=" + hash, 90000, true)
+        .then(raw => readRatings(raw, hash)).then(scores => { data.ratings = scores; }));
+      delete data.ratings_sha256;
+      delete data.rating_groups;
+    }
+    await Promise.all(tasks);
     if (canPack) {
       data.days = days;
       data.records = new Store(parts);
@@ -289,6 +315,13 @@ window.AeroSnapshots = (() => {
     }
     if ((!current && canPack) || (info?.daily_version === 1 && window.crypto?.subtle)) {
       onUpdate(current ? "同步中" : "首次加载中");
+      if (!current && canPack && onIndex) {
+        try {
+          const start = await request("./data/start.json?t=" + Date.now(), 20000);
+          if (start.rating_groups && /^[a-f0-9]{64}$/.test(start.ratings_sha256))
+            return await daily(null, null, null, onUpdate, onIndex, start);
+        } catch { /* Legacy deployment or transfer error. Retry with the full index. */ }
+      }
       try { return await daily(current, info, null, onUpdate, onIndex); }
       catch { /* The site may have changed during download. Verify a complete snapshot. */ }
     }

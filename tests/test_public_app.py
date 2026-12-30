@@ -114,6 +114,32 @@ def test_daily_updates_rebuild_identical_records_and_provenance(tmp_path):
     assert {**manifest, "records": records, "leg_sources": sources} == full
 
 
+def test_ratings_in_first_flight_are_the_exact_precomputed_scores(tmp_path):
+    from build_pages import _write_daily_updates
+    day = "2026-12-20"
+    names = ["CA1519", "CCA1519", "9I001", "FIN7PA", "STA601", "G54445"]
+    records = [[fn, day, "PEK", "SHA", "A319", "", fn[:2], 0] for fn in names]
+    ratings = {fn + "|PEK|SHA": {7: [86, "B", i], 10: [94, "A", i]} for i, fn in enumerate(names[:-1])}
+    _write_daily_updates(tmp_path, dict(records=records, leg_sources={}, ratings=ratings))
+    start = json.loads((tmp_path / "start.json").read_bytes())
+    main = json.loads((tmp_path / "index.json").read_bytes())
+    hashes = start.pop("rating_groups")
+    merged = {}
+    for label, sha in hashes.items():
+        raw = (tmp_path / "ratings" / (label + ".json")).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == sha
+        rows = json.loads(gzip.decompress((tmp_path / "flights" / (label + ".json.gz")).read_bytes()))
+        group = json.loads(raw)
+        assert not merged.keys() & group.keys()
+        assert set(group) == {row[0] + "|PEK|SHA" for row in rows if row[0] in names[:-1]}
+        merged.update(group)
+    assert hashes.keys() == main["flight_groups"].keys()
+    raw = (tmp_path / "ratings.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == start.pop("ratings_sha256")
+    assert merged == json.loads(raw) == main.pop("ratings")
+    assert start == main
+
+
 def test_column_transport_keeps_operating_prefixes_and_uncertain_routes():
     labels = [("CA1519", "CA"), ("9I001", "9I"), ("CA1519", "CA"), ("STA601", "STA"),
               ("9I53A", "9I"), ("TBA907", "TV"), ("8L99", "8L"), ("1234", "")]

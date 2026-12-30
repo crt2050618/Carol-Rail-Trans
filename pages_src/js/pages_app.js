@@ -207,7 +207,7 @@
   }
 
   function firstIndexReady(index) {
-    if (state.bundle) return;
+    if (state.bundle || (firstResult && !requested)) return;
     firstIndex = index;
     const query = requested || initialQuery();
     if (query.fn) requestFlight(query);
@@ -399,7 +399,8 @@
 
     const origin = rows[0].origin, dest = rows[0].destination;
     const sample = new Set(rows.filter(r => r.actual_aircraft && r.actual_aircraft !== "UNKNOWN").map(r => r.flight_date)).size;
-    const rating = flightMeta().ratings?.[fn+"|"+origin+"|"+dest]?.[sample];
+    const ratings = firstResult?.ratings || flightMeta().ratings;
+    const rating = ratings?.[fn+"|"+origin+"|"+dest]?.[sample];
     const [score,grade,recommend] = rating || [null,"",null];
     const gradeLabel = !origin || !dest ? "航段待核" : grade ? {S:"高度一致", A:"较稳定", B:"有变化", C:"波动较大"}[grade] :
       sample < 7 ? "样本不足" : "评分待更新";

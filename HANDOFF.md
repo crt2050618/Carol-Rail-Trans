@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Faster first flight when the worldwide history is large
+
+- A public mobile test on a constrained network hit the previous 30-second full-index timeout. The optional start.json manifest now points to the same verified flight groups plus SHA-256 checked score groups. A separate complete ratings.json accompanies the background day sync. Only verified full snapshots can update offline storage. No new scores are computed in JavaScript. Existing index.json, bundle.json, day hashes, user data and installed clients remain supported.
+- Compared a frozen 696,937-row publication. All 54,140 rating keys, variants and values recombined exactly once across 256 groups. Gzip-6 transfer for initial metadata and scores dropped from 503,099 bytes to 97,792 plus 2,629 on average. Flight history bytes themselves are unchanged. A 390px Chromium replay of G54445 with identical fixed per-file delays improved 2.10 s to 0.95 s and 8.28 s to 2.50 s under slower transfers. These are simulated measurements. Tested a route selection, aliases, a quick second query, a corrupt pack, a stale score, a mixed release, legacy deployment and offline restore.
+- 459 Python and 43 JavaScript tests passed. Standard-library-only Pages build verified. The first HGH run queried GJ8070 and correctly skipped a next-day schedule with no arrival.
+
 ## 2026-12-30 — Hangzhou Xiaoshan actual arrivals and archive v10 first day
 
 - The [HGH public arrivals board](https://www.hzairport.com/flight/arrive.html) provides a dated actual landing time, aircraft family, carrier and ordered stopover. One public number lookup per eligible sweep, restricted to unresolved domestic radar observations with an independently indexed airframe. Western and regional connections are first. Retry an unconfirmed item after one hour within the same day. The normal per-provider backoff still applies.

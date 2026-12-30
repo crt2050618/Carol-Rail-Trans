@@ -73,6 +73,77 @@ function dailyFixture() {
   return {current,next,parts,index,health};
 }
 
+function startFixture() {
+  const {index, parts, next} = dailyFixture();
+  const rows = next.records.map((r,i) => [...r, next.leg_sources[i]]);
+  const sha = obj => createHash("sha256").update(JSON.stringify(obj)).digest("hex");
+  const group = {"CA1519|PEK|SHA":{7:[98,"S",99]}};
+  const all = {...group, "3U8244|KMG|CGO":{9:[85,"A",80]}};
+  const start = {...index, flight_groups:{ef:[rows.length,sha(rows)]},
+    ratings_sha256:sha(all),rating_groups:{ef:sha(group)}};
+  function respond(url) {
+    if (url.includes("/start.json")) return Response.json(start);
+    if (url.includes("/index.json")) return Response.json({...index, ratings:all});
+    if (url.includes("/flights/")) return Response.json(rows);
+    if (url.includes("/ratings/")) return Response.json(group);
+    if (url.includes("/ratings.json")) return Response.json(all);
+    const i = index.days.findIndex(d=>url.includes(d.day));
+    if (i < 0) throw Error("unexpected URL");
+    return Response.json(parts[i]);
+  }
+  return {all, group, start, respond};
+}
+
+test("a cold query receives only its scores before the complete ratings are cached", async () => {
+  const {all, group, respond} = startFixture();
+  let resume, ready;
+  const blocked = new Promise(r=>resume=r);
+  const first = new Promise(r=>ready=r);
+  const {api, space} = modernClient(async url=>{
+    if (url.includes("/ratings.json")) await blocked;
+    return respond(url);
+  });
+  const complete = api.latest(null, false, undefined, ready);
+  const start = await first;
+  try {
+    assert.equal(start.ratings, undefined);
+    const view = await api.byFlight(start, "CA1519");
+    assert.equal(view.records.length,2);
+    assert.deepEqual(view.ratings, group);
+    assert(!api.valid(view));
+    assert(![...space.keys()].some(url=>url.includes("index.json")));
+  } finally { resume(); }
+  const bundle = await complete;
+  assert.deepEqual(bundle.ratings, all);
+  assert.equal(bundle.rating_groups, undefined);
+  assert.equal(bundle.ratings_sha256, undefined);
+  await api.persist(bundle);
+  const offline = await modernClient(async()=>{throw Error("offline")}, space).api.restore();
+  assert.deepEqual(offline.ratings, all);
+});
+
+test("a stale rating group cannot be used and missing groups cannot show unrated results", async () => {
+  const {start, respond} = startFixture();
+  const {api} = modernClient(async url=>url.includes("/ratings/") ? Response.json({}) : respond(url));
+  await assert.rejects(api.byFlight(start, "CA1519"), /校验失败/);
+  assert.equal(await api.byFlight({...start,rating_groups:{}}, "CA1519"), null);
+});
+
+test("incomplete startup metadata or mixed releases return to the verified full index", async () => {
+  for (const path of ["/start.json","/ratings.json"]) {
+    const {all, respond} = startFixture();
+    const calls = [];
+    const {api} = modernClient(async url=>{
+      calls.push(url);
+      return url.includes(path) ? Response.json({}) : respond(url);
+    });
+    const result = await api.latest(null, false, undefined, ()=>{});
+    assert.deepEqual(result.ratings, all);
+    assert(calls.some(url=>url.includes("index.json")));
+    assert(!calls.some(url=>url.includes("bundle.json")));
+  }
+});
+
 test("A manual refresh replaces changed days, reindexes sources and drops only expired days", async () => {
   const {current,next,parts,index,health} = dailyFixture();
   const calls = [];

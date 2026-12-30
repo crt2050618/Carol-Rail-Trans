@@ -106,24 +106,25 @@ def _daily_columns(records, sources):
     return columns
 
 
-def _flight_groups(directory, records, sources):
-    """One small, independently verifiable history per number bucket.
+_NUMBER = re.compile(r"[A-Z0-9]{2}[A-Z]?([0-9]{1,5})[A-Z]?")
 
-    Keep IATA/ICAO variants and leading zero spellings in the same bucket.
-    Group only by the numeric part, never by a passenger account or full query.
-    """
+
+def _flight_group(fn):
+    """Use the same bucket for IATA, ICAO and zero-padded spellings."""
+    match = _NUMBER.fullmatch(fn)
+    if match:
+        return int(match[1]) % 256
+    group = 0
+    for char in fn:
+        group = (group * 31 + ord(char)) % 256
+    return group
+
+
+def _flight_groups(directory, records, sources):
+    """One independently verifiable history per number bucket, shared by all users."""
     groups = defaultdict(list)
-    number = re.compile(r"[A-Z0-9]{2}[A-Z]?([0-9]{1,5})[A-Z]?")
     for i, row in enumerate(records):
-        match = number.fullmatch(row[0])
-        if match:
-            group = int(match[1]) % 256
-        else:
-            # Preserve alphanumeric operating calls like FIN7PA verbatim.
-            group = 0
-            for char in row[0]:
-                group = (group * 31 + ord(char)) % 256
-        groups[group].append(i)
+        groups[_flight_group(row[0])].append(i)
     target = directory / "flights"
     target.mkdir()
     manifest = {}
@@ -167,6 +168,35 @@ def _write_daily_updates(directory: Path, bundle: dict[str, Any]) -> None:
         start = end
     (directory / "index.json").write_text(
         json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    _write_start_index(directory, index)
+
+
+def _write_start_index(directory, index):
+    """Make one flight usable without waiting for scores for every route.
+
+    Ratings for the requested group and for the full snapshot are serialized
+    from the same precomputed values. Older clients still use index.json.
+    """
+    start = dict(index)
+    ratings = start.pop("ratings")
+    groups = defaultdict(dict)
+    for key, samples in ratings.items():
+        group = _flight_group(key.partition("|")[0])
+        groups[f"{group:02x}"][key] = samples
+    folder = directory / "ratings"
+    folder.mkdir()
+
+    def write(path, values):
+        raw = json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        path.write_bytes(raw)
+        return hashlib.sha256(raw).hexdigest()
+
+    if not groups.keys() <= index["flight_groups"].keys():
+        raise ValueError("Rating without a corresponding flight group")
+    start["ratings_sha256"] = write(directory / "ratings.json", ratings)
+    start["rating_groups"] = {label: write(folder / (label + ".json"), groups[label])
+                              for label in index["flight_groups"]}
+    write(directory / "start.json", start)
 
 
 def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
