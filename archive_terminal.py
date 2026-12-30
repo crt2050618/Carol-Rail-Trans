@@ -52,8 +52,9 @@ def _service(cs, path):
     if not operator(cs):
         return False
     if path is None:
-        return ((cs[:3] in ICAO_TO_IATA_AIRLINE or cs[:3] in ICAO_OPERATORS)
-                and bool(re.fullmatch(r"[A-Z]{3}\d{1,4}[A-Z]?", cs)))
+        # operator() has already checked the callsign format. Only the
+        # curated set, never a historic lookup alone, can fly unlisted.
+        return cs[:3] in ICAO_TO_IATA_AIRLINE or cs[:3] in ICAO_OPERATORS
     # An explicit empty itinerary means multiple conflicting database entries.
     return 2 <= len(path) <= 7
 
@@ -255,6 +256,12 @@ def verified_segments(trace, index, grid, model):
         segment = [p for p in points if first[0] <= p[0] <= last[0]]
         if extended and len(segment) < 8:
             continue
+        if path is None and (cs[:3] in {"GJS", "EXS", "WZZ"} or cs[-2:].isalpha()):
+            # Unlisted double suffixes are operational callsigns. Keep them
+            # verbatim and require a same-call taxi pair at a terminal.
+            if (extended or len(segment) < 10 or not (
+                    _surface(trace, first, 1, cs, a, grid) or _surface(trace, last, -1, cs, b, grid))):
+                continue
         if path and (a, b) not in zip(path, path[1:]):
             # A reused number can still have last season's direct route in
             # VRS. Require both terminals on the ground AND in the air.

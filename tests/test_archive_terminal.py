@@ -158,6 +158,31 @@ def observed_flight():
     return [taxi(20, 0), taxi(80, .002), *points, taxi(2060, 2.), taxi(2090, 2.002)]
 
 
+@pytest.mark.parametrize("cs,number,airline", [
+    ("GJS3377", "G73377", "G7"), ("GJS498A", "G7498A", "G7"),
+    ("IBE06HA", "IBE06HA", "IB"), ("WZZ5223", "W65223", "W6"),
+    ("WZZ14GL", "WZZ14GL", "W6"), ("EXS39TC", "EXS39TC", "LS"),
+])
+def test_unlisted_operator_requires_airborne_terminals_and_named_ground_pair(cs, number, airline):
+    points = observed_flight()
+    for p in points:
+        p[8]["flight"] = cs
+    idx = VrsBulkRouteIndex()
+    idx.positions = {"AAA": (0., 0., 100), "BBB": (0., 2., 100)}
+    grid = TerminalIndex(idx.positions)
+    data = dict(icao="A123AB", r="N123AB", t="E170", timestamp=AT.timestamp(), trace=points)
+    row, = ar.trace_rows(data, idx, {"CTU"}, {"A123AB": ("N123AB", "E170")}, grid)
+    assert (row["flight_no"], row["callsign"], row["airline_iata"]) == (number, cs, airline)
+    assert (row["origin"], row["destination"]) == ("AAA", "BBB")
+    assert ar.append_verified([row], [row], DAY) == [row]
+    assert evaluate(points[2:], None) and evaluate(points[:-2], None)
+    assert not evaluate(points[1:-1], None)
+    points[0][8]["flight"] = "CSC1234"
+    assert not evaluate(points[:-2], None)
+    idx.routes[cs] = ()
+    assert not list(verified_segments(points, idx, grid, "E170"))
+
+
 def test_airport_pair_can_prove_a_reused_direct_number():
     points = observed_flight()
     assert evaluate(points, ("AAA", "CCC")) == [("KAP305", "AAA", "BBB", 120, 2020)]
@@ -284,6 +309,17 @@ def test_oldest_v6_snapshot_precedes_other_upgrades_but_never_a_daily_release(tm
     done = plan.record_report(state, report, True, today)
     assert done["reviews"][str(dates[3])]["history"] == [reviews[str(dates[3])]]
     assert plan.pending_reviews(today, done, tmp_path) == dates[2::-1]
+
+
+def test_finish_outstanding_older_operator_pass_before_repeating_recent_dates(tmp_path):
+    today = AT.date()
+    dates = [today - timedelta(days=n) for n in (1, 2, 3, 4, 10)]
+    for day in dates:
+        (tmp_path / f"{day}.json").write_text("[]")
+    versions = (plan.VERSION, 9, 8, 10, 10)
+    reviews = {str(day): dict(version=v) for day, v in zip(dates, versions)}
+    state = dict(day=str(dates[0]), leg_version=plan.VERSION, reviews=reviews)
+    assert plan.pending_reviews(today, state, tmp_path) == [dates[2], dates[1], dates[4], dates[3]]
 
 
 def test_archive_cannot_drop_a_confirmed_leg_or_change_its_registration():

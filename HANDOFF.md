@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Unlisted regional and passenger operating callsigns, archive v11
+
+- Checked GJS, EXS and WZZ against FAA designators and their G7, LS and W6 codes. For these operators when unlisted, and for unlisted double-letter suffixes of other curated airlines, require two direct terminal observations, a continuous validated segment of at least 10 named fixes, and at least two same-call taxi reports at one endpoint. No use of a loose route profile, ambiguous itinerary or unsupported commercial number. IBE06HA stays IBE06HA.
+- A replay of 1,159 sampled archive aircraft yielded 19 additional sectors on Dec 28–30, including GJS3377 RIC–IAD N563GJ and GJS498A PIT–EWR N580GJ. Existing registrations unchanged, second application produced no changes. Both regional tails have registration-specific photos. These are pilot results until counted by the published daily replay.
+- Bump the versioned evidence cache and prioritize pending pre-v10 reviews over reprocessing v10 dates. Daily archive priority, the ten-day review window and per-job limit remain. 470 pytest, 47 JS tests and a 704,297-row standard-library site build passed.
+
 ## 2026-12-30 — Restore earlier dispatch observations from the project's own history
 
 - Restored 3,757 previously displaced timestamps for 944 pending identity matches on Dec 30, 45 of them regional. This includes times displaced between the original b05855c study and the later 7eac129 snapshot. Rechecked date, callsign, registration, transponder and airframe against the current fleet before merging. Only the compact radar_times arrays changed (+104,709 bytes).
