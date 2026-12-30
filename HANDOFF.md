@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Verified domestic stopover observations
+
+- Replayed five public radar sweeps spanning 20:02–20:42 BJT against the latest daily file. Added 7 independently supported sectors with the matching registration and type. No known sector or registration was removed or reassigned. No coordinates persisted with the observations. The result is airborne evidence only and does not imply a landing.
+- The generated Pages file and a two-pass SQLite sync matched all 7 additions. The second sync was idempotent, all 690810 local database IDs remained present and integrity passed. The repository clock remains the time of the most recent scheduled run.
+
 ## 2026-12-30 — Registration photo recovery on both clients
 
 - Bound desktop metadata lookups to two 3.2s attempts on transient network failures / selected 5xx only. Respect access errors, missing registrations, throttling and Retry-After. Return a non-cacheable failure like the online proxy rather than caching an empty library for ten minutes.
