@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Dated western airline reconciliation, batch N
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 108 mainland sectors (108 HNA group) with 108 registrations. Mainland 69974 → 70082 records, 3611 → 3611 directed pairs. Western pairs 468 → 468 and 39 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
+- Preserved every original observation or its complete prior copy, all existing typed legs and assigned tails. All 710791 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 3544 comparison records matched both the generated site and the backup. 622 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — Unlisted regional and passenger operating callsigns, archive v11
 
 - Checked GJS, EXS and WZZ against FAA designators and their G7, LS and W6 codes. For these operators when unlisted, and for unlisted double-letter suffixes of other curated airlines, require two direct terminal observations, a continuous validated segment of at least 10 named fixes, and at least two same-call taxi reports at one endpoint. No use of a loose route profile, ambiguous itinerary or unsupported commercial number. IBE06HA stays IBE06HA.
