@@ -232,6 +232,8 @@ class AdsbLolProvider:
             "desc": ac.get("desc") or "",
             "seen_sec": ac.get("seen"),
             "seen_pos": ac.get("seen_pos"),
+            "position_type": ac.get("type"),
+            "nic": ac.get("nic"),
             "source": source_name,
         }
 
@@ -252,8 +254,8 @@ class AdsbLolProvider:
                 payload = resp.json()
                 items = payload.get("ac") or payload.get("aircraft") or []
                 batch = [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)]
-                if self.cloud and source_name == "adsb_lol":
-                    # The provider's clock is in milliseconds. A fresh-looking
+                if self.cloud and source_name in {"adsb_lol", "adsb_fi"}:
+                    # Clocks may use seconds or milliseconds. A fresh-looking
                     # seen_pos from an old cached response is still a stale fix.
                     stamp = payload.get("now")
                     if isinstance(stamp, (int, float)) and stamp > 1e12:

@@ -37,6 +37,7 @@ window.AeroUI = (() => {
       airport_xmn: ["厦门高崎机场与雷达", "badge-real"],
       airport_hyn: ["台州机场", "badge-real"],
       adsb_trace: ["归档轨迹", "badge-real"],
+      radar_segment: ["雷达连续观测", "badge-real"],
       opensky: ["OpenSky", "badge-real"],
       manual_import: ["手动导入", "badge-info"],
       ai_vision_import: ["AI 识图", "badge-info"],

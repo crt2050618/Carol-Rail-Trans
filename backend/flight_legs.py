@@ -11,7 +11,7 @@ from backend.aviation_ref import (REGIONAL_TYPES, extract_airline_iata, flight_i
 RADAR = {"adsb_lol", "adsb_fi", "airplanes_live", "opensky"}
 WESTERN_AIRLINES = {"airline_3u", "airline_cz", "airline_tv"}
 EVIDENCE = WESTERN_AIRLINES | {"airline_hna", "airport_hyn", "airport_ctu", "airport_syx",
-                               "airport_hak", "airport_xmn", "adsb_trace", "verified_history"}
+                               "airport_hak", "airport_xmn", "adsb_trace", "verified_history", "radar_segment"}
 PENDING = "route_pending"
 
 
@@ -154,8 +154,11 @@ def remember(best, other):
 
 def _airport_update(old, row):
     """Resolve only compatible hits or a radar sighting from a previous night."""
-    if old.get("source") not in RADAR | {"demo"}:
+    if old.get("source") not in RADAR | {"demo", "radar_segment"}:
         return False
+    if old.get("source") == "radar_segment":
+        return (old.get("destination") == row["destination"] and old["registration"] == row.get("registration")
+                and old["icao_hex"] == row.get("icao_hex") and old.get("actual_aircraft") == row.get("actual_aircraft"))
     if old.get("source") == "demo":
         return True
     if old.get("destination") and old["destination"] != row["destination"] and old.get("status") != PENDING:

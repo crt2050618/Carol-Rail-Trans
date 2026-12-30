@@ -38,6 +38,9 @@ on:
       - "backend/movement_history.py"
       - "western_feed.py"
       - "global_feed.py"
+      - "live_segments.py"
+      - "archive_regional.py"
+      - "archive_terminal.py"
       - "backend/flight_legs.py"
       - "backend/aviation_ref.py"
       - "backend/regional_airports.py"
@@ -166,7 +169,7 @@ jobs:
     timeout-minutes: 5
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry_deployment.outputs.page_url }}
     steps:
       - name: Checkout latest main (including fresh cloud_data)
         uses: actions/checkout@v4
@@ -186,10 +189,26 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: site
 
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          timeout: 100000
+
+      # An acknowledged artifact can be temporarily absent from the list
+      # seen by deploy-pages. Retry the same upload, never the collector.
+      - name: Wait for Pages artifact metadata
+        if: ${{ !cancelled() && steps.deployment.outcome == 'failure' }}
+        run: sleep 20
+
+      - name: Retry Pages deployment once
+        id: retry_deployment
+        if: ${{ success() && steps.deployment.outcome == 'failure' }}
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 100000

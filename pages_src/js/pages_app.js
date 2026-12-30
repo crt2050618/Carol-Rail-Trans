@@ -524,7 +524,7 @@
                   <td class="mono">${r.origin && r.destination ? esc(r.origin) + "→" + esc(r.destination) : "航段待核"}</td>
                   <td><strong class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</strong> ${r.is_widebody ? `<span class="badge badge-real">宽体</span>` : ""}</td>
                   <td>${r.registration ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}">${esc(r.registration)}</button>` : "-"}</td>
-                  <td>${esc(({airline_hna:"航司动态",airline_3u:"川航实况",airline_cz:"南航实况",airline_tv:"藏航联合核验",verified_history:"历史实飞核验",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",airport_syx:"三亚凤凰机场",airport_hak:"海口美兰机场与雷达",airport_xmn:"厦门高崎机场与雷达",adsb_trace:"归档轨迹",adsb_lol:"ADS-B 空中观测",adsb_fi:"ADS-B 空中观测",airplanes_live:"ADS-B 空中观测",opensky:"ADS-B 空中观测"})[r.source] || "云端记录")}</td>
+                  <td>${esc(({airline_hna:"航司动态",airline_3u:"川航实况",airline_cz:"南航实况",airline_tv:"藏航联合核验",verified_history:"历史实飞核验",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",airport_syx:"三亚凤凰机场",airport_hak:"海口美兰机场与雷达",airport_xmn:"厦门高崎机场与雷达",adsb_trace:"归档轨迹",radar_segment:"雷达连续观测",adsb_lol:"ADS-B 空中观测",adsb_fi:"ADS-B 空中观测",airplanes_live:"ADS-B 空中观测",opensky:"ADS-B 空中观测"})[r.source] || "云端记录")}</td>
                 </tr>`
                 )
                 .join("")}

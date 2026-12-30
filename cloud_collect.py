@@ -19,6 +19,7 @@ from typing import Any
 
 import airport_feed
 import global_feed
+import live_segments
 import movement_feed
 from backend.flight_legs import PENDING, EVIDENCE, conflicts, global_counts, merge_radar_times, remember
 import radar_buffer
@@ -271,6 +272,7 @@ async def run_cloud_collection() -> dict[str, Any]:
     movement_task = asyncio.create_task(movement_feed.fetch_batch(
         now_bjt, previous, airports, vrs_index, tar1090_index.aircraft, FLIGHTS_DIR))
     unique_planes: dict[str, dict[str, Any]] = {}
+    stopover_samples = []
     plane_keep_all: dict[str, bool] = {}
     zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
     source_counts: dict[str, int] = {}
@@ -292,6 +294,10 @@ async def run_cloud_collection() -> dict[str, Any]:
         if not ac_type or ac_type == "UNKNOWN":
             return
         src = ac.get("source") or "adsb_lol"
+        if src in live_segments.PROVIDERS and len(vrs_index.itinerary(cs) or ()) >= 3:
+            # Cross-feed dedupe below can combine fields. Keep the original
+            # normalized time, location, and identity together for this test.
+            stopover_samples.append(ac.copy())
         if cs not in unique_planes:
             unique_planes[cs] = ac
             plane_keep_all[cs] = keep_all
@@ -485,10 +491,20 @@ async def run_cloud_collection() -> dict[str, Any]:
     reconciled, movements = movement_feed.reconcile(
         now_bjt, FLIGHTS_DIR, list(by_key.values()), vrs_index, batch, retention_days)
     print("[Movements]", {k: (s.get("checked"), s.get("written"), s.get("error")) for k, s in movements.items()})
+    prior_date = (now_bjt - timedelta(days=1)).date().isoformat()
+    yesterday = _load_json(FLIGHTS_DIR / f"{prior_date}.json", []) if now_bjt.hour < 20 else []
+    try:
+        reconciled, segments = live_segments.supplement(
+            stopover_samples, reconciled, yesterday, vrs_index, airports, tar1090_index.aircraft,
+            now_bjt, previous.get("live_segments"))
+        inserted += segments["added"]
+        routes_matched += segments["added"]
+        print("[Stopovers]", segments["added"], "new,", len(segments["checkpoints"]), "waiting")
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError, OSError) as exc:
+        segments = {"error": type(exc).__name__, "added": 0}
+        print(f"::warning::Live stopovers unavailable: {type(exc).__name__}")
     # This optional pass must not block or replace existing mainland results.
     try:
-        prior_date = (now_bjt - timedelta(days=1)).date().isoformat()
-        yesterday = _load_json(FLIGHTS_DIR / f"{prior_date}.json", []) if now_bjt.hour < 20 else []
         extra_rows, world = global_feed.supplement(lol_fleet, reconciled, yesterday, vrs_index,
                                                     airports, tar1090_index.aircraft, now_bjt)
         reconciled.extend(extra_rows)
@@ -531,6 +547,7 @@ async def run_cloud_collection() -> dict[str, Any]:
         "movement_feed": movements,
         "movement_review": review,
         "global_feed": world,
+        "live_segments": segments,
         "adsb_lol_requests": adsb_lol.lol_requests,
         "adsb_lol_retry_at": adsb_lol.retry_at if adsb_lol.retry_at > now_bjt.timestamp() else 0,
         "pending_route_observations": sum(r.get("status") == PENDING for r in sorted_rows),

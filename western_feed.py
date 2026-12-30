@@ -164,7 +164,7 @@ def radar_index(rows):
     result = defaultdict(list)
     for row in rows:
         for item in (row, *row.get("prior_observations", [])):
-            if item.get("source") not in RADAR | {"adsb_trace"} or not item.get("registration"):
+            if item.get("source") not in RADAR | {"adsb_trace", "radar_segment"} or not item.get("registration"):
                 continue
             try:
                 when = datetime.fromisoformat(item["captured_at"])

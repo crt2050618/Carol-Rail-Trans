@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Recover observed mainland stopovers and retry Pages publication
+
+- Combine existing adsb.lol and [adsb.fi](https://adsb.fi/) commercial observations across sweeps, with no additional network calls. Require the same callsign, registration, Mode S, registry type and 3–4 airport itinerary, one unique adjacent leg on both fixes, plausible speed and progress in both directions. Skip direct overflights, ambiguous fixes, conflicts, midnight repeats and already assigned flights. Retain only short-lived distance and speed checkpoints in current status, with no raw positions. Source radar_segment means airborne, never an actual landing or evidence for the onward segment.
+- Replaying four sweeps at 20:02–20:32 BJT resolved seven unassigned legs, including EU2426 AKU → WUH, CZ6966 URC → XIY and UQ3519 HAK → INC. No estimate for nationwide completeness. Batch I is live and the SQLite query and public Pages bundles agreed on all 610,641 typed Dec 20–29 sectors. All 32 references, 1,293 individual additions, 3,308 comparisons and 350,746 archive additions were available. The corrected Dec 20 KMG ⇄ JHG guesses no longer appear.
+- [Run 52747870589](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52747870589) completed collection, but Pages artifact discovery failed. The next run deployed. Use the [documented upload v4](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) and retry only the failed deployment once after 20s. Checked YAML structure, 404 pytest tests, 34 Node checks, and the stdlib build.
+
 ## 2026-12-30 — Dated airline reconciliation including Dec 20 stopovers, batch I
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 71 mainland sectors (36 Sichuan, 22 HNA group, 13 Tibet) with 71 registrations. Mainland 69567 → 69636 records, 3587 → 3588 directed pairs. Western pairs 454 → 455 and 33 newly identified western records before corrections. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
