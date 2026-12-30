@@ -31,14 +31,35 @@ window.AeroSnapshots = (() => {
     return Boolean(validHeader(data, current) && data.records?.length === data.stats.total_records
       && (packed(data) || (Array.isArray(data.records) && data.records.every(validRow))));
   }
-  async function request(url, ms, bytes = false) {
+  async function request(url, ms, bytes = false, priority = "auto", signal) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ms);
+    const cancel = () => controller.abort();
+    if (signal?.aborted) throw new Error("查询已取消");
+    signal?.addEventListener("abort", cancel, {once:true});
+    const timer = setTimeout(cancel, ms);
     try {
-      const response = await fetch(url, {cache:"no-store", signal:controller.signal});
-      if (!response.ok) throw new Error("HTTP " + response.status);
+      const response = await fetch(url, {cache:"no-store", priority, signal:controller.signal});
+      if (!response.ok) {
+        const error = new Error("HTTP " + response.status);
+        error.retry = [502,503,504].includes(response.status) && !response.headers.has("Retry-After");
+        throw error;
+      }
       return bytes ? await response.arrayBuffer() : await response.json();
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+    }
+  }
+
+  // One bounded retry for a small, public lookup. Never retry a cancelled
+  // search, a rate limit, a missing file or data that failed verification.
+  async function quick(url, bytes = false, signal) {
+    try {
+      return await request(url, 15000, bytes, "high", signal);
+    } catch (error) {
+      if (signal?.aborted || !(error.retry || ["AbortError","TypeError"].includes(error.name))) throw error;
+      return request(url, 24000, bytes, "high", signal);
+    }
   }
   async function restore() {
     try {
@@ -108,15 +129,15 @@ window.AeroSnapshots = (() => {
     }
     return new TextEncoder().encode(JSON.stringify({records, leg_sources}));
   }
-  async function download(dayInfo) {
+  async function download(dayInfo, signal) {
     const {day, count, sha256} = dayInfo;
     if (dayInfo.columns === 1) {
       try {
-        const raw = expand(await request(path(dayInfo, true), 45000), day, count);
+        const raw = expand(await request(path(dayInfo, true), 110000, false, "low", signal), day, count);
         if (await digest(raw) === sha256) return raw;
       } catch { /* Retry this date with the original representation. */ }
     }
-    const raw = await request(path(dayInfo), 45000, true);
+    const raw = await request(path(dayInfo), 110000, true, "low", signal);
     if (await digest(raw) !== sha256) throw new Error("单日快照校验失败");
     return raw;
   }
@@ -132,7 +153,7 @@ window.AeroSnapshots = (() => {
   // Buckets contain every available date, leg and source for their numbers.
   async function byFlight(index, fn, signal) {
     const match = /^[A-Z0-9]{2}[A-Z]?(\d{1,5})[A-Z]?$/.exec(fn);
-    if (!canPack || !/^[A-Z0-9]{2,12}$/.test(fn) || !index?.flight_groups) return null;
+    if (signal?.aborted || !canPack || !/^[A-Z0-9]{2,12}$/.test(fn) || !index?.flight_groups) return null;
     const bucket = match ? Number(match[1]) % 256 :
       [...fn].reduce((n,c) => (n * 31 + c.charCodeAt(0)) % 256, 0);
     const group = bucket.toString(16).padStart(2, "0");
@@ -143,14 +164,10 @@ window.AeroSnapshots = (() => {
         || !/^[a-f0-9]{64}$/.test(hash)) return null;
     const scoreHash = index.rating_groups?.[group];
     if (index.rating_groups && !/^[a-f0-9]{64}$/.test(scoreHash)) return null;
-    const priority = {signal, cache:"no-store", priority:"high"};
-    const [response, scores] = await Promise.all([
-      fetch("./data/flights/" + group + ".json.gz?v=" + hash, priority),
-      scoreHash && fetch("./data/ratings/" + group + ".json?v=" + scoreHash, priority)
-    ]);
-    if (!response.ok || (scoreHash && !scores.ok)) return null;
     const [payload, ratings] = await Promise.all([
-      response.arrayBuffer(), scores && scores.arrayBuffer().then(raw => readRatings(raw, scoreHash))
+      quick("./data/flights/" + group + ".json.gz?v=" + hash, true, signal),
+      scoreHash && quick("./data/ratings/" + group + ".json?v=" + scoreHash, true, signal)
+        .then(raw => readRatings(raw, scoreHash))
     ]);
     let bytes = payload;
     // Some static hosts set Content-Encoding and fetch already decoded it.
@@ -172,7 +189,16 @@ window.AeroSnapshots = (() => {
       else if (tuple[0] === alias) alternate.push(tuple);
     }
     const selected = exact.length ? exact : alternate;
-    if (!selected.length || signal?.aborted) return null;
+    if (signal?.aborted) return null;
+    if (!selected.length) {
+      // A checked group can contain no typed observations for a number whose
+      // actual movements are in this same publication. Never infer a type.
+      const pending = index.awaiting_aircraft;
+      const number = [fn, alias].find(key => key && Array.isArray(pending?.[key]) &&
+        pending[key].some(row => Array.isArray(row) && row.length === 5 &&
+          row.every(v => typeof v === "string") && /^\d{4}-\d\d-\d\d$/.test(row[0])));
+      return number ? {number, records:new Store(), ratings} : null;
+    }
     const records = [], leg_sources = {};
     for (const tuple of selected) {
       const row = tuple.slice(0, 8);
@@ -222,6 +248,7 @@ window.AeroSnapshots = (() => {
     if (canPack) {
       try { cache = await caches.open(cacheName); } catch { /* CacheStorage optional */ }
     }
+    const sync = new AbortController();
     async function load(dayInfo) {
       const {day, count, sha256} = dayInfo;
       const prior = old.get(day);
@@ -239,7 +266,7 @@ window.AeroSnapshots = (() => {
       }
       if (!raw) {
         if (offline) throw new Error("离线快照不完整");
-        raw = await download(dayInfo);
+        raw = await download(dayInfo, sync.signal);
       }
       const part = await new Response(raw).json();
       if (!Array.isArray(part?.records) || part.records.length !== count
@@ -276,12 +303,18 @@ window.AeroSnapshots = (() => {
     const tasks = Array.from({length:Math.min(days.length, parallel)}, worker);
     if (start) {
       const hash = data.ratings_sha256;
-      tasks.push(request("./data/ratings.json?v=" + hash, 90000, true)
+      tasks.push(request("./data/ratings.json?v=" + hash, 110000, true, "low", sync.signal)
         .then(raw => readRatings(raw, hash)).then(scores => { data.ratings = scores; }));
       delete data.ratings_sha256;
       delete data.rating_groups;
     }
-    await Promise.all(tasks);
+    try { await Promise.all(tasks); }
+    catch (error) {
+      // A replaced manifest must stop its remaining transfers before fallback.
+      failed = true;
+      sync.abort();
+      throw error;
+    }
     if (canPack) {
       data.days = days;
       data.records = new Store(parts);
@@ -317,7 +350,7 @@ window.AeroSnapshots = (() => {
       onUpdate(current ? "同步中" : "首次加载中");
       if (!current && canPack && onIndex) {
         try {
-          const start = await request("./data/start.json?t=" + Date.now(), 20000);
+          const start = await quick("./data/start.json?t=" + Date.now());
           if (start.rating_groups && /^[a-f0-9]{64}$/.test(start.ratings_sha256))
             return await daily(null, null, null, onUpdate, onIndex, start);
         } catch { /* Legacy deployment or transfer error. Retry with the full index. */ }

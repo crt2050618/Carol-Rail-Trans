@@ -94,6 +94,67 @@ function startFixture() {
   return {all, group, start, respond};
 }
 
+test("a confirmed arrival without a model can be searched during initial sync", async () => {
+  const {start, respond} = startFixture();
+  const index = {...start, airline_icao:{TV:"TBA"},
+    awaiting_aircraft:{TV1519:[["2026-12-25","LXA","MIG","07:05","08:52"]]}};
+  const {api,space} = modernClient(respond);
+  for (const lookup of ["TV1519","TBA1519"]) {
+    const result = await api.byFlight(index,lookup);
+    assert.equal(result.number,"TV1519");
+    assert.equal(result.records.length,0);
+    assert(!api.valid(result));
+  }
+  assert.equal(await api.byFlight({...index, awaiting_aircraft:{TV1519:[]}},"TV1519"),null);
+  assert.equal(await api.byFlight({...index, flight_groups:{}},"TV1519"),null);
+  assert.equal(await api.byFlight(index,"CZ1519"),null);
+  assert.equal(space.size,0);
+});
+
+test("retry a transient small public lookup once and prioritize it over background data", async () => {
+  const {start, respond} = startFixture();
+  const called = new Map();
+  const {api} = modernClient(async (url,options) => {
+    const path = url.split("?")[0];
+    called.set(path,1+(called.get(path) || 0));
+    if (/start\.json|\/flights\/|\/ratings\//.test(path)) {
+      assert.equal(options.priority,"high");
+      if (called.get(path) === 1) {
+        if (path.includes("/ratings/")) throw new TypeError("offline");
+        return new Response("", {status:503});
+      }
+    } else if (/\/days\/|ratings\.json/.test(path)) assert.equal(options.priority,"low");
+    return respond(url);
+  });
+  const full = await api.latest(null,false,undefined,()=>{});
+  assert.equal(full.records.length,2);
+  const view = await api.byFlight(start, "CA1519");
+  assert.equal(view.records.length,2);
+  for (const path of ["start.json","flights/ef.json.gz","ratings/ef.json"]) {
+    assert.equal(called.get("./data/"+path),2);
+  }
+  assert(!called.has("./data/index.json"));
+});
+
+test("do not automatically retry denied, missing or throttled lookups or obsolete queries", async () => {
+  const {start,respond} = startFixture();
+  for (const status of [403,404,429,503,"cancel"]) {
+    let attempts = 0;
+    const controller = new AbortController();
+    const {api} = modernClient(async url=>{
+      if (!url.includes("/flights/")) return respond(url);
+      attempts++;
+      if (status === "cancel") {
+        controller.abort();
+        throw new TypeError("aborted");
+      }
+      return new Response("",{status,headers:status===503?{"Retry-After":"60"}:{}});
+    });
+    await assert.rejects(api.byFlight(start, "CA1519", controller.signal));
+    assert.equal(attempts,1);
+  }
+});
+
 test("a cold query receives only its scores before the complete ratings are cached", async () => {
   const {all, group, respond} = startFixture();
   let resume, ready;

@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Keep western and regional lookups usable during a slow first sync
+
+- Prioritize small public lookups and retry a timeout, transport failure or transient gateway failure once. Respect cancellation, Retry-After, denials and missing files. Background day and rating downloads now run at lower priority, allow longer transfers, and stop when superseded by snapshot fallback.
+- A confirmed, untyped number can display its arrival receipts once its group is verified. The route view can also display only those receipts while full rankings are pending. Only a complete, verified snapshot can be presented as a full inventory or promoted to the offline cache. Account and personal data paths are unchanged.
+- Load local ECharts asynchronously, render only the latest container on arrival and fingerprint JS/CSS in the existing standard-library packager. The HTML and service worker use identical URLs across deployments. Desktop asset versions updated as well.
+- 460 pytest and 47 JS tests passed, build 700,033 rows. On a 390px local test with delayed transfers, ECharts delayed 4.2s and first group returning HTTP 503 once, CZ6823 appeared at 1.52s and TV9917, G54445, LF3002, 3C724 followed before full verification at 13.02s. Also passed nine browser scenarios including stale/corrupt scores, rapid switching and legacy fallback. Times are from simulated conditions.
+
 ## 2026-12-30 — Show confirmed movements even when the aircraft is unknown
 
 - Desktop and Pages route comparison now show the airline's actual takeoff and landing clocks on a separate scrollable list. It opens automatically when no typed flight is available. Clicking keeps the date window and exact direction. Unknown aircraft do not receive a guess, photo, rating or widebody score. A confirmed aircraft for the same date, flight and airport pair suppresses the pending row.

@@ -403,6 +403,16 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
         raise ValueError("No observations available. Keep the previous deployment.")
     # Fingerprint the interface only. New data does not require installing a new worker.
     index = (out_dir / "index.html").read_text(encoding="utf-8")
+    # Tie each script/style URL to its contents, including the shared files
+    # copied from the desktop UI. Browser and worker must request the same URL.
+    def asset_version(match):
+        ref = match[2]
+        revision = hashlib.sha256((out_dir / ref).read_bytes()).hexdigest()[:16]
+        return f'{match[1]}"{ref}?v={revision}"'
+
+    index = re.sub(r'((?:src|href)=)"(\./(?:js|css|vendor)/[\w./-]+\.(?:js|css))(?:\?v=[\w.-]+)?"',
+                   asset_version, index)
+    (out_dir / "index.html").write_text(index, encoding="utf-8")
     shell = ["./", "./index.html", "./icon-192.png", "./icon-512.png"]
     shell.extend(re.findall(r'(?:src|href)="(\./(?:css/|js/|vendor/|icon\.|manifest\.)[^"]+)"', index))
     shell = list(dict.fromkeys(shell))

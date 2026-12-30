@@ -24,9 +24,12 @@ def test_public_data_and_cache_boundaries(tmp_path):
     worker = (output / "sw.js").read_text("utf8")
     assert "SHELL_VERSION" not in worker
     shell = json.loads(worker.split("const shell = ")[1].split(";")[0])
-    assert "./js/snapshots.js?v=5" in shell
-    assert "./js/pages_app.js?v=flight3" in shell
-    assert "./js/flight-store.js?v=1" in shell
+    index = (output / "index.html").read_text("utf8")
+    for asset in ("js/snapshots.js", "js/pages_app.js", "js/flight-store.js",
+                  "js/flight-view.js", "css/flight-view.css", "vendor/echarts.min.js"):
+        version = hashlib.sha256((output / asset).read_bytes()).hexdigest()[:16]
+        url = f"./{asset}?v={version}"
+        assert url in shell and f'"{url}"' in index
     assert all(not x.startswith(("./data/", "./api/", "./download/")) for x in shell)
     day_list = json.loads((output / "data/preview.json").read_text("utf8"))["days"]
     assert len(day_list) == 7 and day_list[-1] == [day, "A359"]
