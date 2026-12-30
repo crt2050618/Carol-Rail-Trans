@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Dated western airline reconciliation, batch E
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 161 mainland sectors (58 Sichuan, 53 HNA group, 48 China Southern, 2 Tibet) with 159 registrations. Mainland 68932 → 69093 records, 3521 → 3542 directed pairs. Western pairs 427 → 433 and 26 additional western records. Regional aircraft gained 5 records. All 32 reference samples retained their matching registrations.
+- Preserved every original observation or its complete prior copy, all existing typed legs and assigned tails. All 677350 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 2363 comparison records matched both the generated site and the backup. 541 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — Recover dated multi-stop and regional movements within existing budgets
 
 - Use a matching operating callsign, aircraft registration and local observation time to select airline lookups for missing domestic sectors, including domestic stops on international flights. A radar observation or route table never proves a movement on its own. Board and aircraft checks are unchanged. Saved movements with unknown aircraft retain the independent matching pass.
