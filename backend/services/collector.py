@@ -431,6 +431,7 @@ async def run_regional_radar_sweep(
             resolved_routes[r["callsign"]] = r
 
     # 3. Filter overseas hubs cleanly: keep 100% of China & Asia + all China-connected & widebody global flights
+    from global_feed import verified_fallback
     kept_planes: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     for cs, ac in unique_planes.items():
         rt = resolved_routes.get(cs) or {}
@@ -442,6 +443,8 @@ async def run_regional_radar_sweep(
             or is_china_related(cs, ac.get("registration", ""), ori, dst, icao_hex=ac.get("hex", ""))
         )
         if keep:
+            if rt and not vrs_index.lookup(cs):
+                rt = verified_fallback(ac, rt, vrs_index.positions)
             kept_planes.append((cs, ac, rt))
 
     # 4. Persist into SQLite

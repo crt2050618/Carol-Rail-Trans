@@ -23,6 +23,7 @@ from backend.aviation_ref import (
 from backend.config import BASE_DIR, load_settings
 from backend.database import (
     DB_PATH,
+    SOURCE_PRIORITY,
     get_conn,
     get_db_stats,
     now_iso,
@@ -33,6 +34,7 @@ from backend.database import (
 from backend.services.cloud_git import (
     STATUS, SnapshotGit, SyncError, merge_rows, read_rows, refresh_status, save_rows,
 )
+from backend.flight_legs import PENDING, RADAR, aircraft_signal, remember
 from backend.services.providers import VrsBulkRouteIndex
 
 CLOUD_DIR = BASE_DIR / "cloud_data"
@@ -165,18 +167,26 @@ def _export_days(db_path, cutoff_str, automatic, skip_days=()):
         sql = """
             SELECT f.flight_no, f.callsign, f.airline_iata, f.airline_name, f.flight_date,
                    f.origin, f.destination, f.actual_aircraft, f.registration, f.source, f.status, f.updated_at,
-                   COALESCE(fl.icao_hex, '') AS icao_hex
+                   COALESCE(fl.icao_hex, '') AS icao_hex,
+                   (f.origin='' AND f.destination='' AND f.notes LIKE '四源雷达捕获[%'
+                    AND substr(f.updated_at,1,10)=f.flight_date) AS local_sighting
             FROM flight_records f
             LEFT JOIN aircraft_fleet fl ON f.registration != '' AND f.registration = fl.registration
-            WHERE f.source != 'demo' AND f.status != 'route_pending'
+            WHERE f.source != 'demo'
             AND f.id NOT IN (SELECT record_id FROM flight_alias_duplicates)
         """
         params: list[Any] = []
         if cutoff_str:
             sql += " AND f.flight_date >= ?"
             params.append(cutoff_str)
-        if automatic:
-            sql += """ AND f.source IN ('adsb_lol','adsb_fi','opensky','airplanes_live','airport_tpe')
+        if not automatic:
+            sql += " AND f.status != 'route_pending'"
+        else:
+            # Only export first-hand pending radar fixes, never quarantined
+            # outer routes, or copies of a cloud record with a new timestamp.
+            sql += """ AND (f.status != 'route_pending' OR
+                       (local_sighting AND f.callsign!='' AND f.registration!=''))
+                       AND f.source IN ('adsb_lol','adsb_fi','opensky','airplanes_live','airport_tpe')
                        AND f.actual_aircraft NOT IN ('','UNKNOWN') AND f.flight_date <= ?"""
             params.append(date.today().isoformat())
             if skip_days:
@@ -221,6 +231,16 @@ def _export_local_real_flights_to_cloud_files(
         if automatic:
             from collections import Counter
             known_routes = {leg_key(r, d_str) for r in existing}
+            # A pending outer route is not a sector. A second operating
+            # aircraft may have been seen on either side of a stop.
+            routed = {r["flight_no"] for r in existing if r.get("status") != PENDING}
+            # Some older desktop rows use an ICAO number, others the public
+            # number. Only match a route-less alias on the exact aircraft.
+            blank_signals = {aircraft_signal(r) for r in rows if not r["origin"] and not r["destination"]}
+            blank_signals.discard(None)
+            if blank_signals:
+                blank_signals.intersection_update(aircraft_signal(r, d_str) for r in existing
+                                                  if r.get("source") != "demo")
             legs = Counter(row["flight_no"] for row in rows)
         changed = False
         for r in rows:
@@ -229,10 +249,27 @@ def _export_local_real_flights_to_cloud_files(
             dst = (r.get("destination") or "").upper()
             key = (fn, ori)
             ex = by_key.get(key)
-            if ex and ex.get("status") == "route_pending":
+            if (automatic and ex and r["local_sighting"] and r["source"] in RADAR
+                    and ex.get("source") in RADAR and SOURCE_PRIORITY[r["source"]] > SOURCE_PRIORITY[ex["source"]]
+                    and not ex.get("destination") and r["callsign"] and r["callsign"] == ex.get("callsign")
+                    and r["registration"] and r["registration"] != ex.get("registration")
+                    and r["status"] in ("active", PENDING)):
+                # Align a stronger desktop fix with the same unresolved call.
+                # Keep each observation intact. Never mix its tail with another type.
+                fix = {k: r[k] for k in ("flight_no", "callsign", "flight_date", "airline_iata", "airline_name",
+                                         "actual_aircraft", "registration", "icao_hex", "source", "status")}
+                fix.update(origin="", destination="", captured_at=r["updated_at"])
+                if ex.get("status") == PENDING:
+                    fix["status"] = PENDING
+                by_key[key] = remember(fix, ex)
+                changed = True
+                continue
+            if ex and ex.get("status") == PENDING:
                 continue
             if automatic:
-                if ex or (not ori and fn in known) or (ori and dst and leg_key(r) in known_routes):
+                if (ex or (not ori and fn in known and (fn in routed or r["status"] != PENDING))
+                        or (ori and dst and leg_key(r) in known_routes)
+                        or (not ori and not dst and aircraft_signal(r) in blank_signals)):
                     continue
                 unknown = by_key.get((fn, ""))
                 if unknown:
@@ -264,7 +301,7 @@ def _export_local_real_flights_to_cloud_files(
                 added_to_cloud += 1
                 # Radar observations have no landing evidence. Keep their
                 # state across a desktop -> snapshot -> desktop round trip.
-                if r["status"] in {"active", "observed"}:
+                if r["status"] in {"active", "observed", PENDING}:
                     merged["status"] = r["status"]
             combined = merge_rows([ex, merged])[0] if ex else merged
             if not ex or any(combined.get(k) and not ex.get(k) for k in ("destination", "registration", "icao_hex")):
@@ -277,7 +314,7 @@ def _export_local_real_flights_to_cloud_files(
         # Release this snapshot before the iterator materializes the next day.
         del existing, by_key, known, rows
         if automatic:
-            del known_routes, legs
+            del known_routes, legs, blank_signals, routed
 
     if paths:
         refresh_status(flights_dir)
@@ -347,7 +384,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                 files_read += 1
                 if automatic:
                     # Increment this prefix when normalization or eligibility changes.
-                    digest = "3:" + hashlib.sha256(raw).hexdigest()
+                    digest = "4:" + hashlib.sha256(raw).hexdigest()
                     saved = conn.execute("SELECT row_count,exported FROM snapshot_checkpoints "
                                          "WHERE flight_date=? AND digest=?", (p.stem, digest)).fetchone()
                     if saved:

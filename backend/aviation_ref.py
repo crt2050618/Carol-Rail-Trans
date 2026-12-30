@@ -203,7 +203,8 @@ ICAO_TO_IATA_AIRLINE.update(SHARED_OPERATORS)
 # Obsolete airline pairs in the historical world reference. Only these exact
 # labels with a matching operating callsign can be corrected automatically.
 LEGACY_NUMBERS = {"LAM": "LM", "GDC": "GDC", "SNG": "V7", "TTW": "TTW",
-                  "CCD": "CCD", "CNM": "CNM", "BJN": "BJN", "LLR": "CD"}
+                  "CCD": "CCD", "CNM": "CNM", "BJN": "BJN", "LLR": "CD",
+                  "CQH": "9S", "CUA": "HR", "CBG": "UQ", "CGN": "2Z", "CYZ": "8Y", "ABQ": "ED"}
 LEGACY_NUMBERS.update({code: code for code in (
     "AKJ GOA SDG IOA UBG FJL MMA MYP KBZ KME VAG SJV EOK "
     "ASV PTA APZ TZP MML QAZ GFA RXI ITY BEL OCN"
@@ -608,14 +609,18 @@ def normalize_flight_no(raw: str) -> str:
     return cleaned
 
 
-def legacy_radar_number(number: str, callsign: str, source: str) -> str:
+def legacy_radar_number(number: str, callsign: str, source: str, registration: str = "") -> str:
     """Resolve stale radar labels by positive, same-number operator evidence."""
     if not isinstance(callsign, str) or not isinstance(number, str):
         return ""
     prefix = callsign[:3]
     old = LEGACY_NUMBERS.get(prefix)
     if (not old or not number.startswith(old)
-            or source not in ("adsb_lol", "adsb_fi", "airplanes_live", "opensky", "adsb_trace")):
+            or source not in ("adsb_lol", "adsb_fi", "airplanes_live", "opensky", "adsb_trace", "adsbdb")):
+        return ""
+    # The old ED label includes unrelated Thai traffic using an ABQ-like
+    # callsign. Require the Pakistani registration before changing that label.
+    if prefix == "ABQ" and not (registration or "").startswith("AP-"):
         return ""
     n, sign = number[len(old):], callsign[3:]
     if (re.fullmatch(r"\d{1,4}[A-Z]?", n) and re.fullmatch(r"\d{1,4}[A-Z]?", sign)

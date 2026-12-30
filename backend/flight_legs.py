@@ -53,17 +53,47 @@ def mark_unresolved(rows, index):
     return result
 
 
+def aircraft_signal(row, day=""):
+    """An exact aircraft observation, independent of a stale flight label."""
+    date = row.get("flight_date") or day
+    cs, reg, model = row.get("callsign"), row.get("registration"), row.get("actual_aircraft")
+    if date and cs and reg and model and model != "UNKNOWN":
+        return date, cs, reg, model
+
+
 def visible_rows(rows, day):
-    """Retain unmatched aircraft by number, but never count them as a second flight."""
-    known = {(r.get("flight_date", day), flight_identity(r["flight_no"])) for r in rows
-             if r.get("status") != PENDING and r.get("source") != "demo"
-             and r.get("origin") and r.get("destination")}
-    for row in rows:
+    """Mirror flight_observations. Never discard raw observations or real onward legs."""
+    unassigned = {}
+    for i, row in enumerate(rows):
+        pending = row.get("status") == PENDING
+        if (pending or not (row.get("origin") or row.get("destination"))) and row.get("source") in RADAR:
+            signal = aircraft_signal(row, day)
+            if signal:
+                # Prefer an ordinary blank sighting over a quarantined route.
+                rank = (not pending, not row.get("origin"), i)
+                unassigned[signal] = max(unassigned.get(signal, ()), rank)
+    known, unmatched = set(), {}
+    for i, row in enumerate(rows):
         if row.get("status") == PENDING:
             key = row.get("flight_date", day), flight_identity(row["flight_no"])
-            if key in known:
+            unmatched[key] = max(unmatched.get(key, ()), (not row.get("origin"), i))
+        elif (row.get("source") != "demo"
+                and row.get("origin") and row.get("destination")):
+            known.add((row.get("flight_date", day), flight_identity(row["flight_no"])))
+            if unassigned:
+                signal = aircraft_signal(row, day)
+                if signal in unassigned:
+                    unassigned[signal] = (True, True, -1)
+    for i, row in enumerate(rows):
+        pending = row.get("status") == PENDING
+        if unassigned and (pending or not (row.get("origin") or row.get("destination"))) and row.get("source") in RADAR:
+            winner = unassigned.get(aircraft_signal(row, day))
+            if winner and winner[-1] != i:
                 continue
-            known.add(key)
+        if pending:
+            key = row.get("flight_date", day), flight_identity(row["flight_no"])
+            if key in known or unmatched[key][-1] != i:
+                continue
             row = dict(row, origin="", destination="")
         yield row
 

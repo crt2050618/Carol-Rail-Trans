@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Align radar, archive and desktop observations
+
+- de6eaf2 was published. The 17:14 BJT public snapshot and desktop agreed on all 766 verified domestic additions, 2,363 comparison records, the 32 reference samples and the then-current 348,370 archive additions. The next replay b29763b9 recovered 1,133 additional dated sectors on Dec 21 including 11 mainland and 122 regional. A new browser check covered C909s B-91A1 and B-656X, PN6444, UQ2595, GS7519 and TV9890, with photos in both the flight and registration views.
+- Correct only operator and number matched legacy radar labels for CQH, CUA, CBG, CGN, CYZ and ABQ. Require AP- registration for the latter. The dry run corrected 171 entries, retained the unrelated Thai sighting, and preserved every original ID or label in history. Hide route-less radar aliases only on matching date, callsign, tail and type. Keep both legs through a stop and record first-hand pending PC sightings without promoting them to routes.
+- Cached or single-lookup ADSBdb pairs now require a fresh on-course airborne position. Hold untouched local cache-only routes for review when corroborated by an exact unresolved cloud sighting. Preserve the raw entries. Snapshot digest generation 4 forces one full comparison. In an isolated SQLite copy with 679,525 original IDs, all 653,128 routed and 23,681 unassigned observation keys agreed after sync. Two subsequent rounds had no further exports, integrity passed. Tests passed for 296 Python and 33 Node cases plus the stdlib build.
+
 ## 2026-12-30 — Dated western airline reconciliation, batch E
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 161 mainland sectors (58 Sichuan, 53 HNA group, 48 China Southern, 2 Tibet) with 159 registrations. Mainland 68932 → 69093 records, 3521 → 3542 directed pairs. Western pairs 427 → 433 and 26 additional western records. Regional aircraft gained 5 records. All 32 reference samples retained their matching registrations.

@@ -193,6 +193,114 @@ def test_existing_operator_db_applies_new_aliases_once_and_retains_ids(tmp_path)
             assert conn.execute("SELECT COUNT(*) FROM migration_history").fetchone()[0] == 1
 
 
+def test_previous_airline_codes_require_positive_operator_evidence():
+    for old, cs, new in (("9S8712", "CQH8712", "9C8712"), ("HR2325", "CUA2325", "KN2325"),
+                         ("UQ8989", "CBG8989", "GX8989"), ("2Z8386", "CGN8386", "9H8386"),
+                         ("8Y9027", "CYZ9027", "CF9027"), ("ED871D", "ABQ871D", "PA871D")):
+        row = dict(OLD, flight_no=old, callsign=cs, registration="AP-EDH" if old.startswith("ED") else "B-1234")
+        fixed, = deduplicate([row])
+        assert fixed["flight_no"] == new and fixed["prior_observations"] == [row]
+        assert leg_key(row) == leg_key(fixed)
+        manual = dict(row, source="manual_import")
+        assert deduplicate([manual]) == [manual]
+    for raw, cs, reg in (("ED2280L", "ABQ2280L", "HS-ABQ"), ("ED200", "ABQ200", ""),
+                         ("UQ8989", "CUH8989", "B-1234"), ("9S8712", "CQH8711", "B-1234")):
+        assert not legacy_radar_number(raw, cs, "adsb_fi", reg)
+
+
+def test_unassigned_alias_cannot_reappear_as_second_flight(tmp_path):
+    from backend.flight_legs import visible_rows
+    from backend.services.cloud_git import save_rows
+    db = tmp_path / "alias.db"
+    init_db(db)
+    blank = dict(OLD, flight_no="SKY022", callsign="SKY022", origin="", destination="",
+                 registration="JA73NJ", actual_aircraft="B738", status="active")
+    pending = dict(blank, flight_no="BC022", status="route_pending")
+    leg = dict(blank, flight_no="BC22", origin="FUK", destination="HND", status="observed", source="adsb_trace")
+    onward = dict(leg, origin="HND", destination="KOJ")
+    assert list(visible_rows([pending, blank], DAY)) == [blank]
+    assert list(visible_rows([blank, pending, leg, onward], DAY)) == [leg, onward]
+    for change in (dict(callsign="SKY023"), dict(registration="JA73NJX"), dict(actual_aircraft="B737"),
+                   dict(flight_date="2026-01-01"), dict(registration=""), dict(source="manual_import")):
+        assert len(list(visible_rows([dict(blank, **change), leg], DAY))) == 2
+    saved = tmp_path / "flights" / (DAY + ".json")
+    save_rows(saved, [pending, leg, onward])
+    raw = saved.read_bytes()
+    with get_conn(db) as conn:
+        conn.execute("""INSERT INTO flight_records(flight_date,flight_no,origin,destination,registration,
+            callsign,actual_aircraft,status,source,created_at,updated_at)
+            VALUES(?, 'SKY022','','','JA73NJ','SKY022','B738','active','adsb_lol','0','0')""", (DAY,))
+    for _ in range(2):
+        assert _sync_snapshots(db, saved.parent, automatic=True)["ok"]
+        assert _export_local_real_flights_to_cloud_files(30, db, saved.parent, automatic=True) == (0, [])
+        assert saved.read_bytes() == raw
+        with get_conn(db) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0] == 4
+            assert {r[0] for r in conn.execute("SELECT origin FROM flight_observations")} == {"FUK", "HND"}
+
+
+def test_pending_desktop_fixes_export_once_without_claiming_a_route(tmp_path):
+    from backend.flight_legs import PENDING, visible_rows
+    from backend.services.cloud_git import save_rows
+    db = tmp_path / "pending.db"
+    init_db(db)
+    blank = dict(OLD, flight_no="MU2152", callsign="CES2152", origin="", destination="",
+                 actual_aircraft="C919", registration="B-657T", status=PENDING,
+                 notes="四源雷达捕获[adsb_lol] (高度 30100 ft)")
+    outer = dict(OLD, flight_no="MU2152", callsign="CES2152", origin="SHA", destination="JIC",
+                 registration="B-6466", status=PENDING)
+    weak = dict(OLD, flight_no="MU2154", callsign="CES2154", origin="", destination="",
+                source="opensky", registration="B-1234", actual_aircraft="A319")
+    path = tmp_path / "flights" / f"{DAY}.json"
+    save_rows(path, [outer, weak])
+    with get_conn(db) as conn:
+        upsert_flight_record(conn, blank)
+        upsert_flight_record(conn, dict(blank, flight_no="MU2154", callsign="CES2154"))
+        upsert_flight_record(conn, dict(blank, flight_no="MU2156", callsign="CES2156",
+                                        notes="GitHub 云端 24h 抓拍 (test)"))
+    assert _export_local_real_flights_to_cloud_files(0, db, path.parent, automatic=True)[0] == 1
+    rows = json.loads(path.read_bytes())
+    assert outer in rows and len(rows) == 3
+    shown = list(visible_rows(rows, DAY))
+    assert shown == list(visible_rows(list(reversed(rows)), DAY))[::-1]
+    assert all(r["registration"] == "B-657T" and r["status"] == PENDING
+               and not r["origin"] and not r["destination"] for r in shown)
+    assert "notes" not in shown[0] and shown[-1]["prior_observations"] == [weak]
+    assert _export_local_real_flights_to_cloud_files(0, db, path.parent, automatic=True) == (0, [])
+
+
+def test_cache_only_route_is_held_without_losing_aircraft_or_verified_entries(tmp_path):
+    db = tmp_path / "legacy.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        conn.execute("DELETE FROM migration_history")
+        for n in range(1, 5):
+            fn, cs = f"BC{n}", f"SKY{n}"
+            row = dict(OLD, flight_no=fn, callsign=cs, status="active",
+                       notes="四源雷达捕获[adsb_lol] (高度 31000 ft)", registration=f"JA73{n}J")
+            if n == 2:
+                row["dep_time_actual"] = DAY + "T08:01:00+08:00"
+            if n == 3:
+                row["notes"] = "经机场核对"
+            upsert_flight_record(conn, row)
+            upsert_flight_record(conn, dict(row, origin="", destination="", status="landed",
+                                 registration="JA731X" if n == 4 else row["registration"],
+                                 notes="GitHub 云端 24h 抓拍 (test)"))
+            conn.execute("""INSERT INTO callsign_route_cache(callsign,flight_no,origin,destination,found,updated_at)
+                SELECT callsign,flight_no,origin,destination,1,created_at FROM flight_records
+                WHERE flight_no=? AND origin='MPM'""", (fn,))
+    for _ in range(2):
+        init_db(db)
+        with get_conn(db) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0] == 8
+            assert [tuple(r) for r in conn.execute("SELECT flight_no,origin FROM flight_records "
+                                                    "WHERE status='route_pending'")] == [("BC1", "MPM")]
+            assert [tuple(r) for r in conn.execute("SELECT registration, origin FROM flight_observations "
+                                                    "WHERE flight_no='BC1'")] == [("JA731J", "")]
+            prior, = conn.execute("SELECT prior_json FROM flight_record_history")
+            assert json.loads(prior[0])["status"] == "active"
+
+
 def test_regional_designators_and_shared_variants():
     assert len(CLOUD_FLEET_TYPE_BATCHES) == 3 and max(map(len, CLOUD_FLEET_TYPE_BATCHES)) <= 40
     for code, spelling in [

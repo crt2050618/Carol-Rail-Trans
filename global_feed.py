@@ -110,6 +110,19 @@ def plausible_model(model, altitude, speed, km):
     return model not in SHORT_HAUL or (altitude <= 30000 and speed <= 420 and km <= 1650)
 
 
+def verified_fallback(ac, route, positions):
+    """A static ADSBdb answer is only a lead until a live fix supports it."""
+    a, b = route.get("origin"), route.get("destination")
+    if not a or not b or a == b or a not in positions or b not in positions:
+        return {}
+    start, end = positions[a], positions[b]
+    if not on_route(ac, start, end):
+        return {}
+    if not plausible_model(ac.get("aircraft_icao"), ac["alt_baro"], ac["ground_speed"], distance(start, end)):
+        return {}
+    return route
+
+
 def candidate(ac, index, mainland, aircraft, now):
     cs = ac.get("callsign") or ""
     reg = normalize_registration(ac.get("registration"))

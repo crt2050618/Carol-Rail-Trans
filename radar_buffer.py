@@ -114,12 +114,16 @@ def replay(samples, directory, today, current, vrs, airports, cache):
             else:
                 hit = vrs.lookup(cs)
                 known = cache.get(cs, {})
-                if not hit and known.get("found"):
-                    hit = (known.get("origin"), known.get("destination"))
-                if not hit:
-                    continue
-                origin, dest = hit
-                if not origin or not dest or (origin not in airports and dest not in airports):
+                if hit:
+                    origin, dest = hit
+                    if not origin or not dest or (origin not in airports and dest not in airports):
+                        continue
+                elif known.get("found") and airports.intersection((known.get("origin"), known.get("destination"))):
+                    # This buffer has no coordinates. Retain the aircraft for
+                    # matching to a later board, never promote the cache to a leg.
+                    origin = dest = ""
+                    pending = True
+                else:
                     continue
             if day not in days:
                 path = directory / f"{day}.json"

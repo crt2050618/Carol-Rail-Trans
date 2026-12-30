@@ -78,8 +78,9 @@ def init_db(db_path: Path = DB_PATH) -> None:
         # Replace the previous view atomically. Keep both raw IDs where an
         # old CGZ callsign and its public GY number describe the same leg.
         migrate = view and "flight_alias_duplicates" not in view[0]
+        refresh = view and (migrate or "g.registration=f.registration" not in view[0])
         conn.executescript(
-            ("BEGIN; DROP VIEW flight_observations;" if migrate else "") +
+            ("BEGIN; DROP VIEW flight_observations;" if refresh else "") +
             """
             CREATE TABLE IF NOT EXISTS flight_records (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,9 +129,23 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 CHECK(record_id != canonical_id)
             );
             CREATE INDEX IF NOT EXISTS idx_alias_canonical ON flight_alias_duplicates(canonical_id);
+            -- The same aircraft can reappear under a former flight number.
+            -- Only hide a radar sighting with no proven sector. A second
+            -- complete leg, a different tail or a manual record always survives.
             CREATE VIEW IF NOT EXISTS flight_observations AS
                 SELECT * FROM flight_records f WHERE COALESCE(status, '') != 'route_pending'
                 AND f.id NOT IN (SELECT record_id FROM flight_alias_duplicates)
+                AND NOT (f.origin='' AND f.destination='' AND f.callsign!='' AND f.registration!=''
+                    AND f.actual_aircraft NOT IN ('','UNKNOWN')
+                    AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')
+                    AND EXISTS (SELECT 1 FROM flight_records g
+                                WHERE g.registration=f.registration AND g.flight_date=f.flight_date
+                                AND g.callsign=f.callsign AND g.actual_aircraft=f.actual_aircraft
+                                AND g.status!='route_pending' AND g.source!='demo'
+                                AND g.id NOT IN (SELECT record_id FROM flight_alias_duplicates)
+                                AND ((g.origin!='' AND g.destination!='') OR
+                                     (g.origin='' AND g.destination='' AND g.id>f.id
+                                      AND g.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')))))
                 AND NOT (f.flight_no GLOB 'CGZ[0-9]*' AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')
                     AND EXISTS (SELECT 1 FROM flight_records g
                                 WHERE g.flight_no='GY'||substr(f.flight_no,4) AND g.flight_date=f.flight_date
@@ -143,10 +158,24 @@ def init_db(db_path: Path = DB_PATH) -> None:
                        p.arr_time_sched,p.arr_time_actual,p.source,p.confidence,p.notes,p.created_at,p.updated_at
                 FROM flight_records p WHERE p.status='route_pending'
                 AND p.id NOT IN (SELECT record_id FROM flight_alias_duplicates)
+                AND NOT (p.callsign!='' AND p.registration!='' AND p.actual_aircraft NOT IN ('','UNKNOWN')
+                    AND p.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')
+                    AND EXISTS (SELECT 1 FROM flight_records g
+                                WHERE g.registration=p.registration AND g.flight_date=p.flight_date
+                                AND g.callsign=p.callsign AND g.actual_aircraft=p.actual_aircraft
+                                AND g.source!='demo' AND g.id NOT IN (SELECT record_id FROM flight_alias_duplicates)
+                                AND ((g.status!='route_pending' AND g.origin!='' AND g.destination!='') OR
+                                     (g.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live') AND
+                                      ((g.status!='route_pending' AND g.origin='' AND g.destination='')
+                                       OR (g.status='route_pending' AND
+                                           ((g.origin='' AND p.origin!='') OR
+                                            ((g.origin='')=(p.origin='') AND g.id>p.id))))))))
                 AND NOT EXISTS (SELECT 1 FROM flight_records x WHERE x.flight_no=p.flight_no
                     AND x.flight_date=p.flight_date AND x.source!='demo' AND
                     ((x.status!='route_pending' AND x.origin!='' AND x.destination!='')
-                     OR (x.status='route_pending' AND x.id>p.id)));
+                     OR (x.status='route_pending' AND
+                         ((x.origin='' AND p.origin!='') OR
+                          ((x.origin='')=(p.origin='') AND x.id>p.id)))));
             CREATE TABLE IF NOT EXISTS flight_record_history (
                 record_id INTEGER NOT NULL, saved_at TEXT NOT NULL, prior_json TEXT NOT NULL,
                 UNIQUE(record_id, prior_json)
@@ -265,10 +294,40 @@ def init_db(db_path: Path = DB_PATH) -> None:
         )
         if migrate:
             _normalize_cgz(conn)
-        if migrate or not conn.execute("SELECT 1 FROM migration_history WHERE name='operators_20261230'").fetchone():
+        if migrate or not conn.execute("SELECT 1 FROM migration_history WHERE name='operators_20261230b'").fetchone():
             _normalize_operators(conn)
             _repair_operator_labels(conn)
-            conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('operators_20261230',?)", (now_iso(),))
+            _hold_unverified_cache_routes(conn)
+            conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('operators_20261230b',?)", (now_iso(),))
+
+
+def _hold_unverified_cache_routes(conn):
+    """Keep an unverified raw radar fix without counting its stale route."""
+    import json
+    # Require an exact, route-less cloud sighting plus a same-second cache
+    # lookup or an explicit through-flight flag. Keep corrected/user entries
+    # and every sector supported by actual movement times.
+    rows = conn.execute("""
+        SELECT f.* FROM flight_records f
+        JOIN flight_records u ON u.flight_date=f.flight_date AND u.flight_no=f.flight_no
+            AND u.origin='' AND u.destination='' AND u.callsign=f.callsign
+            AND u.registration=f.registration AND u.actual_aircraft=f.actual_aircraft
+            AND u.source=f.source AND u.notes LIKE 'GitHub 云端 24h 抓拍 (%'
+        WHERE f.status='active' AND f.origin!='' AND f.destination!=''
+            AND f.registration!='' AND f.actual_aircraft NOT IN ('','UNKNOWN')
+            AND f.updated_at=f.created_at
+            AND (u.status='route_pending' OR EXISTS (
+                SELECT 1 FROM callsign_route_cache c WHERE c.found=1 AND c.callsign=f.callsign
+                AND f.flight_no=c.flight_no AND f.origin=c.origin AND f.destination=c.destination
+                AND f.created_at=c.updated_at))
+            AND f.dep_time_actual='' AND f.arr_time_actual=''
+            AND f.source IN ('adsb_fi','adsb_lol','opensky','airplanes_live')
+            AND f.notes LIKE '四源雷达捕获[%'
+    """).fetchall()
+    for row in rows:
+        conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",
+                     (row["id"], now_iso(), json.dumps(dict(row), ensure_ascii=False)))
+        conn.execute("UPDATE flight_records SET status='route_pending' WHERE id=?", (row["id"],))
 
 
 def _repair_operator_labels(conn):
@@ -304,7 +363,7 @@ def _normalize_operators(conn):
         aliases = conn.execute("""SELECT * FROM flight_records WHERE flight_no GLOB ?
                 AND id NOT IN (SELECT record_id FROM flight_alias_duplicates)""", (label+"[0-9]*",))
         for row in aliases.fetchall():
-            fn = legacy_radar_number(row["flight_no"], row["callsign"], row["source"])
+            fn = legacy_radar_number(row["flight_no"], row["callsign"], row["source"], row["registration"])
             if not fn:
                 continue
             target = conn.execute("""SELECT * FROM flight_records WHERE flight_no=?
@@ -370,7 +429,7 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
     airline_info = get_airline_info(airline_iata)
     airline_name = rec.get("airline_name") or airline_info["name_zh"]
     callsign = (rec.get("callsign") or flight_no_to_callsign(flight_no)).upper()
-    corrected = legacy_radar_number(rec.get("flight_no"), callsign, rec.get("source"))
+    corrected = legacy_radar_number(rec.get("flight_no"), callsign, rec.get("source"), rec.get("registration"))
     if corrected:
         flight_no, airline_iata = corrected, corrected[:2]
         airline_name = get_airline_info(airline_iata)["name_zh"]

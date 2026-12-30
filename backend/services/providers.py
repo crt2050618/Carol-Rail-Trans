@@ -15,7 +15,9 @@ import httpx
 from backend.aviation_ref import (
     airframe_correction,
     extract_airline_iata,
+    flight_identity,
     flight_no_to_callsign,
+    legacy_radar_number,
     get_aircraft_info,
     get_airline_info,
     normalize_aircraft_code,
@@ -60,6 +62,41 @@ def _known_through(callsign):
         return callsign in _through_callsigns(path, path.stat().st_mtime_ns)
     except (OSError, ValueError, StopIteration):
         return False
+
+
+@lru_cache(maxsize=1)
+def _airport_index(path, modified):
+    """Share the on-disk coordinates with interactive lookups, with no extra network call."""
+    import csv
+    aliases, positions = {}, {}
+    with path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
+        for row in csv.DictReader(stream):
+            ic = (row.get("ICAO") or "").strip().upper()
+            ia = (row.get("IATA") or "").strip().upper()
+            if ic and ia:
+                aliases[ic] = ia
+            if ic or ia:
+                try:
+                    positions[ia or ic] = (float(row["Latitude"]), float(row["Longitude"]),
+                                           float(row["AltitudeFeet"]))
+                except (KeyError, TypeError, ValueError):
+                    continue
+    return aliases, positions
+
+
+def _live_route(ac, route):
+    from backend.config import DATA_DIR
+    from global_feed import verified_fallback
+    if not ac or not route:
+        return None
+    if route.get("callsign") and flight_identity(route["callsign"]) != flight_identity(ac.get("callsign")):
+        return None
+    path = DATA_DIR / "vrs_cache" / "airports.csv"
+    try:
+        _, positions = _airport_index(path, path.stat().st_mtime_ns)
+    except (OSError, ValueError):
+        return None
+    return verified_fallback(ac, route, positions) or None
 
 
 class AdsbDbProvider:
@@ -122,6 +159,12 @@ class AdsbDbProvider:
                 raw_icao = (fr.get("callsign_icao") or cs).strip().upper()
                 # Guard against adsbdb returning pure-numeric strings like "200" or "9955" when IATA airline code is unknown
                 chosen_fn = normalize_flight_no(raw_iata) if (raw_iata and not raw_iata.isdigit()) else normalize_flight_no(raw_icao)
+                if flight_identity(cs) not in (flight_identity(raw_icao), flight_identity(chosen_fn)):
+                    return None
+                corrected = legacy_radar_number(chosen_fn, raw_icao, "adsbdb")
+                if corrected:
+                    chosen_fn = corrected
+                    airline = {"iata": corrected[:2]}
                 return {
                     "callsign": raw_icao,
                     "flight_no": chosen_fn,
@@ -436,18 +479,9 @@ class VrsBulkRouteIndex:
 
         if ap_file.exists():
             try:
-                text = ap_file.read_bytes().decode("utf-8-sig", errors="replace")
-                for row in csv.DictReader(io.StringIO(text)):
-                    ic = (row.get("ICAO") or "").strip().upper()
-                    ia = (row.get("IATA") or "").strip().upper()
-                    if ic and ia:
-                        self.icao_to_iata[ic] = ia
-                    if ic or ia:
-                        try:
-                            self.positions[ia or ic] = (float(row["Latitude"]), float(row["Longitude"]),
-                                                        float(row["AltitudeFeet"]))
-                        except (KeyError, TypeError, ValueError):
-                            continue
+                aliases, positions = _airport_index(ap_file, ap_file.stat().st_mtime_ns)
+                self.icao_to_iata.update(aliases)
+                self.positions.update(positions)
             except Exception:
                 pass
 
@@ -584,6 +618,7 @@ class OpenSkyChinaProvider:
             return []
 
         out: list[dict[str, Any]] = []
+        received = time.time()
         for s in states:
             if not isinstance(s, list) or len(s) < 10:
                 continue
@@ -611,7 +646,8 @@ class OpenSkyChinaProvider:
                 "track": s[10] if len(s) > 10 else None,
                 "squawk": str(s[14] or "") if len(s) > 14 else "",
                 "desc": "",
-                "seen_sec": None,
+                "seen_sec": received - s[4] if isinstance(s[4], (int, float)) else None,
+                "seen_pos": received - s[3] if isinstance(s[3], (int, float)) else None,
                 "source": "opensky",
             })
         return out
@@ -686,6 +722,7 @@ class CompositeLiveRadarService:
 
         record_candidate = None
         if live_ac:
+            route_info = await asyncio.to_thread(_live_route, live_ac, route_info)
             ac_code = live_ac["aircraft_icao"]
             if ac_code == "UNKNOWN" and aircraft_meta:
                 ac_code = aircraft_meta.get("aircraft_icao", "UNKNOWN")
@@ -735,6 +772,7 @@ class CompositeLiveRadarService:
         route_info = None
         if live_ac and live_ac.get("callsign"):
             route_info = await self.adsbdb.lookup_callsign_route(live_ac["callsign"], timeout=timeout)
+            route_info = await asyncio.to_thread(_live_route, live_ac, route_info)
 
         record_candidate = None
         if live_ac and live_ac.get("callsign"):

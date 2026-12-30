@@ -5,10 +5,13 @@ from backend.database import SOURCE_PRIORITY
 from backend.flight_legs import EVIDENCE, PENDING, RADAR, merge_radar_times, remember
 
 
+def _legacy(row):
+    return legacy_radar_number(row.get("flight_no"), row.get("callsign"), row.get("source"), row.get("registration"))
+
+
 def leg_key(row, day=""):
     date = row.get("flight_date") or day
-    number = flight_identity(legacy_radar_number(row.get("flight_no"), row.get("callsign"),
-                                                row.get("source")) or row.get("flight_no"))
+    number = flight_identity(_legacy(row) or row.get("flight_no"))
     origin = (row.get("origin") or "").strip().upper()
     dest = (row.get("destination") or "").strip().upper()
     if date and number and origin and dest:
@@ -36,12 +39,11 @@ def combine(group):
         for record in ordered:
             if record != best:
                 best = remember(best, record)
-    if any(legacy_radar_number(old.get("flight_no"), old.get("callsign"), old.get("source"))
-           for item in ordered for old in item.get("prior_observations", [])):
+    if any(_legacy(old) for item in ordered for old in item.get("prior_observations", [])):
         # A second label may have a different tail near midnight. Keep both
         # observations intact and never borrow its aircraft or timestamps.
         for item in ordered[1:]:
-            if any(legacy_radar_number(raw.get("flight_no"), raw.get("callsign"), raw.get("source"))
+            if any(_legacy(raw)
                    and raw.get("callsign") == item.get("callsign")
                    and raw.get("captured_at") == item.get("captured_at")
                    for raw in item.get("prior_observations", [])):
@@ -85,7 +87,7 @@ def combine(group):
 def deduplicate(rows, day=""):
     groups = {}
     for i, row in enumerate(rows):
-        correct = legacy_radar_number(row.get("flight_no"), row.get("callsign"), row.get("source"))
+        correct = _legacy(row)
         if correct:
             row = remember(dict(row, flight_no=correct, airline_iata=correct[:2],
                                 airline_name=get_airline_info(correct[:2])["name_zh"]), row)

@@ -27,6 +27,19 @@ def test_midnight_and_idempotent_replay(tmp_path):
     assert records["CA1501|PEK"]["flight_date"] == DAY
 
 
+def test_cache_alone_can_only_add_a_sighting(tmp_path):
+    records = {}
+    no_route = SimpleNamespace(lookup=lambda cs: None)
+    cache = {"CCA1501": dict(origin="PEK", destination="SHA", found=True)}
+    samples = [(NOW.timestamp(), [HIT], "adsb_lol")]
+    stats = rb.replay(samples, tmp_path, DAY, records, no_route, CN, cache)
+    assert stats["buffer_added"] == 1 and stats["buffer_routes_filled"] == 0
+    row = records["CA1501|"]
+    assert row["status"] == "route_pending" and not row["destination"]
+    assert row["registration"] == "B-1234"
+    assert rb.replay(samples, tmp_path, DAY, records, no_route, CN, cache)["buffer_added"] == 0
+
+
 def test_airport_filter_and_sources(tmp_path):
     items = [HIT, ["SIA100", *HIT[1:]], ["BAW100", *HIT[1:]], ["CES544", *HIT[1:]],
              ["CCA1502", "UNKNOWN", "", ""], None]

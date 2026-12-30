@@ -103,6 +103,24 @@ def test_bad_fix_cannot_create_leg(index, change):
     assert not match(index, planes=[dict(FIX, **change)], tar={"unused": None})[0]
 
 
+def test_cache_requires_a_live_fix_and_same_direction(index, tmp_path, monkeypatch):
+    from backend import config
+    from backend.services.providers import _live_route
+    route = {"origin": "AAA", "destination": "BBB", "callsign": "PDT0123"}
+    assert g.verified_fallback(FIX, route, index.positions) == route
+    for change in (dict(track=270.), dict(seen_pos=70), dict(lat=None),
+                   dict(aircraft_icao="C208", ground_speed=410.)):
+        assert not g.verified_fallback(dict(FIX, **change), route, index.positions)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    assert not _live_route(FIX, route)
+    ap = tmp_path / "vrs_cache" / "airports.csv"
+    ap.parent.mkdir()
+    ap.write_text("ICAO,IATA,Latitude,Longitude,AltitudeFeet\nKAAA,AAA,0,0,25\nKBBB,BBB,0,2,100\n")
+    assert _live_route(FIX, route) == route
+    assert not _live_route(FIX, dict(route, callsign="PDT0124"))
+    assert not _live_route(FIX, dict(route, destination="DDD"))
+
+
 def test_short_route_and_dateline():
     a, b = (0., 179.65, 1300.), (0., -179.65, 890.)
     assert g.on_route(dict(FIX, lon=-180., alt_baro=3500), a, b)

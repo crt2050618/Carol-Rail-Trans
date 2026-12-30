@@ -430,10 +430,14 @@ async def run_cloud_collection() -> dict[str, Any]:
         if not keep:
             continue
         kept_count += 1
+        if rt and not vrs_index.lookup(cs):
+            # Keep the aircraft observation even when the cached route is stale.
+            rt = global_feed.verified_fallback(ac, rt, vrs_index.positions)
+            ori, dst = rt.get("origin", ""), rt.get("destination", "")
         if ori and dst:
             routes_matched += 1
         flight_no = rt.get("flight_no") or normalize_flight_no(cs)
-        corrected = legacy_radar_number(flight_no, cs, ac.get("source") or "adsb_lol")
+        corrected = legacy_radar_number(flight_no, cs, ac.get("source") or "adsb_lol", ac.get("registration"))
         if corrected:
             flight_no = corrected
             rt = dict(rt, airline_iata=corrected[:2], airline_name=get_airline_info(corrected[:2])["name_zh"])
