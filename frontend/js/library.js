@@ -382,7 +382,19 @@ window.AeroLibrary = (() => {
       }
     });
   let aircraftRef = {};
-  const model = code => aircraftRef[code]?.short || (code && code !== "UNKNOWN" ? code : "机型待核实");
+  function variant(code, reg, day) {
+    const meta = aircraftRef[code];
+    if (!meta?.variants || typeof reg !== "string" || typeof day !== "string" ||
+        !/^\d{4}-\d\d-\d\d$/.test(day) || day < meta.variants_since) return "";
+    const key = registration(reg);
+    if (!key) return "";
+    for (const [name, tails] of Object.entries(meta.variants)) {
+      if (Array.isArray(tails) && tails.includes(key)) return name;
+    }
+    return "";
+  }
+  const model = (code, reg, day) => variant(code, reg, day) || aircraftRef[code]?.short ||
+    (code && code !== "UNKNOWN" ? code : "机型待核实");
   const setModels = ref => { aircraftRef = ref || {}; };
 
   // The flight number may cover several legs. Never substitute another
@@ -442,7 +454,7 @@ window.AeroLibrary = (() => {
     const reg = registration(row.registration);
     const jump = button(reg, () => onReg(reg), "today-reg mono");
     jump.title = "查看 " + reg + " 的执飞记录";
-    const aircraft = el("strong", "", model(code));
+    const aircraft = el("strong", "", model(code, reg, day));
     aircraft.title = code;
     details.append(jump, aircraft);
     if (code) details.append(el("small", "today-type", [aircraftRef[code]?.series, code].filter(Boolean).join(" · ")));
@@ -696,6 +708,6 @@ window.AeroLibrary = (() => {
       loading = false;
     }
   }
-  return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, renderToday, todayRecord,
+  return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, variant, renderToday, todayRecord,
     registration, mountPhoto, matchedPhoto, commonsPhoto, addFlightLogo, addFlightLogos};
 })();

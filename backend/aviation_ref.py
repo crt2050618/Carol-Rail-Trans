@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from backend.airframe_registry import LABELS_SINCE, REGISTERED_MODELS, US_CORRECTIONS
 from backend.regional_airports import REGIONAL_AIRPORTS
 
 # IATA -> (ICAO, Chinese Name, English Name)
@@ -320,7 +321,7 @@ for _maker, _zh, _models in (
     }),
     ("ATR", "ATR", {"AT43": "42-300", "AT45": "42-500", "AT46": "42-600",
                     "AT72": "72-200", "AT75": "72-500", "AT76": "72-600"}),
-    ("Bombardier", "庞巴迪", {"CRJ1": "CRJ-100", "CRJ2": "CRJ-200", "CRJ7": "CRJ-700", "CRJX": "CRJ-1000"}),
+    ("Bombardier", "庞巴迪", {"CRJ1": "CRJ-100", "CRJ2": "CRJ-200", "CRJ7": "CRJ-550 / 700", "CRJX": "CRJ-1000"}),
     ("De Havilland", "德哈维兰", {
         "DH8A": "Dash 8-100", "DH8B": "Dash 8-200", "DH8C": "Dash 8-300", "DH8D": "Dash 8-400",
         "DHC2": "DHC-2 Beaver", "DH2T": "DHC-2 Turbo Beaver", "DHC3": "DHC-3 Otter",
@@ -364,7 +365,7 @@ SU95 E45X E110 C402 C404 C408 P212 BN2P BN2T DHC2 DH2T DHC3 DH3T SW4 C212 JS31 A
 """.split())
 
 # Boeing lists -700/-800/-900 under 737 NG and -7/-8/-9/-10 under MAX.
-# B38M covers the high-density -8200 too, so show the series, not seat count.
+# B38M covers both sizes. Only a verified airframe can narrow the label.
 for _code in ("B736", "B737", "B738", "B739"):
     AIRCRAFT_TYPES[_code]["series"] = "737 NG"
 for _code, _suffix in (("B37M", "7"), ("B38M", "8"), ("B39M", "9"), ("B3XM", "10")):
@@ -411,6 +412,7 @@ AIRCRAFT_ALIASES: dict[str, str] = {
     "739": "B739", "737-900": "B739",
     "752": "B752", "757-200": "B752",
     "E90": "E190", "E190": "E190",
+    "CRJ550": "CRJ7", "CRJ-550": "CRJ7", "CRJ700": "CRJ7", "CRJ-700": "CRJ7",
     "CR9": "CRJ9", "CRJ900": "CRJ9", "CRJ100": "CRJ1", "CRJ1000": "CRJX",
     "Y-12": "Y12", "Y-12F": "Y12F", "DHC-6": "DHC6", "PC-12": "PC12",
     "ERJ135": "E135", "ERJ-135": "E135", "ERJ145": "E145", "ERJ-145": "E145",
@@ -810,6 +812,15 @@ def normalize_aircraft_code(raw: str | None) -> str:
     return no_space[:10]
 
 
+def aircraft_display(code):
+    """Share registration-specific display names without changing the base ICAO code."""
+    info = AIRCRAFT_TYPES[code]
+    result = {"short": info["short"], "series": info.get("series", "")}
+    if code in REGISTERED_MODELS:
+        result.update(variants=REGISTERED_MODELS[code], variants_since=LABELS_SINCE)
+    return result
+
+
 def get_aircraft_info(code: str | None) -> dict[str, Any]:
     norm = normalize_aircraft_code(code)
     if norm in AIRCRAFT_TYPES:
@@ -986,13 +997,26 @@ def airframe_correction(registration, icao_hex, reported, flight_date=""):
             and isinstance(flight_date, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", flight_date)
             and flight_date >= "2026-01-01"):
         return ("BCS3", "https://www.planespotters.net/airframe/airbus-a220-300-c-fhpe-air-canada/e9xxyq")
-    return _AIRFRAME_CORRECTIONS.get((registration, icao_hex, reported))
+    key = (registration, icao_hex, reported)
+    if key in US_CORRECTIONS:
+        # N-numbers (including their derived Mode S addresses) can be reused.
+        # Undated lookups refer to the current fleet, never older observations.
+        if flight_date:
+            from datetime import date
+            try:
+                if date.fromisoformat(flight_date).isoformat() != flight_date or flight_date < LABELS_SINCE:
+                    return None
+            except (TypeError, ValueError):
+                return None
+        return US_CORRECTIONS[key]
+    return _AIRFRAME_CORRECTIONS.get(key)
 
 
 def verified_airframe_variants():
-    """Yield only the documented non-temporal corrections for fleet metadata."""
-    for (registration, hx, reported), (variant, _) in _AIRFRAME_CORRECTIONS.items():
-        yield registration, hx, reported, variant
+    """Yield documented corrections for current fleet metadata."""
+    for catalog in (_AIRFRAME_CORRECTIONS, US_CORRECTIONS):
+        for (registration, hx, reported), (variant, _) in catalog.items():
+            yield registration, hx, reported, variant
 
 
 def matching_airframe(known, registration, icao_hex, reported):

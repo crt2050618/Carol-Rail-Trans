@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Regional aircraft identity and dated variant names
+
+- Verified 45 tail, Mode S and reported-type combinations against the Dec 30 FAA registry, the December Part 121 table and individual airframe references. These include 33 long-wing E175s, two Dornier 328JETs and N342DU (A220-300). Restrict corrections to the observation period. Uncertain matches stay unchanged. The original observation remains available for audit.
+- Both clients read the same compact name table for 211 registrations, including CRJ-550, Cessna 208B, Cessna 402C, Beechcraft 1900C/D and 737-8-200. Preserve ICAO codes for analytics. Use a family label when a specific variant cannot be verified. No owner data or photo files are distributed.
+- Replayed Dec 20–31 against a SQLite copy. Retained 908 corrected observation IDs and the original 908 observations, including 896 with known routes. Repeat sync wrote zero. 497 Python and 48 JS tests passed. Built Pages with Python stdlib. Checked six flight-day and tail-page pairs on the 390px Pages preview and on the 1366px local desktop.
+
 ## 2026-12-31 — Tibet Airlines confirmed movements, batch O
 
 - Added 29 confirmed western arrivals across 14 directed sectors on 2026-12-20, 2026-12-28, 2026-12-29. Includes both TV9709 and TV9710 via LJG, TV9883 via BPX, and CTU–LXA in both directions. These trips have actual times but lack an unambiguous independent aircraft match.

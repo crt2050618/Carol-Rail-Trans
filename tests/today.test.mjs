@@ -8,6 +8,26 @@ const context = {window: {}, URL, document: {currentScript: {src: "https://examp
 vm.runInNewContext(readFileSync(new URL("../frontend/js/library.js", import.meta.url), "utf8"), context);
 const {todayRecord} = context.window.AeroLibrary;
 
+test("shared ICAO labels expand only for the exact registration, date and type", () => {
+  const api = context.window.AeroLibrary;
+  api.setModels({
+    CRJ7: {short:"CRJ-550 / 700", variants_since:"2026-12-20", variants:{"CRJ-550":["N563GJ"]}},
+    C208: {short:"Caravan", variants_since:"2026-12-20", variants:{"Cessna 208B":["N241BA"]}}
+  });
+  try {
+    assert.equal(api.model("CRJ7", "n563gj", "2026-12-20"), "CRJ-550");
+    assert.equal(api.model("CRJ7", "N563GJ", "2026-12-19"), "CRJ-550 / 700");
+    assert.equal(api.model("CRJ7", "N563GJX", "2026-12-20"), "CRJ-550 / 700");
+    assert.equal(api.model("CRJ7", "N241BA", "2026-12-20"), "CRJ-550 / 700");
+    assert.equal(api.model("C208", "N241BA", "2026-12-22"), "Cessna 208B");
+    assert.equal(api.model("C208", "N241BA"), "Caravan");
+    assert.deepEqual(["CRJ7","C208"].map(api.model), ["CRJ-550 / 700", "Caravan"]);
+    assert.equal(api.model("UNKNOWN", "N563GJ", "2026-12-20"), "机型待核实");
+  } finally {
+    api.setModels({});
+  }
+});
+
 test("regional jet and turboprop photos require the full registration and trusted hosts", () => {
   const {matchedPhoto,registration} = context.window.AeroLibrary;
   assert.equal(registration(" b32qf "), "B-32QF");

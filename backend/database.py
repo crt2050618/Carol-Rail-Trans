@@ -306,7 +306,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
             _hold_unverified_cache_routes(conn)
             conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('operators_20261230c',?)", (now_iso(),))
 
-        if not conn.execute("SELECT 1 FROM migration_history WHERE name='fleet_labels_20261230'").fetchone():
+        if conn.execute("SELECT COUNT(*) FROM migration_history WHERE name IN "
+                        "('fleet_labels_20261230','fleet_labels_20261231')").fetchone()[0] < 2:
             # Old automatic updates changed the code but retained a stale generated label.
             # Only repair recognized generated names on independently verified airframes.
             for reg, hx, reported, variant in verified_airframe_variants():
@@ -319,7 +320,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
                       AND (aircraft_icao != ? OR aircraft_name != ?)
                 """, (info["name"], variant, int(info["is_widebody"]), now_iso(), reg, hx, reported, variant,
                       old, info["name"], "空客 A319" if variant in ("A319", "A19N") else old, variant, info["name"]))
-            conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('fleet_labels_20261230',?)", (now_iso(),))
+            conn.executemany("INSERT OR IGNORE INTO migration_history VALUES (?,?)",
+                             [(name, now_iso()) for name in ("fleet_labels_20261230", "fleet_labels_20261231")])
 
 
 def _hold_unverified_cache_routes(conn):

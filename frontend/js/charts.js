@@ -232,7 +232,7 @@ window.AeroCharts = (() => {
           const swapped = item.scheduled_aircraft && item.scheduled_aircraft !== "UNKNOWN" && item.actual_aircraft !== "UNKNOWN" && item.scheduled_aircraft !== item.actual_aircraft;
           return [
             `<strong>${item.flight_date} (${window.AeroUI.weekdayFromIso(item.flight_date)}) · 当日执飞 1 班</strong>`,
-            `实际机型：<strong>${AeroLibrary.model(item.actual_aircraft)}</strong> ${item.actual_aircraft === "UNKNOWN" ? "(待核)" : item.is_widebody ? "(宽体客机)" : "(窄体/支线)"}`,
+            `实际机型：<strong>${AeroLibrary.model(item.actual_aircraft, item.registration, item.flight_date)}</strong> ${item.actual_aircraft === "UNKNOWN" ? "(待核)" : item.is_widebody ? "(宽体客机)" : "(窄体/支线)"}`,
             item.scheduled_aircraft ? `计划机型：${AeroLibrary.model(item.scheduled_aircraft)}${swapped ? " ⚠️ 发生换机" : ""}` : "",
             item.registration ? `注册号：${item.registration}${item.livery_name ? " · 🎨 " + item.livery_name : ""}` : "",
           ]
@@ -268,7 +268,7 @@ window.AeroCharts = (() => {
             position: "top",
             color: t.muted,
             fontSize: 10,
-            formatter: (p) => AeroLibrary.model(p.data.raw.actual_aircraft),
+            formatter: (p) => AeroLibrary.model(p.data.raw.actual_aircraft, p.data.raw.registration, p.data.raw.flight_date),
           },
         },
       ],

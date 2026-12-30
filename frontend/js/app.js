@@ -742,7 +742,7 @@
                     <td class="mono">${esc(r.origin || "-")} → ${esc(r.destination || "-")}</td>
                     <td class="mono muted">${esc(r.scheduled_aircraft ? AeroLibrary.model(r.scheduled_aircraft) : "-")}</td>
                     <td>
-                      <span class="mono" style="font-weight:700">${esc(AeroLibrary.model(r.actual_aircraft))}</span>
+                      <span class="mono" style="font-weight:700">${esc(AeroLibrary.model(r.actual_aircraft, r.registration, r.flight_date))}</span>
                       <span class="badge ${r.is_widebody ? "badge-wide" : "badge-narrow"}">${r.actual_aircraft === "UNKNOWN" ? "待核" : r.is_widebody ? "宽体" : "窄体"}</span>
                       ${swapped ? `<span class="badge badge-danger">换机</span>` : ""}
                     </td>
@@ -1094,13 +1094,14 @@
       const d = await window.AeroAPI.getAircraftHistory(reg, 90, state.includeDemo);
       if (state.currentReg !== reg) return;
       const fl = d.fleet;
+      const label = fl && AeroLibrary.variant(fl.aircraft_icao, d.registration, d.records[0]?.flight_date);
       container.innerHTML = `
         <div class="card">
           <div class="reg-identity">
           <div class="flight-hero">
             <div class="route-display">
               <span class="flight-code-big mono">${esc(d.registration)}</span>
-              ${fl ? `<span class="badge badge-info">${esc(fl.aircraft_icao)} · ${esc(fl.aircraft_name)}</span>` : ""}
+              ${fl ? `<span class="badge badge-info">${esc(fl.aircraft_icao)} · ${esc(label || fl.aircraft_name)}</span>` : ""}
               ${fl?.is_special_livery ? `<span class="badge badge-gold"><ap-icon name="paint"></ap-icon> ${esc(fl.livery_name)}</span>` : ""}
             </div>
             <div class="muted text-sm mono">
@@ -1176,7 +1177,7 @@
                           <td class="mono">${esc(r.flight_date)}</td>
                           <td><button class="link-btn mono" data-origin="${esc(r.origin)}" data-dest="${esc(r.destination)}" data-jump-flight="${esc(r.flight_no)}">${esc(r.flight_no)}</button></td>
                           <td class="mono">${esc(r.origin || "-")} → ${esc(r.destination || "-")}</td>
-                          <td class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</td>
+                          <td class="mono">${esc(AeroLibrary.model(r.actual_aircraft, d.registration, r.flight_date))}</td>
                           <td>${sourceBadge(r.source)}</td>
                         </tr>`
                         )
@@ -1460,7 +1461,7 @@
           <td class="mono">${esc(r.flight_date)}</td>
           <td class="mono"><strong>${esc(r.flight_no)}</strong></td>
           <td class="mono">${esc(r.origin || "-")} → ${esc(r.destination || "-")}</td>
-          <td class="mono">${esc(AeroLibrary.model(r.actual_aircraft))}</td>
+          <td class="mono">${esc(AeroLibrary.model(r.actual_aircraft, r.registration, r.flight_date))}</td>
           <td class="mono">${esc(r.registration || "-")}</td>
         </tr>`
           )

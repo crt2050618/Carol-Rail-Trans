@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.aviation_ref import (
-    AIRCRAFT_TYPES,
+    AIRCRAFT_TYPES, aircraft_display,
     AIRLINES,
     AIRPORTS,
     CN_AIRPORTS_PRIORITY,
@@ -317,8 +317,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     aircraft_ref = {
         code: {
             "name": meta["name"],
-            "short": meta["short"],
-            "series": meta.get("series", ""),
+            **aircraft_display(code),
             "is_widebody": bool(meta["is_widebody"]),
             "regional": code in REGIONAL_TYPES,
             "tier": meta["tier"],
