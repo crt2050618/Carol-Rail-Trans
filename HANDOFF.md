@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Overnight recovery for service days 8–10
+
+- Sichuan and Tibet use otherwise idle early-morning slots for dated stopovers, with at most 24 and 12 extra lookbacks subtracted from their existing 288 and 144 daily slots. HNA reserves up to 12 rotating slots for older dates. Prefer the existing targeted and core rotations. Keep China Southern at seven days pending older positive responses.
+- Replaying the frozen Dec 20–29 queue against 710 dated receipts reached 432 previously unconfirmed legs versus 401, including 16 additional western pairs and no lost matches. This measures queue reach, not nationwide coverage or committed flight counts. Clock-only movements are kept separate from model evidence.
+- Verified 385 pytest and 34 Node checks plus stdlib Pages build. Last XMN rollout checked both surfaces against the same dated keys, models and registrations. All 1,222 additions and 3,200 control rows, 32 original samples and 350,746 archive additions present. Dec 20–29 had 610,564 visible segments each with zero differences.
+
 ## 2026-12-30 — Xiamen backfill on the active day
 
 - Applied only the 24 missing sectors found on the Dec 30 XMN board. At ff3a18b this raised today's routed count from 51,361 to 51,385 without changing the collector timestamp. Examples include SC4786 XMN → TAO, MF8094 YNZ → XMN and FU6717 XMN → HSN. All have an exact in-window registration.

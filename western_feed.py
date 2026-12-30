@@ -410,6 +410,34 @@ def stopover_scores(rows, day, index, airports, carriers, arrivals=()):
     return scores
 
 
+def overnight_jobs(today, directory, index, airports, hna_carriers):
+    """One shared scan of older flight dates. Only schedule missing timed stopovers."""
+    limits = {"airline_3u": 24, "airline_tv": 12, "airline_hna": 12}
+    carriers = {"3U", "TV"} | set(hna_carriers)
+    candidates = defaultdict(list)
+    if directory and airports:
+        for age in (10, 9, 8):
+            day = str(today - timedelta(days=age))
+            path = directory / (day + ".json")
+            if not path.is_file():
+                continue
+            try:
+                rows = json.loads(path.read_bytes())
+                _, arrivals = history.read_day(directory.parent / "movements", day)
+                scores = stopover_scores(rows, day, index, airports, carriers, arrivals)
+            except (OSError, ValueError, AttributeError, TypeError, KeyError):
+                continue
+            # A completed HNA search already returned all available segments.
+            seen = {flight_identity(r["flight_no"]) for r in rows if r.get("source") == "airline_hna"}
+            for fn, score in scores.items():
+                source = "airline_hna" if fn[:2] in hna_carriers else "airline_" + fn[:2].lower()
+                if fn in seen:
+                    continue
+                candidates[source].append((score[:3], -age, score[3:], fn))
+    return {name: [[fn, -age] for _, age, _, fn in sorted(candidates[name])[:limit]]
+            for name, limit in limits.items()}
+
+
 def historical_gaps(source, days, directory, index, airports):
     """Revisit timed stopovers before expiry, western sectors first."""
     carrier = source[-2:].upper()
@@ -576,6 +604,23 @@ def monitor_plan(jobs, source, today, directory):
     return jobs[:288 if source == "airline_3u" else 144]
 
 
+def reserve_night_slots(jobs, count):
+    """Keep numbered leads and monitored pairs ahead of the rotating tail."""
+    if count <= 0:
+        return jobs
+    core = {q for entries in PRIORITY.values() for q in entries.split()}
+    delayed = set()
+    # Shift the low-priority end of the daily discovery pool. Its starting
+    # point rotates each day. Never demote core, by-number or historical jobs.
+    for i in range(len(jobs) - 1, 31, -1):
+        query, age = jobs[i]
+        if age == 1 and query.isalpha() and query not in core:
+            delayed.add(i)
+            if len(delayed) == count:
+                break
+    return [job for i, job in enumerate(jobs) if i not in delayed] + [jobs[i] for i in sorted(delayed)]
+
+
 def save_check(state, source, day, query, legs, age):
     state.setdefault("checks", []).append((source, day, query, [receipt(leg) for leg in legs]))
     if age != 1 or not query.isalpha():
@@ -655,19 +700,30 @@ def retry_waiting(source, state, now, directory, airports, tails, events):
 
 async def collect(client, source, state, now, directory, index, airports, tails, events):
     """Retain successful checks and rows even if a later query times out."""
-    if not tails or not directory or now.hour < 2:
+    if not tails or not directory:
         return
     today = now.date()
+    night = state.get("overnight", {})
+    if night.get("day") != str(today):
+        night = {}
+    early = now.hour < 2
+    if early and not night.get("jobs"):
+        return
     state.update(awaiting=0, matched=0)
-    if state.get("day") != str(today):
+    if not early and state.get("day") != str(today):
         jobs = plan(source, today, directory, index, airports)
         jobs = monitor_plan(jobs, source, today, directory)
+        cap = 288 if source == "airline_3u" else 144
+        jobs = reserve_night_slots(jobs, len(jobs) + night.get("cursor", 0) - cap)
         state.update(day=str(today), jobs=jobs, cursor=0, attempts=0)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
     state["untyped"] = [_waiting(v) for v in pending.values()]
-    start = state["cursor"]
+    queue = night if early else state
+    start = queue["cursor"]
     limit = 2 if source == "airline_3u" else 1
-    for query, age in state["jobs"][start:start+limit]:
+    # The same cap applies even if pushes trigger extra daytime sweeps.
+    remaining = 144 * limit - (0 if early else night.get("cursor", 0))
+    for query, age in queue["jobs"][start:min(start + limit, remaining)]:
         if state["checked"]:
             await asyncio.sleep(2)
         day = (today - timedelta(days=age)).isoformat()
@@ -677,12 +733,12 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             # One repeated failure must not pin every later airport to the
             # same broken query. The outer per-host backoff still applies.
-            state["attempts"] = state.get("attempts", 0) + 1
-            if state["attempts"] >= 2:
-                state["cursor"] += 1
-                state["attempts"] = 0
+            queue["attempts"] = queue.get("attempts", 0) + 1
+            if queue["attempts"] >= 2:
+                queue["cursor"] += 1
+                queue["attempts"] = 0
             raise
-        state["attempts"] = 0
+        queue["attempts"] = 0
         save_check(state, source, day, query, legs, age)
         sightings = _sightings(directory, legs) if any(not leg.registration for leg in legs) else {}
         for leg in legs:
@@ -694,9 +750,10 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                 pending.pop(key, None)
             else:
                 state["awaiting"] += 1
-                if not leg.registration:
+                # Older arrivals are retried from the durable 14-day movement store.
+                if not leg.registration and age <= 7:
                     pending[key] = leg
         state["untyped"] = [_waiting(v) for v in pending.values()]
         state["received"] += len(legs)
         state["checked"] += 1
-        state["cursor"] += 1
+        queue["cursor"] += 1

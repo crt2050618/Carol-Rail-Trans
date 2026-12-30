@@ -510,13 +510,13 @@ def query_pools(index, airports, focus=FOCUS):
     return [sorted(g) for g in groups]
 
 
-def queries(now, state, pools, focus=FOCUS, gaps=(), regional=(), board=()):
+def queries(now, state, pools, focus=FOCUS, gaps=(), regional=(), board=(), overnight=()):
     """Bounded rotation with checkpoints. Yesterday, recent gaps and same-day rechecks."""
     state = dict(state)
     out = []
     today = now.date()
     if state.get("day") != today.isoformat():
-        state.update(day=today.isoformat(), focus=0, today=0, gap=0, regional=0, board=0, visited=[0]*4)
+        state.update(day=today.isoformat(), focus=0, today=0, gap=0, regional=0, board=0, older=0, visited=[0]*4)
     state.setdefault("turn", 0)
     state["pos"] = list(state.get("pos", [0]*4))
     state["visited"] = list(state.get("visited", [0]*4))
@@ -547,6 +547,8 @@ def queries(now, state, pools, focus=FOCUS, gaps=(), regional=(), board=()):
     gap = state.get("gap", 0)
     limit = 9 if gap < len(gaps) else 10
     lead = state.get("board", 0)
+    older = state.get("older", 0)
+    night = now.hour < 2 and older < len(overnight)
     while len(out) < limit and (lead < len(board) or any(
             n < len(pool) for n, pool in zip(state["visited"], pools))):
         group = cycle[state["turn"] % len(cycle)]
@@ -557,6 +559,11 @@ def queries(now, state, pools, focus=FOCUS, gaps=(), regional=(), board=()):
             schedule(board[lead], 1)
             lead = len(board)
             continue
+        if group in (2, 3) and night:
+            state["older"] = older + 1
+            schedule(*overnight[older])
+            night = False
+            continue
         pool = pools[group]
         if state["visited"][group] >= len(pool):
             continue
@@ -564,6 +571,9 @@ def queries(now, state, pools, focus=FOCUS, gaps=(), regional=(), board=()):
         state["pos"][group] = position + 1
         state["visited"][group] += 1
         schedule(pool[position], 1)
+    if night and len(out) < limit:
+        state["older"] = older + 1
+        schedule(*overnight[older])
     if gap < len(gaps):
         state["gap"] = gap + 1
         schedule(*gaps[gap])
@@ -573,7 +583,7 @@ def queries(now, state, pools, focus=FOCUS, gaps=(), regional=(), board=()):
 async def _hna_batch(client, state, plan, airports, tails, now, events):
     """Share the ten-flight budget with retries without losing unfinished jobs."""
     deferred = {key: due for key, due in state.get("deferred", {}).items()
-                if key[-10:] >= str(now.date() - timedelta(days=7))}
+                if key[-10:] >= str(now.date() - timedelta(days=10))}
     state["deferred"] = deferred
     retry = next((key for key, due in deferred.items() if due <= now.isoformat()), None)
     if retry and not any("/".join(job) == retry for job, _ in plan):
@@ -617,6 +627,8 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
     names = airport_names(airports)
     tails = tail_index(aircraft) if aircraft else {}
 
+    overnight = None
+
     async def airline(client, state):
         if not index.routes or not aircraft:
             raise ValueError("No reference data")
@@ -649,7 +661,9 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
             covered = dedicated.union(*pools)
             direct = [fn for fn in hak.get("leads", []) if isinstance(fn, str)
                       and fn[:2] in CARRIERS and FLIGHT.fullmatch(fn) and fn not in covered]
-        plan = queries(now, dict(cursor), pools, focus, state["gaps"], regional, direct)
+        night = state.get("overnight", {})
+        older = night.get("jobs", ()) if night.get("day") == day else ()
+        plan = queries(now, dict(cursor), pools, focus, state["gaps"], regional, direct, older)
         await _hna_batch(client, state, plan, airports, tails, now, events)
 
     async def taizhou(client, state):
@@ -713,7 +727,10 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
             raise ValueError("Airport temporarily unavailable")
 
     async def run(name, operation):
+        nonlocal overnight
         state = dict(old.get(name) or {}, checked=0, received=0, written=0)
+        if "overnight" in state:
+            state["overnight"] = dict(state["overnight"])
         if name in ("airline_3u", "airline_cz", "airline_tv"):
             state.update(matched=0, awaiting=0)
         if name in ("airport_ctu", haikou_feed.SOURCE, xiamen_feed.SOURCE):
@@ -724,6 +741,11 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
         state.pop("retry_at", None)
         state.pop("error", None)
         try:
+            if (now.hour < 2 and name in {"airline_3u", "airline_tv", "airline_hna"}
+                    and state.get("overnight", {}).get("day") != day and directory and tails):
+                if overnight is None:
+                    overnight = western_feed.overnight_jobs(now.date(), directory, index, airports, CARRIERS)
+                state["overnight"] = dict(day=day, jobs=overnight[name], cursor=0, attempts=0)
             async with httpx.AsyncClient(headers=HEADERS, timeout=8, follow_redirects=True) as client:
                 await asyncio.wait_for(operation(client, state), timeout=55)
             state["failures"] = 0
