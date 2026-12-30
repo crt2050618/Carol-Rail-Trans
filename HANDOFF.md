@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Restore earlier dispatch observations from the project's own history
+
+- Restored 3,757 previously displaced timestamps for 944 pending identity matches on Dec 30, 45 of them regional. This includes times displaced between the original b05855c study and the later 7eac129 snapshot. Rechecked date, callsign, registration, transponder and airframe against the current fleet before merging. Only the compact radar_times arrays changed (+104,709 bytes).
+- All 65,655 current raw records and all existing values remained, with identical lookup results for the 62,433 typed sectors. Confirmed commutative and idempotent Git merge on each changed row. Later dated airport/airline reviews may use these times. No flight counts are inferred from the additional clocks.
+
 ## 2026-12-30 — Keep distinct radar observations for unresolved mainland stopovers
 
 - Cloud sweeps, buffer replay, snapshot merge and historical traces retain earlier timestamps for pending B- mainland registrations with the same date, callsign, transponder, model and registration. Previously only CSN/TBA had that facility. An anonymous response cannot refresh a known aircraft. New archival samples require a named, non-stale, direct ADS-B point (NIC 5+) and are limited to one per five minutes. No position stream is stored.
