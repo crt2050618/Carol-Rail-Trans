@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Exclude retired airport positions from new radar matches
+
+- Corrected the shared VRS coordinate index used for live and archived observations. Amon Carter Field (GSW) and Cartierville (YCV) competed with active runways on 20 earlier observations near DFW and YUL. The change excludes the exact retired locations from new evidence. It leaves historical observations in place and never guesses another endpoint.
+- Cross-checked stale entries against the [OurAirports dataset](https://ourairports.com/data/) and independent airport references. Use today's [Bohol-Panglao](https://ourairports.com/airports/RPSP/) and [Laguindingan](https://ourairports.com/airports/RPMY/) coordinates for the matching obsolete TAG and CGY rows. New upstream fixes win regardless of input order. Keep unrelated airport codes separate even if a former IATA code is reused.
+- 65 targeted tests and 500 full Python tests passed, plus 48 JS tests. Verified the stdlib Pages build and restarted the local web service. The preceding aircraft update reached the public site. All six flight and registration pairs returned photos and correct model names in a 390px public-site test.
+- At 01:22 BJT the hosted snapshots and local SQLite matched on 694,129 typed routed observations for completed days Dec 20–30, including all 32 reference cases. All 890 corrected routes in the preceding version's completed dates were present on both sides.
+
 ## 2026-12-31 — Regional aircraft identity and dated variant names
 
 - Verified 45 tail, Mode S and reported-type combinations against the Dec 30 FAA registry, the December Part 121 table and individual airframe references. These include 33 long-wing E175s, two Dornier 328JETs and N342DU (A220-300). Restrict corrections to the observation period. Uncertain matches stay unchanged. The original observation remains available for audit.

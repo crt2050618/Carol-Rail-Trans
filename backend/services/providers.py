@@ -68,21 +68,21 @@ def _known_through(callsign):
 def _airport_index(path, modified):
     """Share the on-disk coordinates with interactive lookups, with no extra network call."""
     import csv
-    from backend.airport_reference import airport_position
+    from backend.airport_reference import index_airport
 
     aliases, positions = {}, {}
     with path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
         for row in csv.DictReader(stream):
             ic = (row.get("ICAO") or "").strip().upper()
             ia = (row.get("IATA") or "").strip().upper()
-            if ic and ia:
-                aliases[ic] = ia
             if ic or ia:
                 try:
-                    positions[ia or ic] = airport_position(
-                        ic, ia, float(row["Latitude"]), float(row["Longitude"]), float(row["AltitudeFeet"]))
+                    index_airport(aliases, positions, ic, ia, float(row["Latitude"]),
+                                  float(row["Longitude"]), float(row["AltitudeFeet"]))
                 except (KeyError, TypeError, ValueError):
-                    continue
+                    # Other feeds may omit geometry but still carry valid aliases.
+                    if ic and ia:
+                        aliases[ic] = ia
     return aliases, positions
 
 

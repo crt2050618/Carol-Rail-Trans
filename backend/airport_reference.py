@@ -109,6 +109,46 @@ _HEIGHTS = {
 }
 
 
+# Match the exact legacy location too. Codes can be reassigned, as with HEAX,
+# and both old and new rows can appear in a single upstream revision.
+_INACTIVE = {
+    ("KGSW", "GSW"): (32.830810, -97.049189),  # former Amon Carter Field, near DFW
+    ("CYCV", "YCV"): (45.516701, -73.716698),  # Cartierville, near YUL
+    ("EDDT", "TXL"): (52.559700, 13.287700),
+    ("VDSR", "REP"): (13.410700, 103.813004),
+    ("RPLP", "LGP"): (13.157500, 123.735000),
+    ("LLSD", "SDV"): (32.114700, 34.782200),
+    ("LLET", "ETH"): (29.561300, 34.960098),
+    ("HEAX", "ALY"): (31.183901, 29.948900),  # El Nouzha, not Borg El Arab
+    ("FEFL", "BEM"): (5.267000, 17.632999),   # BEM now identifies GMMD in Morocco
+    ("RPMY", ""): (8.141660, 125.116997),    # Malaybalay, not Laguindingan
+}
+
+# TAG and CGY retained their IATA codes. The old ICAO codes still appear in
+# VRS itineraries. Use the airport serving today's flights only as a fallback
+# if that exact stale position is present and no updated position was supplied.
+# https://ourairports.com/airports/RPSP/ and https://ourairports.com/airports/RPMY/
+_RELOCATED = {
+    ("RPVT", "TAG"): ((9.664080, 123.852997), "RPSP", (9.573045, 123.770143, 42)),
+    ("RPML", "CGY"): ((8.415620, 124.611000), "RPMY", (8.612203, 124.456496, 190)),
+}
+
+
+def index_airport(aliases, positions, icao, iata, lat, lon, elevation):
+    """Ignore known obsolete fixes without guessing replacement routes."""
+    key = icao, iata
+    if _INACTIVE.get(key) == (lat, lon):
+        return
+    if icao and iata:
+        aliases[icao] = iata
+    moved = _RELOCATED.get(key)
+    if moved and moved[0] == (lat, lon):
+        aliases.setdefault(moved[1], iata)
+        positions.setdefault(iata, moved[2])
+    else:
+        positions[iata or icao] = airport_position(icao, iata, lat, lon, elevation)
+
+
 def airport_position(icao, iata, lat, lon, elevation):
     key = icao, iata
     point = _POSITIONS.get(key)
