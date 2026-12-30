@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Verified airline observations and regional archive backfill
+
+- Rebased on the two routine archive runs before counting new records. Of 485 potential archive observations, 217 were already covered and one was duplicated. The remaining 267 and 13 direct airline observations add 280 dated flight legs with known aircraft types, including 70 regional-aircraft operations, across 261 directions with 153 distinct registrations. The 13 domestic legs include 10 between western airports and six regional-aircraft operations. Preserve both sectors of GS7592, 3U8176 and 3U8229.
+- The additional 85 actual takeoff and arrival receipts on 15 distinct directions, 77 between western airports, include 73 from Tibet Airlines and 12 from Sichuan Airlines. They overlap with the aircraft dataset and must never be added to its total. Missing aircraft stay pending. The separate ad hoc TV city-pair review stopped after 78 saved requests including three earlier probes. Leave scheduled collectors running.
+- Paired rehearsal on a copy of 744,275 local rows passed SQLite integrity and kept every original ID. A second import wrote no changes. Both clients matched 2,786 check records including all 280 additions. All 32 prior controls and nine confirmed legs remained. Seven contradicted route labels were excluded from statistics with their original observations retained. Do not reintroduce them via stale route assignments.
+- The public Pages mobile viewport check after 872115e passed on flight and registration panels for N124GP and N495SA. Windows automatic sync retried successfully at 03:32 BJT with 5,383 new and 687 updated local records and 60 merged back to the cloud.
+
 ## 2026-12-31 — Keep the selected aircraft during initial sync
 
 - A phone tap from the daily flight panel or its history now carries the selected aircraft type through the registration lookup, including the initial interval before the large history bundle arrives and the redraw after it arrives. This keeps type checks active for reused registrations. The desktop and Pages scripts use the updated cache key. Local checks included 52 passing JS tests, 20 passing targeted Python tests and the stdlib Pages build.
