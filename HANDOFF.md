@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Keep the selected aircraft during initial sync
+
+- A phone tap from the daily flight panel or its history now carries the selected aircraft type through the registration lookup, including the initial interval before the large history bundle arrives and the redraw after it arrives. This keeps type checks active for reused registrations. The desktop and Pages scripts use the updated cache key. Local checks included 52 passing JS tests, 20 passing targeted Python tests and the stdlib Pages build.
+- Windows installers select normal scheduling priority for the hourly collector and logon web server. The one-shot hourly run now has 10 minutes to finish under load and still exits after collection. The existing computer was updated in place. At 03:22 BJT the collector completed with 529 regional observations and task result 0. The local server responded and four sampled small-aircraft flight and registration views worked at desktop width. Cloud collection is independent of these Windows tasks.
+
 ## 2026-12-31 — Worldwide commuter replay, western leg conflicts and registration photos
 
 - Archive revision 12 adds or corrects 37 IATA/ICAO pairs and keeps eight additional operators under their own ICAO prefixes when a commercial number is uncertain. A route still requires dated ADS-B evidence. Preserve the original callsign, registration and history before relabelling historical number aliases. Do not remap manual entries. ORC belongs to Oriental Air Bridge (OC), HND to Hinterland Aviation (OI). LLM uses YC and LWA uses YL. In the local sample, all 40 previous ORC observations were Japanese aircraft. References include [FAA designators](https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_1.html), [IATA City Airlines](https://www.iata.org/en/about/members/airline-list/lufthansa-city-airlines/671/), [ORC](https://www.flightradar24.com/data/airlines/oc-orc) and [HND](https://www.flightradar24.com/data/airlines/oi-hnd).

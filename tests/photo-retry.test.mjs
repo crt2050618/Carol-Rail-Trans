@@ -21,6 +21,29 @@ function app(fetch) {
   };
 }
 
+test("the flight link carries the selected day's model into an early registration lookup", () => {
+  const document = {
+    currentScript: {src: "https://example.org/js/library.js"}, createElement: element,
+    getElementById: element, querySelector: () => null,
+  };
+  const context = {document, window: {addEventListener() {}}, URL,
+    IntersectionObserver: class { observe() {} disconnect() {} }};
+  vm.runInNewContext(code, context);
+  const lib = context.window.AeroLibrary;
+  const calls = [];
+  lib.init(() => {}, (reg, type) => calls.push([reg, type]), () => {});
+  const frame = element("aside");
+  const rows = [
+    {flight_date: "2026-12-29", actual_aircraft: "B190", registration: "N124GP"},
+    {flight_date: "2026-12-30", actual_aircraft: "C208", registration: "N495SA"},
+  ];
+  for (const row of rows) {
+    lib.renderToday(frame, rows, "", "", "", row.flight_date);
+    frame.children[0].children.find(item => item.className === "today-reg mono").onclick();
+  }
+  assert.deepEqual(calls, [["N124GP", "B190"], ["N495SA", "C208"]]);
+});
+
 test("manual retry only repeats the unavailable source and validates the registration", async () => {
   let attempts = 0, requests = 0;
   const mount = app(async url => {

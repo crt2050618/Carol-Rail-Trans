@@ -487,7 +487,7 @@ window.AeroLibrary = (() => {
       return;
     }
     const reg = registration(row.registration);
-    const jump = button(reg, () => onReg(reg), "today-reg mono");
+    const jump = button(reg, () => onReg(reg, code), "today-reg mono");
     jump.title = "查看 " + reg + " 的执飞记录";
     const aircraft = el("strong", "", model(code, reg, day));
     aircraft.title = code;

@@ -18,7 +18,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$script = Join-Path $workDir 'run_server_silent.py'; " ^
   "$action = New-ScheduledTaskAction -Execute $pyw -Argument ('\"' + $script + '\"') -WorkingDirectory $workDir; " ^
   "$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; " ^
-  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1); " ^
+  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1); $settings.Priority=6; " ^
   "Register-ScheduledTask -TaskName 'AeroPattern_WebServer' -Action $action -Trigger $trigger -Settings $settings -Description 'AeroPattern local web server (silent logon autostart on port 8000)' -Force | Out-Null; " ^
   "Start-ScheduledTask -TaskName 'AeroPattern_WebServer'"
 

@@ -34,6 +34,7 @@
     activeTab: "flight",
     currentFlight: "",
     currentReg: "",
+    currentRegType: "",
     charts: new Map(), // id -> { inst, render }
     authApiBase: "",
     authToken: localStorage.getItem("aeropattern_cloud_token") || "",
@@ -302,7 +303,7 @@
     if (!background) refreshMobileAuthUI();
 
     if (state.activeTab === "route") renderRouteCompare();
-    if (state.activeTab === "aircraft") renderReg(state.currentReg || "B-2002");
+    if (state.activeTab === "aircraft") renderReg(state.currentReg || "B-2002", state.currentRegType);
     const target = query || (state.currentFlight ? {fn:state.currentFlight} : initialQuery());
     const firstFlight = target.fn || firstSuggestion();
     if (firstFlight) renderFlight(firstFlight, target.record, target.leg);
@@ -584,7 +585,7 @@
                   <td>${WEEKDAYS[weekdayIndex(r.flight_date)]}</td>
                   <td class="mono">${r.origin && r.destination ? esc(r.origin) + "→" + esc(r.destination) : "航段待核"}</td>
                   <td><strong class="mono">${esc(AeroLibrary.model(r.actual_aircraft, r.registration, r.flight_date))}</strong> ${r.is_widebody ? `<span class="badge badge-real">宽体</span>` : ""}</td>
-                  <td>${r.registration ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}">${esc(r.registration)}</button>` : "-"}</td>
+                  <td>${r.registration ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}" data-type="${esc(r.actual_aircraft || "")}">${esc(r.registration)}</button>` : "-"}</td>
                   <td>${esc(({airline_hna:"航司动态",airline_3u:"川航实况",airline_cz:"南航实况",airline_tv:"藏航联合核验",verified_history:"历史实飞核验",airport_ctu:"双流机场与雷达",airport_hyn:"台州机场",airport_syx:"三亚凤凰机场",airport_hak:"海口美兰机场与雷达",airport_xmn:"厦门高崎机场与雷达",airport_hgh:"杭州萧山机场与雷达",adsb_trace:"归档轨迹",radar_segment:"雷达连续观测",adsb_lol:"ADS-B 空中观测",adsb_fi:"ADS-B 空中观测",airplanes_live:"ADS-B 空中观测",opensky:"ADS-B 空中观测"})[r.source] || "云端记录")}</td>
                 </tr>`
                 )
@@ -603,7 +604,7 @@
     }, selected => renderFlight(fn, false, selected));
     area.querySelectorAll("[data-jump-reg]").forEach((b) =>
       b.addEventListener("click", () => {
-        switchTab("aircraft", b.dataset.jumpReg);
+        switchTab("aircraft", b.dataset.jumpReg, b.dataset.type);
       })
     );
     document.getElementById("btnMobileAiFlight")?.addEventListener("click", () => runMobileAiForFlight(d));
@@ -912,10 +913,11 @@
     );
   }
 
-  function renderReg(rawReg) {
+  function renderReg(rawReg, selectedType = "") {
     const reg = AeroLibrary.registration(rawReg);
     if (!reg) return;
     state.currentReg = reg;
+    state.currentRegType = selectedType;
     document.getElementById("regInput").value = reg;
     if (!state.bundle) {
       const area = document.getElementById("regResultArea");
@@ -924,7 +926,8 @@
         const card = document.createElement("div");
         card.className = "card reg-identity";
         area.append(card);
-        AeroLibrary.mountPhoto(card, reg, firstIndex.auth_api_base || "");
+        // A flight can open before the daily files and fleet index arrive.
+        AeroLibrary.mountPhoto(card, reg, firstIndex.auth_api_base || "", "registration", selectedType);
       }
       return;
     }
@@ -935,7 +938,7 @@
       .sort((a, b) => b.flight_date.localeCompare(a.flight_date));
     const area = document.getElementById("regResultArea");
 
-    const acCode = fl?.aircraft_icao || rows[0]?.actual_aircraft || "";
+    const acCode = selectedType || fl?.aircraft_icao || rows[0]?.actual_aircraft || "";
     area.innerHTML = `
       <div class="card">
         <div class="reg-identity">
@@ -981,7 +984,7 @@
       </div>
     `;
     if (fl || rows.length) AeroLibrary.mountPhoto(area.querySelector(".reg-identity"), reg, state.authApiBase, "registration",
-      rows[0]?.actual_aircraft || acCode);
+      selectedType || rows[0]?.actual_aircraft || acCode);
     AeroLibrary.addFlightLogos(area, rows, state.bundle.airline_icao);
     area.querySelectorAll("[data-jump-fn]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -1259,13 +1262,13 @@
   }
 
   // ==================== Navigation & Init ====================
-  function switchTab(tab, registration) {
+  function switchTab(tab, registration, selectedType = "") {
     state.activeTab = tab;
     if (tab === "liveries") AeroLibrary.open();
     document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab}`));
     if (tab === "aircraft" && (registration || state.bundle)) {
-      renderReg(registration || state.currentReg || "B-2002");
+      renderReg(registration || state.currentReg || "B-2002", selectedType);
     }
     if (tab === "route") renderRouteCompare();
     if (!state.bundle) return;
@@ -1274,8 +1277,8 @@
   }
 
   function init() {
-    AeroLibrary.init((fn, leg) => renderFlight(fn, true, leg), reg => {
-      switchTab("aircraft", reg);
+    AeroLibrary.init((fn, leg) => renderFlight(fn, true, leg), (reg, type) => {
+      switchTab("aircraft", reg, type);
       window.scrollTo(0, 0);
     }, toast);
     document.getElementById("openArchive").onclick = () => {

@@ -32,12 +32,20 @@ def test_unresolvable_installation_keeps_the_original_launcher(tmp_path, monkeyp
     assert _scheduled_git(wrapper, tmp_path) == wrapper
 
 
-def test_short_lived_tasks_preserve_limits_and_avoid_cpu_starvation():
+def test_short_lived_tasks_keep_their_cadence_and_avoid_cpu_starvation():
     root = Path(__file__).resolve().parents[1]
     for filename, interval, limit in (("install_auto_sync.bat", "-Minutes 10", 9),
-                                       ("install_auto_collect.bat", "-Hours 1", 5)):
+                                       ("install_auto_collect.bat", "-Hours 1", 10)):
         text = (root / filename).read_text(encoding="utf-8")
         assert text.index("New-ScheduledTaskSettingsSet") < text.index("$settings.Priority=6;") < text.index("Register-ScheduledTask")
         assert "-MultipleInstances IgnoreNew" in text
         assert f"-ExecutionTimeLimit (New-TimeSpan -Minutes {limit})" in text
         assert f"-RepetitionInterval (New-TimeSpan {interval})" in text
+
+
+def test_desktop_server_starts_at_normal_priority_under_system_load():
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "install_web_autostart.bat").read_text(encoding="utf-8")
+    assert text.index("New-ScheduledTaskSettingsSet") < text.index("$settings.Priority=6;") < text.index("Register-ScheduledTask")
+    assert "-AtLogOn" in text and "-ExecutionTimeLimit (New-TimeSpan -Seconds 0)" in text
+    assert "-MultipleInstances IgnoreNew" in text and "-RestartCount 3" in text
