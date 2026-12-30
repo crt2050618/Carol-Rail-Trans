@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Protect archive downloads, report the failed step and refresh HET
+
+- The initial v8 run failed inside the Python step, with no publication. No signed-in GitHub CLI is needed for the new diagnostics. Future failure annotations expose only stage, source line, error class and numeric HTTP or OS status. The original cause was not visible on the public page.
+- Bind each release part to its own SHA-256, verify consecutive filenames and the final two tar blocks, and retry only the failed transfer up to twice on interrupted reads, wrong bytes or transient HTTP status. Defer longer backoffs and permanent errors to the normal scheduler. No partial cache or advance on failure. Checked all three real manifests for 19–21 Dec and both final 1 KiB markers for 19–20 Dec. All 330 Python and 33 Node tests passed, including isolated interruption, checksum and rate-limit cases, plus the zero-build Pages bundle.
+- HET now displays 呼和浩特盛乐 following the [official transfer](https://www.mot.gov.cn/xinwen/tupianxinwen/202611/t20261127_4228594.html). The current airport index already has ZBHH at Shengle. No route keys or historical observations changed.
+
 ## 2026-12-30 — Verified registration and variant for western actuals
 
 - Added 56 exact registration, Mode S address and reported type corrections. [Tibet / Xizang](https://flyteam.jp/airline/tibet-airlines/aircrafts) includes A319-115 and A319-153N, with four registry errors in the other direction. Also checked [China Southern](https://flyteam.jp/airline/china-southern-airlines/aircrafts/current?filtercode=a319neo&filtertype=model), [Air China](https://flyteam.jp/airline/air-china/aircrafts?filtercode=a319neo&filtertype=model&order=desc&sort=regnumbername), West Air and [Cathay](https://flyteam.jp/airline/cathay-pacific-airways/aircrafts/current?filtercode=777-300&filtertype=model). No prefix substitutions. B-HNR stays B77W. B-8339 remains A320 and conflicting CZ6249 and CZ6250 movements stay unassigned.

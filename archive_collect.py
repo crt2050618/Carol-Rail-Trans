@@ -1,6 +1,7 @@
 """Recover missing aircraft and verified flight legs from daily adsb.lol readsb releases."""
 import asyncio
 import gzip
+import hashlib
 import json
 from backend.flight_dedupe import deduplicate, leg_key
 from backend.flight_legs import PENDING, apply_evidence, distance, mark_unresolved, merge_radar_times
@@ -8,6 +9,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -256,28 +258,98 @@ def read_archive(stream, lookup, airports, aircraft=None):
     return rows + extra
 
 
+class InvalidArchivePart(ValueError):
+    """An incomplete release or a damaged part must not advance the cursor."""
+
+
+def archive_parts(page, tag):
+    """Pair each filename with the checksum in its own GitHub release row."""
+    pattern = re.compile(re.escape(tag) + r'\.tar\.a[a-z](?=")')
+    expected = set(pattern.findall(page))
+    parts = {}
+    for block in re.findall(r"<li\b[^>]*>(.*?)</li>", page, re.S | re.I):
+        names = set(pattern.findall(block))
+        if not names:
+            continue
+        checksums = set(re.findall(r"sha256:([0-9a-f]{64})\b", block))
+        if len(names) != 1 or len(checksums) != 1 or names & parts.keys():
+            raise InvalidArchivePart("Ambiguous archive manifest")
+        parts[names.pop()] = checksums.pop()
+    if not expected or sorted(parts) != [f"{tag}.tar.a{chr(97 + i)}" for i in range(len(expected))]:
+        raise InvalidArchivePart("Missing archive parts or digests")
+    return sorted(parts.items())
+
+
+def _retry(operation):
+    for attempt in range(3):
+        try:
+            return operation()
+        except (httpx.TransportError, httpx.DecodingError, InvalidArchivePart, httpx.HTTPStatusError) as exc:
+            if attempt == 2:
+                raise
+            delay = 5 * (attempt + 1)
+            if isinstance(exc, httpx.HTTPStatusError):
+                if exc.response.status_code not in {408, 429, 500, 502, 503, 504}:
+                    raise
+                wait = exc.response.headers.get("Retry-After")
+                if wait:
+                    if not wait.isdecimal() or int(wait) > 90:
+                        raise  # wait for the existing scheduled retry
+                    delay = max(delay, int(wait))
+                elif exc.response.status_code == 429:
+                    raise
+            print("Archive retry", type(exc).__name__, "in", delay, "seconds", flush=True)
+            time.sleep(delay)
+
+
+def download_part(client, url, expected, stream):
+    """A short read must neither duplicate bytes nor restart an earlier part."""
+    offset = stream.tell()
+
+    def receive():
+        stream.seek(offset)
+        stream.truncate()
+        checksum = hashlib.sha256()
+        with client.stream("GET", url) as part:
+            part.raise_for_status()
+            if part.status_code != 200:
+                raise InvalidArchivePart("Incomplete archive download")
+            for chunk in part.iter_bytes(1024 * 1024):
+                checksum.update(chunk)
+                stream.write(chunk)
+        if checksum.hexdigest() != expected:
+            raise InvalidArchivePart("Wrong archive digest")
+
+    _retry(receive)
+
+
 def daily(client, day, lookup, airports, aircraft=None):
     path = CACHE / f"v{VERSION}-legs-{day}.json"
     if path.exists():
         return json.loads(path.read_bytes())
     tag = f"v{day:%Y.%m.%d}-planes-readsb-prod-0"
     root = f"https://github.com/adsblol/globe_history_{day.year}/releases"
-    res = client.get(f"{root}/expanded_assets/{tag}")
-    if res.status_code == 404 and day == datetime.now(BJT).date() - timedelta(days=1):
-        # The UTC day closes at 08:00 Beijing time. Publication can take hours.
+
+    def manifest():
+        res = client.get(f"{root}/expanded_assets/{tag}")
+        if res.status_code == 404 and day == datetime.now(BJT).date() - timedelta(days=1):
+            # The UTC day closes at 08:00 Beijing time. Publication can take hours.
+            return None
+        res.raise_for_status()
+        return archive_parts(res.text, tag)
+
+    parts = _retry(manifest)
+    if parts is None:
         return None
-    res.raise_for_status()
-    names = sorted(set(re.findall(re.escape(tag) + r'\.tar\.a[a-z](?=")', res.text)))
-    if not names:
-        raise ValueError(f"No archive parts for {tag}")
     with tempfile.TemporaryFile() as stream:
-        for name in names:
+        for name, checksum in parts:
             print("Downloading", name, flush=True)
-            with client.stream("GET", f"{root}/download/{tag}/{name}") as part:
-                if part.status_code != 200:
-                    raise RuntimeError(f"{name}: HTTP {part.status_code}")
-                for chunk in part.iter_bytes(1024 * 1024):
-                    stream.write(chunk)
+            download_part(client, f"{root}/download/{tag}/{name}", checksum, stream)
+        if stream.tell() < 1024 or stream.tell() % 512:
+            raise InvalidArchivePart("Incomplete tar blocks")
+        stream.seek(-1024, 2)
+        if stream.read() != bytes(1024):
+            raise InvalidArchivePart("Missing tar end marker")
         stream.seek(0)
         rows = read_archive(stream, lookup, airports, aircraft)
     CACHE.mkdir(exist_ok=True, parents=True)
@@ -462,5 +534,27 @@ def main():
     print(stats)
 
 
+def failure_notice(error):
+    """Expose the failed stage in Actions without URLs, cookies or response bodies."""
+    trace = error.__traceback__
+    stage = "main"
+    while trace:
+        code = trace.tb_frame.f_code
+        if Path(code.co_filename).name in {"archive_collect.py", "archive_regional.py", "archive_terminal.py",
+                                           "archive_schedule.py", "western_feed.py", "flight_legs.py"}:
+            stage = f"{Path(code.co_filename).name} {code.co_name} line {trace.tb_lineno}"
+        trace = trace.tb_next
+    kind = type(error).__name__
+    if isinstance(error, httpx.HTTPStatusError):
+        kind += f" HTTP {error.response.status_code}"
+    elif isinstance(error, OSError) and error.errno:
+        kind += f" errno {error.errno}"
+    return f"::error title=Daily archive::{stage} ({kind}). No snapshot published."
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        print(failure_notice(error), flush=True)
+        raise SystemExit(1) from None
