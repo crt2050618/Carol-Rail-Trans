@@ -221,6 +221,10 @@
   function display(data) {
     const background = !!state.bundle;
     state.bundle = data;
+    // Older snapshots do not yet carry the shared airport priority list.
+    for (const code of data.priority_airports || []) {
+      if (/^[A-Z]{3}$/.test(code)) CN_AIRPORTS.add(code);
+    }
     AeroLibrary.setModels(data.aircraft_ref);
     state.authApiBase = (data.auth_api_base || "").trim().replace(/\/+$/, "");
     state.records = AeroFlightStore.from(data);

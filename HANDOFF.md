@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Regional airport names and domestic route ranking
+
+- Added 201 short Chinese airport names with IATA and ICAO pairs. Corrected the stale ACF fallback to 阿拉尔塔里木 (ZWAL). Share priority codes across the collector, local analytics and Pages. All 134 airports in the western monitoring set are included. See backend/regional_airports.py for the reference sources.
+- Against d094f38, all 238 airports and 3,600 directed domestic pairs among 74,608 identified legs now have Chinese labels and domestic priority. Formerly 168 airports lacked the label and 1,734 directions lacked full priority (307 western). These are visibility improvements only. An airport announcement does not establish a flight.
+- Archive replay a3b400c added 515 typed legs including 27 regional aircraft and one domestic leg on Dec 21. The 19 audited replays through that commit added 350,746 legs. Tests passed (352 pytest, 34 Node, stdlib Pages).
+
 ## 2026-12-30 — Aircraft identity and desktop consistency
 
 - Replayed archive 1d65eeb on Dec 20 against its immediate parent. 58,964 → 59,506 typed legs (+542 including 525 matched via padded calls, 24 regional, four domestic). Zero lost keys, raw observations or prior assigned registrations. On the published site and PC all 1,125 sectors from airline batches B through G were present. Both views of the eight G samples, including both CZ6655 legs and the C909, loaded actual registration photos at 1366 and 390 px.

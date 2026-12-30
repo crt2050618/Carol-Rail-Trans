@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from backend.regional_airports import REGIONAL_AIRPORTS
+
 # IATA -> (ICAO, Chinese Name, English Name)
 AIRLINES: dict[str, tuple[str, str, str]] = {
     "CA": ("CCA", "中国国航", "Air China"),
@@ -526,6 +528,12 @@ AIRPORTS: dict[str, tuple[str, str, str]] = {
     "YVR": ("CYVR", "温哥华国际", "温哥华"),
     "YYZ": ("CYYZ", "多伦多皮尔逊", "多伦多"),
 }
+
+AIRPORTS.update(REGIONAL_AIRPORTS)
+_CN_ICAO_PREFIXES = {"ZB", "ZG", "ZH", "ZJ", "ZL", "ZP", "ZS", "ZU", "ZW", "ZY"}
+CN_AIRPORTS_PRIORITY = {
+    code for code, (icao, _, _) in AIRPORTS.items() if icao[:2] in _CN_ICAO_PREFIXES
+} | {"HKG", "MFM", "TPE", "KHH"}
 
 # Multi-airport city groups for Chinese & global megacities (e.g. "BJS" / "北京" -> PEK + PKX)
 CITY_AIRPORT_GROUPS: dict[str, tuple[str, list[str]]] = {

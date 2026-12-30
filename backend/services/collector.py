@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.aviation_ref import (
+    CN_AIRPORTS_PRIORITY,
     dated_airframe,
     extract_airline_iata,
     get_aircraft_info,
@@ -49,17 +50,6 @@ CN_CALLSIGN_PREFIXES = {
     "JYH", "CGH", "CJX", "OTC", "CBG", "CGN", "CSS", "CYZ", "CPA", "CRK",
     "HKE", "AMU", "AHK", "HGB", "EVA", "CAL", "SJX", "CGZ",
     "CKK", "CAO", "GDC", "LHA", "HTK", "NMG", "JOY", "CCD", "CNM", "BJN", "SNG", "TTW",
-}
-
-CN_AIRPORTS_PRIORITY = {
-    "PEK", "PKX", "SHA", "PVG", "CAN", "SZX", "CTU", "TFU", "CKG", "KMG",
-    "XIY", "HGH", "NKG", "XMN", "WUH", "CSX", "TAO", "CGO", "DLC", "SHE",
-    "HRB", "URC", "SYX", "HAK", "TSN", "FOC", "NNG", "KWE", "TYN", "TNA",
-    "HFE", "KHN", "WNZ", "NGB", "CZX", "WUX", "CGQ", "LHW", "INC", "XNN",
-    "LXA", "HKG", "MFM", "TPE", "KHH", "EHU", "BHY", "XFN", "YNT",
-    "SJW", "ZUH", "JJN", "YTY", "NTG", "LJG", "JHG", "KWL", "BAV", "YIW",
-    "SWA", "HNY", "DYG", "ZHA", "MIG", "YIH", "LYI", "WEH", "MDG", "NDG",
-    "KHG", "KRL", "AKU", "HLD",
 }
 
 
