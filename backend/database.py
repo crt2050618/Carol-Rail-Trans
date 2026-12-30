@@ -508,6 +508,15 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
         radar_pair = (source in RADAR and existing["source"] in RADAR and origin and destination
                       and existing["callsign"] and existing["callsign"] == rec.get("callsign")
                       and (status == PENDING) == (existing["status"] == PENDING))
+        # Pending means the route is uncertain. The same radio, operator
+        # and registration can still establish the aircraft independently.
+        if (not correction and radar_pair and status == PENDING
+                and origin == existing["origin"] and destination == existing["destination"]
+                and registration == existing["registration"] and actual_aircraft != existing["actual_aircraft"]):
+            previous = dict(existing, icao_hex=rec.get("icao_hex"))
+            verified = dated_airframe(previous, flight_date)
+            if verified is not previous and verified["registration"] == registration:
+                correction = verified["actual_aircraft"], verified["model_url"]
         if (correction and correction[0] == actual_aircraft and registration == existing["registration"]
                 and destination == existing["destination"] and (same_observation or radar_pair)):
             # A corrected airframe does not change or resolve a pending route.

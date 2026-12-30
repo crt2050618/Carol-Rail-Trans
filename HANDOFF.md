@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Keep route review independent of aircraft identity
+
+- Revision 9 updated 22 of the 27 documented B-32SK observations in the PC database. The other five shared an existing pending route flag. Revision 10 lets a dated correction update only the aircraft fields when the previous radar row, exact endpoints, complete callsign, date and registration all agree with the verified assignment. It cannot confirm a route, change a registration or promote a different flight. Keep the 10: checkpoint prefix when replaying existing daily snapshots.
+- The 750,525-row local copy retained all IDs and passed SQLite checks. The first replay changed five models, the second changed zero, all 27 original PA27 labels remained in row history and all six pending flags were preserved. The targeted tests included negative aircraft, callsign, registration, flight-status and address cases. The live PC API separately returned the expected registration and type on 13 queried sectors. The 18 in-flight discrepancies for Dec 30 caught up on the following automatic PC cycle.
+- All 16 mainland route keys withdrawn in the Dec 20–29 before/after comparison retain their original observations and same-day, same-flight matches on the corrected legs. For example, the Dec 25 8L9649 observation with B-1361 now resolves to JHG–LZO and LZO–TNA.
+
 ## 2026-12-31 — West-to-west coverage and a verified Xinjiang aircraft correction
 
 - On identical service dates Dec 20–29, 4fd6d33 → 2897c39, distinct non-demo day, flight, origin and destination records with a reported type rose 68,865 → 70,195 for mainland China and 3,946 → 4,303 with both ends in the west. Western directed airport pairs rose 425 → 467. Global records rose 606,199 → 648,383 and the regional-aircraft subset rose 95,232 → 101,339. On a fixed 1,720 western arrival sample the confirmed-type matches rose 933 → 1,037. The original 32 controls were present at both endpoints. The 683 remaining western arrivals without a verified type include 353 CZ and 330 TV. Keep the actual movements visible and exclude guesses. The sample is incomplete and does not represent all scheduled services.

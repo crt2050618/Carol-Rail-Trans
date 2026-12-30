@@ -78,6 +78,38 @@ def test_older_snapshot_replayed_without_changing_source_bytes(tmp_path, monkeyp
         assert json.loads(prior[0]) == before
 
 
+def test_pending_route_can_update_its_dated_model_without_reopening_the_leg(tmp_path, monkeypatch):
+    db, folder = tmp_path / "db", tmp_path / "flights"
+    folder.mkdir()
+    init_db(db)
+    monkeypatch.setattr(cloud_sync, "load_settings", lambda: {"collector": {"retention_days": 0}})
+    row = dict(RAW, flight_no="9C6777", callsign="CQH6777", origin="DLC", destination="NNG",
+               icao_hex="782472", registration="B-32SK", actual_aircraft="PA27", status="route_pending")
+    f = folder / (DAY + ".json")
+    f.write_text(json.dumps([row]), encoding="utf8")
+    raw = f.read_bytes()
+    with get_conn(db) as conn:
+        upsert_flight_record(conn, dict(row, icao_hex="", notes="original"))
+        original = dict(conn.execute("SELECT * FROM flight_records").fetchone())
+        for change in ({"icao_hex": "782473"}, {"callsign": "CQH1122"}, {"registration": "B-32KK"},
+                       {"actual_aircraft": "B738"}, {"status": "landed"}):
+            incoming = dict(row, actual_aircraft="A20N")
+            incoming.update(change)
+            assert upsert_flight_record(conn, incoming) == "skipped"
+        conn.execute("INSERT INTO snapshot_checkpoints VALUES (?,?,1,1)",
+                     (DAY, "9:" + hashlib.sha256(raw).hexdigest()))
+    synced = cloud_sync._sync_snapshots(db, folder, automatic=True)
+    assert (synced["updated"], synced["inserted"]) == (1, 0)
+    assert cloud_sync._sync_snapshots(db, folder, automatic=True)["cached_days"] == 1
+    with get_conn(db) as conn:
+        saved = dict(conn.execute("SELECT * FROM flight_records").fetchone())
+        assert saved["actual_aircraft"] == "A20N" and saved["status"] == "route_pending"
+        assert all(saved[k] == original[k] for k in original.keys() - {"updated_at", "actual_aircraft", "aircraft_subtype"})
+        history, = conn.execute("SELECT prior_json FROM flight_record_history")
+        assert json.loads(history[0]) == original
+    assert f.read_bytes() == raw
+
+
 def test_verified_model_can_correct_stronger_radar_without_replacing_it(tmp_path):
     db = tmp_path / "db"
     init_db(db)
