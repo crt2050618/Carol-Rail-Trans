@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Recover dated multi-stop and regional movements within existing budgets
+
+- Use a matching operating callsign, aircraft registration and local observation time to select airline lookups for missing domestic sectors, including domestic stops on international flights. A radar observation or route table never proves a movement on its own. Board and aircraft checks are unchanged. Saved movements with unknown aircraft retain the independent matching pass.
+- Prioritize western pairs, the plateau, Xinjiang and regional types. Reserve up to 24 HNA regional slots for dates without radar contact, keep prior queues and cursors at rollout, and rotate spare Tibet slots into unseen western sectors. Existing per-sweep limits remain 10 HNA, 2 Sichuan, 1 Tibet and 1 China Southern. On the Dec 30 data, 94 of 144 proposed regional jobs match the western stopover candidate list. This counts leads only.
+- 290 Python and 33 Node tests passed, plus the pure stdlib build. After dd5f445, fresh 390 px public-site queries took 62 and 74 seconds to verify 11 days on this connection. All 13 tested registrations had real photos in both the flight and tail detail views on desktop and mobile.
+
 ## 2026-12-30 — Smaller first downloads for the enlarged flight archive
 
 - First v7 replay e1d5381 on Dec 20 added 1,322 complete dated segments, including 182 regional and 16 mainland, with 334 additional directional pairs on that date. No original record, leg or registration was lost. The 32 western reference matches and 347,048 earlier archive additions matched the online site and desktop database at 16:37 BJT.

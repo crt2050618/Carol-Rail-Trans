@@ -375,44 +375,58 @@ def unresolved_numbers(source, rows, index):
     return sorted(scores, key=lambda fn: (*scores[fn], fn))
 
 
+def stopover_scores(rows, day, index, airports, carriers, arrivals=()):
+    """Rank dated leads only. A callsign never assigns a tail to another segment."""
+    rows = [r for r in rows if r.get("flight_date") == day and (r.get("flight_no") or "")[:2] in carriers]
+    known = {(flight_identity(r["flight_no"]), r.get("origin"), r.get("destination")) for r in rows
+             if r.get("status") != PENDING and r.get("source") != "demo"
+             and r.get("actual_aircraft") not in (None, "", "UNKNOWN")}
+    # Saved movements already get an independent aircraft matching pass.
+    # Don't spend more airline queries on the same proven sector.
+    known.update(item[:3] for item in arrivals)
+    scores = {}
+    for number, fixes in radar_index(rows).items():
+        if number[:2] not in carriers or not re.fullmatch(r"[A-Z0-9]{2}\d{3,4}", number):
+            continue
+        cs = flight_no_to_callsign(number)
+        path = index.itinerary(cs)
+        if not path or not 3 <= len(path) <= 4 or len(set(path)) != len(path):
+            continue
+        # An international continuation need not disqualify a domestic sector.
+        missing = [(a, b) for a, b in zip(path, path[1:])
+                   if {a, b} <= airports and (number, a, b) not in known]
+        if not missing:
+            continue
+        timed = [item for at, item in fixes if item.get("callsign") == cs and item.get("flight_date") == day
+                 and at.astimezone(BJT).date().isoformat() == day]
+        if not timed:
+            continue
+        west = any({a, b} <= WEST for a, b in missing)
+        remote = any(PLATEAU.intersection(pair) or XINJIANG.intersection(pair) for pair in missing)
+        regional = any(item.get("actual_aircraft") in REGIONAL_TYPES for item in timed)
+        if not west and (number.startswith("TV") or not (number.startswith("3U") or remote or regional)):
+            continue
+        scores[number] = (not west, not remote, not regional, -len(missing), number)
+    return scores
+
+
 def historical_gaps(source, days, directory, index, airports):
-    """Revisit observed western stopovers before the public lookup window closes."""
+    """Revisit timed stopovers before expiry, western sectors first."""
     carrier = source[-2:].upper()
-    region = XINJIANG if carrier == "CZ" else PLATEAU
     leads = []
     for age, day in days.items():
         if age < (4 if carrier == "TV" else 2):
             continue
         rows = json.loads((directory / (day + ".json")).read_bytes())
-        rows = [r for r in rows if r.get("flight_date") == day
-                and re.fullmatch(carrier + r"[0-9]{3,4}", r.get("flight_no") or "")]
-        known = {(r["flight_no"], r.get("origin"), r.get("destination")) for r in rows
-                 if r.get("status") != PENDING and r.get("source") != "demo"
-                 and r.get("actual_aircraft") not in (None, "", "UNKNOWN")}
-        scores = {}
-        for number, fixes in radar_index(rows).items():
-            if not re.fullmatch(carrier + r"[0-9]{3,4}", number):
-                continue
-            cs = flight_no_to_callsign(number)
-            path = index.itinerary(cs)
-            if (not path or not 3 <= len(path) <= 4 or len(set(path)) != len(path)
-                    or not set(path) <= airports):
-                continue
-            missing = [(a, b) for a, b in zip(path, path[1:])
-                       if {a, b} <= WEST and (number, a, b) not in known]
-            if not missing:
-                continue
-            # A fix is only a reason to query the board. The existing parse
-            # and identify checks must still prove each leg independently.
-            timed = {at for at, item in fixes if item.get("callsign") == cs
-                     and at.astimezone(BJT).date().isoformat() == day}
-            if timed:
-                scores[number] = (not any(region.intersection(pair) for pair in missing),
-                                  -len(missing), -len(timed), number)
-        # Round robin across days so a busy hub cannot consume the entire budget.
+        try:
+            _, arrivals = history.read_day(directory.parent / "movements", day)
+        except (ValueError, OSError):
+            arrivals = ()
+        scores = stopover_scores(rows, day, index, airports, {carrier}, arrivals)
+        # Round robin across dates within each tier, starting with the oldest.
         for rank, number in enumerate(sorted(scores, key=scores.get)):
-            leads.append((rank, -age, number))
-    return [[number, -negative_age] for _, negative_age, number in sorted(leads)]
+            leads.append((scores[number][0], rank, -age, number))
+    return [[number, -negative_age] for _, _, negative_age, number in sorted(leads)]
 
 
 def plan(source, today, directory, index, airports):
@@ -439,6 +453,16 @@ def plan(source, today, directory, index, airports):
             jobs.extend([n, age] for n in numbers)
         if len(jobs) < 144:
             jobs.extend(historical_gaps(source, days, directory, index, airports))
+        if 1 in days and len(jobs) < 144:
+            # On quiet days, give western routes with no recent radar hits
+            # a rotating share of the unused lookups (including non-plateau stops).
+            spare = sorted("TV" + cs[3:] for cs, path in index.routes.items()
+                           if re.fullmatch(r"TBA\d{3,4}", cs) and set(path) <= airports
+                           and len(set(path)) == len(path)
+                           and any({a, b} <= WEST for a, b in zip(path, path[1:])))
+            start = today.toordinal() * 23 % max(1, len(spare))
+            covered = {fn for fn, age in jobs if age == 1}
+            jobs.extend([fn, 1] for fn in spare[start:] + spare[:start] if fn not in covered)
         return jobs[:144]
     pairs = pair_pool(source, index, airports, today)
     jobs = [[p, 1] for p in pairs] if 1 in days else []

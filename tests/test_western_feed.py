@@ -270,6 +270,70 @@ def test_regular_daily_lookups_include_no_radar_and_regional_numbers(tmp_path):
     assert not w.plan("airline_3u", NOW.date() - timedelta(days=1), tmp_path, idx, APS)
 
 
+def test_tv_rotates_remaining_slots_into_unseen_western_routes(tmp_path):
+    idx = VrsBulkRouteIndex()
+    idx.routes = {"TBA6011": ("XIY", "DLU"), "TBA6012": ("DLU", "XIY"),
+                  "TBA6013": ("HYN", "PVG"), "TBA6014": ("XIY", "DLU", "XIY")}
+    day = tmp_path / (DATE + ".json")
+    day.write_text("[]", encoding="utf8")
+    jobs = w.plan("airline_tv", NOW.date(), tmp_path, idx, APS | {"DLU", "PVG"})
+    assert ["TV6011", 1] in jobs and ["TV6012", 1] in jobs
+    assert not any(q in {"TV6013", "TV6014"} for q, age in jobs)
+    assert len(set(map(tuple, jobs))) == len(jobs) <= 144
+    assert day.read_text(encoding="utf8") == "[]"
+
+
+def test_timed_through_flights_are_queries_only_and_recheck_missing_domestic_sector(tmp_path):
+    idx = VrsBulkRouteIndex()
+    carriers = {"3U", "CZ", "GS"}
+    aps = APS | {"HGH", "PVG", "SZX"}
+    rows = []
+    for fn, path in (("3U2001", ("PVG", "HGH", "SZX")), ("CZ2002", ("XIY", "URC", "ASB")),
+                     ("GS2003", ("PVG", "HGH", "HYN")), ("GS2004", ("CTU", "XNN", "LXA")),
+                     ("GS2005", ("LXA", "XNN", "LXA")), ("GS2006", ("KHG", "URC", "XIY"))):
+        cs = flight_no_to_callsign(fn)
+        idx.routes[cs] = path
+        rows.append(dict(HIT, flight_no=fn, callsign=cs))
+    rows[2]["actual_aircraft"] = "E190"
+    rows[-1]["callsign"] = "TBA2006"
+    rows.extend([dict(rows[3], registration="", flight_no="GS2006", callsign=flight_no_to_callsign("GS2006")),
+                 dict(rows[5], captured_at=DATE+"T22:00:00Z", callsign=flight_no_to_callsign("GS2006"))])
+    scores = w.stopover_scores(rows, DATE, idx, aps, carriers)
+    assert set(scores) == {"3U2001", "CZ2002", "GS2003", "GS2004"}
+    assert scores["GS2004"] < scores["3U2001"]
+    receipts = {("CZ2002", "XIY", "URC"), ("GS2004", "CTU", "XNN")}
+    assert set(w.stopover_scores(rows, DATE, idx, aps, carriers, receipts)) == {"3U2001", "GS2003", "GS2004"}
+    receipts.add(("GS2004", "XNN", "LXA"))
+    assert "GS2004" not in w.stopover_scores(rows, DATE, idx, aps, carriers, receipts)
+    assert all(r["status"] == PENDING for r in rows)
+
+
+def test_hna_timed_jobs_preserve_dark_days_focus_and_gaps(tmp_path):
+    idx = VrsBulkRouteIndex()
+    for age in (1, 2, 3):
+        day = str(NOW.date() - timedelta(days=age))
+        rows = []
+        if age != 2:
+            for n in range(1100, 1130):
+                rows.append(dict(HIT, flight_date=day, flight_no=f"GS{n}", callsign=flight_no_to_callsign(f"GS{n}"),
+                                 status="landed", origin="URC", destination="KHG", actual_aircraft="E190"))
+        if age == 1:
+            for n in range(2000, 2200):
+                cs = flight_no_to_callsign(f"GS{n}")
+                idx.routes[cs] = ("CTU", "XNN", "YUS")
+                rows.append(dict(HIT, flight_no=f"GS{n}", callsign=cs, destination="XNN",
+                                 status="landed", actual_aircraft="E190"))
+        rows.append(dict(HIT, flight_date=day, flight_no="CA1234"))
+        save_rows(tmp_path / f"{day}.json", rows)
+    before = {p: p.read_bytes() for p in tmp_path.glob("*.json")}
+    jobs = m.regional_plan(tmp_path, NOW.date(), ["GS2000"], [["GS1100", 2]], index=idx, airports=APS)
+    assert len(set(map(tuple, jobs))) == len(jobs) == 144
+    assert ["GS2000", 1] not in jobs and ["GS1100", 2] not in jobs
+    assert jobs[0] == ["GS2001", 1]
+    assert sum(age == 2 for _, age in jobs) >= 24
+    assert before == {p: p.read_bytes() for p in tmp_path.glob("*.json")}
+
+
 def test_historical_gaps_require_timed_western_segments_and_stop_after_recovery(tmp_path):
     idx = VrsBulkRouteIndex()
     idx.routes = {"TBA1234": ("CTU","XNN","YUS"), "TBA9999": ("CTU","HYN","XNN"),

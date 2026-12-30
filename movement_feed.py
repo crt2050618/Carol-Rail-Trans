@@ -392,14 +392,15 @@ def recent_western_numbers(directory, today):
     return western_plan(directory, today)[0]
 
 
-def regional_plan(directory, today, focus=(), gaps=()):
+def regional_plan(directory, today, focus=(), gaps=(), *, index=None, airports=()):
     """Use repeated routes only to decide which dated airline records to request."""
     if not directory:
         return []
     reserved = {(flight_identity(fn), 1) for fn in focus}
     reserved.update((flight_identity(fn), age) for fn, age in gaps)
-    pending, other = [], []
-    available, regional, sparse = set(), set(), set()
+    timed = []
+    available, regional, sparse, observed = set(), set(), set(), set()
+    regional_hits = {}
     dates = defaultdict(set)
     for age in range(1, 8):
         day = (today - timedelta(days=age)).isoformat()
@@ -409,6 +410,11 @@ def regional_plan(directory, today, focus=(), gaps=()):
                 continue
             reserved.update((flight_identity(r["flight_no"]), age) for r in rows
                             if r.get("source") == "airline_hna" and r.get("flight_date") == day)
+            if index is not None:
+                leads = western_feed.stopover_scores(rows, day, index, airports, CARRIERS)
+                for number, score in leads.items():
+                    if (number, age) not in reserved:
+                        timed.append((score[:3], -age, score[3:], number))
             available.add(age)
             for row in rows:
                 if (row.get("flight_date") != day
@@ -417,6 +423,7 @@ def regional_plan(directory, today, focus=(), gaps=()):
                 number = flight_identity(row.get("flight_no"))
                 if number[:2] not in CARRIERS or not FLIGHT.fullmatch(number):
                     continue
+                observed.add((number, age))
                 a, b = row.get("origin"), row.get("destination")
                 if row.get("status") == PENDING or not (a and b):
                     sparse.add((number, age))
@@ -426,13 +433,8 @@ def regional_plan(directory, today, focus=(), gaps=()):
                 if normalize_aircraft_code(row.get("actual_aircraft")) not in REGIONAL_TYPES:
                     continue
                 regional.add(number)
-                if (number, age) in reserved:
-                    continue
-                if (number, age) in sparse:
-                    pending.append([number, age])
-                elif age == 1:
-                    other.append([number, age])
-                reserved.add((number, age))
+                if (number, age) not in reserved:
+                    regional_hits[number, age] = None
         except (OSError, ValueError, AttributeError, KeyError, TypeError):
             continue
     # Include days with no radar points at all. The adjacent days must
@@ -456,8 +458,18 @@ def regional_plan(directory, today, focus=(), gaps=()):
                 continue
             score = (rank, number not in regional, not west, -len(seen), -age, number)
             scores[job] = min(score, scores.get(job, score))
-    missing = [list(job) for job in sorted(scores, key=scores.get)]
-    return (pending + other + missing)[:144]
+    missing = sorted(scores, key=scores.get)
+    pending = [job for job in regional_hits if job in sparse]
+    other = [job for job in regional_hits if job[1] == 1]
+    # A dated stopover can also be a regional hit or a repeated route.
+    # Leave up to 24 slots for days with no radar contact at all.
+    dark = [job for job in missing if job not in observed][:24]
+    priority = [(number, -age) for _, age, _, number in sorted(timed)][:72]
+    jobs = dict.fromkeys(pending + priority + missing + other)
+    reserved_dark = set(dark)
+    ordinary = [job for job in jobs if job not in reserved_dark][:144 - len(dark)]
+    selected = reserved_dark.union(ordinary)
+    return [list(job) for job in jobs if job in selected]
 
 
 def query_pools(index, airports, focus=FOCUS):
@@ -603,14 +615,15 @@ async def fetch_batch(now, previous, airports, index, aircraft, directory=None):
             if state.get("leads_day") == day:
                 # Preserve the position of a pre-upgrade checkpoint until midnight.
                 leads = list(dict.fromkeys([*state.get("leads", []), *leads]))[:216]
-            regional = regional_plan(directory, now.date(), (*FOCUS, *leads), gaps)
-            state.update(leads_day=day, leads=leads, gaps=gaps, regional_jobs=regional, regional_version=2)
-        elif state.get("regional_version") != 2:
+            regional = regional_plan(directory, now.date(), (*FOCUS, *leads), gaps, index=index, airports=airports)
+            state.update(leads_day=day, leads=leads, gaps=gaps, regional_jobs=regional, regional_version=3)
+        elif state.get("regional_version") != 3:
             # Keep this morning's entire queue and its cursor on deployment.
             original = state["regional_jobs"]
-            jobs = regional_plan(directory, now.date(), (*FOCUS, *state.get("leads", [])), state["gaps"])
+            jobs = regional_plan(directory, now.date(), (*FOCUS, *state.get("leads", [])), state["gaps"],
+                                 index=index, airports=airports)
             state.update(regional_jobs=(original + [job for job in jobs if job not in original])[:144],
-                         regional_version=2)
+                         regional_version=3)
         focus = FOCUS + tuple(state.get("leads", []))
         regional = state["regional_jobs"]
         dedicated = set(focus) | {n for n, age in regional if age == 1}
