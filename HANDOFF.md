@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Tibet Airlines, airport pairs and services missing from radar
+
+- Added the public city-pair option of the existing Tibet Airlines flight-status form. Select adjacent high-altitude sectors in both directions. Preserve the first eight core searches, one lookup per run and the 144/day budget including overnight work. Require the operating airline, direction, local departure date, actual departure and arrival for each leg. Reject through sectors, diversions, codeshares and schedule-only responses.
+- Use verified weekly or frequent western services and two dated winter timetable leads to discover missing numbers. Replayed Dec 20–30, 12 → 30 of 30 relevant number/date combinations selected for TV9709/9710 and TV9883/9884. This measures search selection only. Prioritize independent movement times for every leg and keep missing tails out of aircraft statistics. Historical searches skip a flight only if all its known legs have arrivals.
+- In the Dec 29 public pilot, CTU–LXA yielded four trips and LXA–CTU five. TV9883 via BPX and TV9709 via LJG each returned both physical legs. In the Dec 23 CTU–LXA pilot, rejected one schedule-only entry and accepted five finished trips. Results are subject to the separate receipt and database checks before publishing.
+- 474 Python and 47 JavaScript tests passed. The standard-library Pages build passed with 715,692 records. Sichuan Airlines recovered on automatic retry at 00:26 BJT after three temporary errors.
+
 ## 2026-12-31 — Dated western airline reconciliation, batch N
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 108 mainland sectors (108 HNA group) with 108 registrations. Mainland 69974 → 70082 records, 3611 → 3611 directed pairs. Western pairs 468 → 468 and 39 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.

@@ -121,6 +121,7 @@ def _leg(source, item):
         # Do not depend on translated status strings. Both Actual fields
         # are mandatory and come from this specific FlightLegInfo entry.
         if ((item.get("OperatingAirline") or {}).get("Code") not in (None, "", "TV")
+                or item.get("StopQuantity") not in (None, "", 0, "0") or item.get("StopAirport")
                 or item.get("FlightStatus") in ("取消", "CNL", "CANCELLED", "DIVERTED", "备降")):
             return None
         dep, arr = item["DepartureDateTime"], item["ArrivalDateTime"]
@@ -253,7 +254,7 @@ async def _json(client, method, url, **kwargs):
     return data
 
 
-async def _tibet(client, number, day):
+async def _tibet(client, query, day):
     # Only the fixed public passenger query. Never follow an action from a response.
     url = TV + "/common/ajaxCommon"
     headers = {"Referer": TV + "/stdair/homepage", "Origin": TV}
@@ -270,8 +271,15 @@ async def _tibet(client, number, day):
     form = initial["FlightStatus"]["processFlightStatusQuery"]["processFlightStatusQueryForm"]
     if form["action"] != action:
         raise ValueError("Unexpected airline form")
-    form["FlightNumber"]["value"] = number
-    form["Type"]["value"] = "byFlightNumber"
+    if query.isalpha():
+        if 'id="DepartureHBDT"' not in page.text or 'id="ArrivalHBDT"' not in page.text:
+            raise ValueError("Missing airport pair search form")
+        form["DepartureAirport"]["value"] = query[:3]
+        form["ArrivalAirport"]["value"] = query[3:]
+        form["Type"]["value"] = "byCityPair"
+    else:
+        form["FlightNumber"]["value"] = query
+        form["Type"]["value"] = "byFlightNumber"
     form["DepartureDate"]["value"] = day
     result = await submit(form)
     return _tibet_results(result)
@@ -291,7 +299,8 @@ def _tibet_results(result):
 
 async def request_status(client, source, query, day):
     if source == "airline_tv":
-        if not re.fullmatch("TV[0-9]{3,4}", query):
+        if not (re.fullmatch("TV[0-9]{3,4}", query) or (
+                re.fullmatch("[A-Z]{6}", query) and query[:3] != query[3:])):
             raise ValueError("Invalid flight")
         return await _tibet(client, query, day)
     by_number = re.fullmatch(source[-2:].upper() + r"\d{3,4}", query)
@@ -458,8 +467,11 @@ def historical_gaps(source, days, directory, index, airports):
 
 
 def _open_numbers(source, directory, day, rows, index):
+    return _unconfirmed(unresolved_numbers(source, rows, index), directory, day, index)
+
+
+def _unconfirmed(numbers, directory, day, index):
     """Skip a by-number repeat only when every leg has its own actual arrival."""
-    numbers = unresolved_numbers(source, rows, index)
     try:
         _, arrivals = history.read_day(directory.parent / "movements", day)
     except (OSError, ValueError):
@@ -474,6 +486,56 @@ def _open_numbers(source, directory, day, rows, index):
     return remaining
 
 
+def tibet_pairs(day, index, airports):
+    """Query both directions on busy routes, plus rotating high-altitude sectors."""
+    fixed = [q for q in ("CTULXA", "LXACTU", "CTULZY", "LZYCTU", "XNNYUS", "YUSXNN")
+             if {q[:3], q[3:]} <= airports]
+    routes = set()
+    for cs, path in index.routes.items():
+        if not re.fullmatch(r"TBA\d{3,4}", cs) or not path:
+            continue
+        for a, b in zip(path, path[1:]):
+            if (a != b and {a, b} <= airports and {a, b} <= WEST
+                    and PLATEAU.intersection((a, b)) and a+b not in fixed):
+                routes.add(a+b)
+    choices = sorted(routes)
+    start = day.toordinal() * 4 % max(1, len(choices))
+    return fixed + (choices[start:] + choices[:start])[:4]
+
+
+def tibet_discovery(day, directory, airports, already):
+    """Seed missing flight numbers only. A lead never supplies a route or aircraft."""
+    hints = []
+    # Winter 2026/27, published by the Tibet Department of Culture and Tourism.
+    # LXA–BPX–KMG daily and LXA–LJG–TCZ Tue/Thu/Sat. Dates are local departure dates.
+    # https://wlt.xizang.gov.cn/xccx/lytg/202610/t20261009_561887.html
+    # https://wlt.xizang.gov.cn/xccx/lytg/202610/t20261012_562262.html
+    if "2026-10-25" <= day.isoformat() <= "2027-03-27":
+        if {"LXA", "BPX", "KMG"} <= airports:
+            hints.extend(("TV9883", "TV9884"))
+        if day.isoweekday() in (2, 4, 6) and {"LXA", "LJG", "TCZ"} <= airports:
+            hints.extend(("TV9709", "TV9710"))
+
+    # A service can vanish from both live radar and the route index. Revisit
+    # same-weekday movements and frequent western flight numbers independently.
+    seen = defaultdict(set)
+    for age in (*range(1, 8), 14, 21):
+        try:
+            _, arrivals = history.read_day(directory.parent / "movements", str(day - timedelta(days=age)))
+        except (ValueError, OSError):
+            continue
+        for fn, a, b, *_ in history.unambiguous(arrivals):
+            if (fn.startswith("TV") and {a, b} <= airports
+                    and (PLATEAU.intersection((a, b)) or {a, b} <= WEST)):
+                seen[fn].add(age)
+    recurring = sorted(fn for fn, ages in seen.items() if fn not in already and fn not in hints
+                       and (7 in ages or len(ages & {14, 21}) == 2 or sum(k < 7 for k in ages) >= 2))
+    start = day.toordinal() % max(1, len(recurring))
+    hints.extend(recurring[start:] + recurring[:start])
+    # Part of the existing 29 discovery slots. Leave at least 17 for rotation.
+    return [fn for fn in hints if fn not in already][:12]
+
+
 def plan(source, today, directory, index, airports):
     """Reconstruct the small daily query queue only once. No extra scheduler."""
     days = {age: (today - timedelta(days=age)).isoformat() for age in range(1, 8)}
@@ -485,7 +547,9 @@ def plan(source, today, directory, index, airports):
         extra = sorted("TV" + cs[3:] for cs, path in index.routes.items()
                        if re.fullmatch(r"TBA\d{3,4}", cs) and PLATEAU.intersection(path)
                        and set(path) <= airports)
-        offset = today.toordinal() * 29 % max(1, len(extra))
+        # Advance by the minimum rotating share, so no gap appears when
+        # recurring services occupy their full share on successive days.
+        offset = today.toordinal() * 17 % max(1, len(extra))
         priority = PRIORITY[source].split()
         for age in (1, 2, 3):
             if age not in days:
@@ -493,8 +557,15 @@ def plan(source, today, directory, index, airports):
             rows = json.loads((directory / (days[age] + ".json")).read_bytes())
             numbers = tv_numbers(rows, index)
             if age == 1:
-                unseen = [n for n in extra[offset:] + extra[:offset] if n not in numbers and n not in priority]
-                numbers = list(dict.fromkeys([*priority, *numbers, *unseen[:29]]))
+                known = set(priority) | set(numbers)
+                leads = tibet_discovery(today - timedelta(days=1), directory, airports, known)
+                unseen = [n for n in extra[offset:] + extra[:offset] if n not in known and n not in leads]
+                pairs = tibet_pairs(today - timedelta(days=1), index, airports)
+                numbers = list(dict.fromkeys([*priority, *pairs, *leads, *numbers, *unseen[:29 - len(leads)]]))
+            else:
+                # Free budget for airport discovery only after all named legs
+                # of an older aircraft observation have their own receipts.
+                numbers = _unconfirmed(numbers, directory, days[age], index)
             jobs.extend([n, age] for n in numbers)
         if len(jobs) < 144:
             jobs.extend(historical_gaps(source, days, directory, index, airports))

@@ -326,6 +326,111 @@ def test_regular_daily_lookups_include_no_radar_and_regional_numbers(tmp_path):
     assert not w.plan("airline_3u", NOW.date() - timedelta(days=1), tmp_path, idx, APS)
 
 
+def test_tibet_pair_collects_only_same_route_actuals_in_one_lookup(tmp_path):
+    async def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, text=''.join(f'<input id="{field}">' for field in
+                                  ("flightNo", "flightDate", "DepartureHBDT", "ArrivalHBDT")))
+        data = json.loads(request.content)["data"]
+        if not data:
+            form = {k: {} for k in ("FlightNumber", "Type", "DepartureDate", "DepartureAirport", "ArrivalAirport")}
+            form["action"] = "/common/processFlightStatusQuery.do"
+            return httpx.Response(200, json={"FlightStatus":{"processFlightStatusQuery":{
+                "processFlightStatusQueryForm":form}}})
+        assert data["Type"]["value"] == "byCityPair" and not data["FlightNumber"]
+        assert data["DepartureAirport"]["value"] == "XNN" and data["ArrivalAirport"]["value"] == "YUS"
+        assert data["DepartureDate"]["value"] == DATE
+        legs = [TV, dict(TV, FlightNumber="TV6009"), dict(TV, FlightNumber="TV1222", StopQuantity="1"),
+                dict(TV, FlightNumber="TV1223", StopAirport={"LocationCode":"CTU"}),
+                dict(TV, FlightNumber="TV1224", DepartureAirport={"LocationCode":"LXA"}),
+                dict(TV, FlightNumber="TV1225", ArrivalDateTime={"Scheduled":DATE+" 13:30"}),
+                dict(TV, FlightNumber="TV1226", OperatingAirline={"Code":"CA"})]
+        return httpx.Response(200, json={"FlightStatusResult":{"FlightInfoDetails":[{"FlightLegInfo":legs}]}})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            state = dict(day=str(NOW.date()), jobs=[["XNNYUS",1]], cursor=0, checked=0, received=0)
+            events = []
+            save_rows(tmp_path / (DATE+".json"), [HIT])
+            await w.collect(client, "airline_tv", state, NOW, tmp_path, VrsBulkRouteIndex(), APS, TAILS, events)
+            assert state["received"] == 2 and state["checked"] == 1 and state["cursor"] == 1
+            assert state["matched"] == 1 and state["awaiting"] == 1
+            assert [v["flight_no"] for v in events] == ["TV1234"]
+            assert {v[0] for v in state["checks"][0][3]} == {"TV1234", "TV6009"}
+            assert state["checks"][0][2] == "XNNYUS"
+            for query in ("XNNXNN", "XN1YUS", "XNN-YUS", "XNNYUS2"):
+                with pytest.raises(ValueError):
+                    await w.request_status(client, "airline_tv", query, DATE)
+    asyncio.run(check())
+
+
+def test_tibet_pair_rotation_only_searches_adjacent_western_airports(tmp_path):
+    index = VrsBulkRouteIndex()
+    index.routes = {"TBA9883": ("LXA", "BPX", "KMG"), "TBA9011": ("HYN", "LXA"),
+                    "TBA9012": ("YUS", "YUS"), "TBA9789": (), "CSC1234": ("CTU", "YUS")}
+    jobs = w.tibet_pairs(NOW.date(), index, APS | {"BPX", "LZY"})
+    assert set(jobs) == {"CTULXA", "LXACTU", "CTULZY", "LZYCTU", "YUSXNN", "XNNYUS", "LXABPX", "BPXKMG"}
+    assert "LXAKMG" not in jobs and len(jobs) <= 10
+    # One receipt for a stopover must not suppress the missing onward leg.
+    data = tmp_path / "flights"
+    data.mkdir()
+    def add(a, b):
+        entry = ("TV9883", a, b, DATE+"T08:00:00+08:00", DATE+"T08:01:00+08:00",
+                 DATE+"T10:01:00+08:00", "", "")
+        w.history.store(tmp_path / "movements", [("airline_tv", DATE, a+b, [entry])], NOW)
+    add("LXA", "BPX")
+    assert w._unconfirmed(["TV9883"], data, DATE, index) == ["TV9883"]
+    add("BPX", "KMG")
+    assert w._unconfirmed(["TV9883", "TV9901"], data, DATE, index) == ["TV9901"]
+
+
+def test_tibet_unlisted_winter_services_use_departure_weekday_and_no_synthetic_records(tmp_path):
+    idx = VrsBulkRouteIndex()
+    idx.routes = {f"TBA{i}": ("LXA", "XNN") for i in range(6100, 6300)}
+    existing = tmp_path / "flights"
+    existing.mkdir()
+    aps = APS | {"BPX", "LJG", "TCZ"}
+    for date, expect in [("2026-12-29", True), ("2026-12-30", False), ("2026-12-31", True),
+                         ("2027-03-27", True), ("2027-03-30", False)]:
+        flight = existing / (date + ".json")
+        flight.write_text("[]", encoding="utf8")
+        today = datetime.fromisoformat(date).date() + timedelta(days=1)
+        jobs = w.plan("airline_tv", today, existing, idx, aps)
+        assert jobs[:8] == [[n, 1] for n in w.PRIORITY["airline_tv"].split()]
+        assert (["TV9883", 1] in jobs) == (date <= "2027-03-27")
+        for fn in ("TV9709", "TV9710"):
+            assert ([fn, 1] in jobs) == expect
+        assert len(jobs) == len(set(map(tuple, jobs))) <= 144
+        assert flight.read_text(encoding="utf8") == "[]"
+    assert not (tmp_path / "movements").exists()
+
+
+def test_tibet_discovers_verified_western_services_outside_standing_routes(tmp_path):
+    service = NOW.date()
+    data = tmp_path / "flights"
+    data.mkdir()
+    store = tmp_path / "movements"
+    store.mkdir()
+    checks = []
+    for age in (1, 3, 7, 14, 21):
+        day = str(service - timedelta(days=age))
+        for number, ages, origin, destination in (
+            ("TV7101", (7,), "LXA", "XNN"), ("TV7102", (1, 3), "KWE", "XIY"),
+            ("TV7103", (14, 21), "CTU", "LXA"), ("TV7104", (3,), "KWE", "XIY"),
+            ("TV7105", (7,), "PVG", "HYN"), ("TV7106", (7,), "XNN", "LXA"),
+            ("TV7107", (7,), "LXA", "XXX"), ("TV7108", (7,), "CTU", "LXA"),
+            ("TV7108", (7,), "CTU", "XNN")):
+            if age in ages:
+                receipt = (number, origin, destination, day+"T08:00:00+08:00",
+                           day+"T08:05:00+08:00", day+"T10:25:00+08:00", "", "")
+                checks.append(("airline_tv", day, number, [receipt]))
+    w.history.store(store, checks, NOW)
+    leads = w.tibet_discovery(service, data, APS | {"PVG"}, {"TV7106"})
+    assert set(leads) == {"TV7101", "TV7102", "TV7103"}
+    assert w.tibet_discovery(service, data, APS | {"PVG"}, set(leads) | {"TV7106"}) == []
+    assert not list(data.iterdir())
+
+
 def test_tv_rotates_remaining_slots_into_unseen_western_routes(tmp_path):
     idx = VrsBulkRouteIndex()
     idx.routes = {"TBA6011": ("XIY", "DLU"), "TBA6012": ("DLU", "XIY"),
