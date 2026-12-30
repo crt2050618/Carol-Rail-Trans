@@ -347,7 +347,7 @@ def _sync_snapshots(db_path, flights_dir, git=None, push_git=False, *, automatic
                 files_read += 1
                 if automatic:
                     # Increment this prefix when normalization or eligibility changes.
-                    digest = "2:" + hashlib.sha256(raw).hexdigest()
+                    digest = "3:" + hashlib.sha256(raw).hexdigest()
                     saved = conn.execute("SELECT row_count,exported FROM snapshot_checkpoints "
                                          "WHERE flight_date=? AND digest=?", (p.stem, digest)).fetchone()
                     if saved:

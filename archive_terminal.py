@@ -12,10 +12,6 @@ from backend.aviation_ref import ICAO_OPERATORS, ICAO_TO_IATA_AIRLINE
 from backend.flight_legs import distance
 from global_feed import SHORT_HAUL, bearing, operator, plausible_model
 
-# A standing route is optional only for a known passenger carrier with a
-# service-like numeric callsign. Other operators still need a named route.
-CARGO = frozenset("CSS CYZ AHK CKK CAO JDL HTK CTJ HLF CNW HKC LHA".split())
-
 
 class TerminalIndex:
     """Local spatial lookup covering both sides of the date line."""
@@ -52,7 +48,7 @@ class TerminalIndex:
 
 
 def _service(cs, path):
-    if not operator(cs) or cs[:3] in CARGO:
+    if not operator(cs):
         return False
     if path is None:
         return ((cs[:3] in ICAO_TO_IATA_AIRLINE or cs[:3] in ICAO_OPERATORS)

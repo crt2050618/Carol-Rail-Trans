@@ -160,6 +160,32 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "SM": ("MSC", "开罗航空", "Air Cairo"),
     "QF": ("QFA", "澳洲航空", "Qantas"),
     "NZ": ("ANZ", "新西兰航空", "Air New Zealand"),
+    # Confirmed passenger operators absent or superseded in world_airlines.
+    "QP": ("AKJ", "阿卡萨航空", "Akasa Air"),
+    "9I": ("LLR", "印度联盟航空", "Alliance Air"),
+    "IC": ("GOA", "印度 Fly91 航空", "FLY91"),
+    "S5": ("SDG", "印度星航", "Star Air India"),
+    "I7": ("IOA", "印度一号航空", "IndiaOne Air"),
+    "BS": ("UBG", "孟加拉优速航空", "US-Bangla Airlines"),
+    "9P": ("FJL", "真纳航空", "Fly Jinnah"),
+    "8M": ("MMA", "缅甸国际航空", "Myanmar Airways International"),
+    "7Y": ("MYP", "缅甸曼雅达那蓬航空", "Mann Yadanarpon Airlines"),
+    "K7": ("KBZ", "缅甸明格拉航空", "Mingalar Aviation Services"),
+    "KR": ("KME", "柬埔寨航空", "Cambodia Airways"),
+    "VU": ("VAG", "越旅航空", "Vietravel Airlines"),
+    "IU": ("SJV", "印尼超级喷气航空", "Super Air Jet"),
+    "RF": ("EOK", "韩国 Aero K 航空", "Aero K"),
+    "RS": ("ASV", "首尔航空", "Air Seoul"),
+    "WE": ("PTA", "韩国帕拉塔航空", "Parata Air"),
+    "YP": ("APZ", "韩国普莱米娅航空", "Air Premia"),
+    "ZG": ("TZP", "日本 ZIPAIR 航空", "ZIPAIR Tokyo"),
+    "MR": ("MML", "蒙古匈奴航空", "Hunnu Air"),
+    "IQ": ("QAZ", "哈萨克 Qazaq 航空", "Qazaq Air"),
+    "GF": ("GFA", "海湾航空", "Gulf Air"),
+    "RX": ("RXI", "利雅得航空", "Riyadh Air"),
+    "AZ": ("ITY", "意大利航空 ITA", "ITA Airways"),
+    "SN": ("BEL", "布鲁塞尔航空", "Brussels Airlines"),
+    "4Y": ("OCN", "德国探索航空", "Discover Airlines"),
     "5X": ("UPS", "UPS 联合包裹货航", "UPS Airlines"),
     "FX": ("FDX", "联邦快递货航", "FedEx Express"),
     "5Y": ("GTI", "阿特拉斯货航", "Atlas Air"),
@@ -170,19 +196,26 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
 }
 
 ICAO_TO_IATA_AIRLINE: dict[str, str] = {v[0]: k for k, v in AIRLINES.items()}
-# Dalian and Air China Inner Mongolia carry CA flight numbers. Keep the
-# operator's actual callsign in the record, including where CCA also flew it.
-SHARED_OPERATORS = {"CCD": "CA", "CNM": "CA"}
+# These operators share CA flight numbers. Retain each actual callsign.
+SHARED_OPERATORS = {"CCD": "CA", "CNM": "CA", "BJN": "CA"}
 ICAO_TO_IATA_AIRLINE.update(SHARED_OPERATORS)
 
 # Obsolete airline pairs in the historical world reference. Only these exact
 # labels with a matching operating callsign can be corrected automatically.
 LEGACY_NUMBERS = {"LAM": "LM", "GDC": "GDC", "SNG": "V7", "TTW": "TTW",
-                  "CCD": "CCD", "CNM": "CNM"}
+                  "CCD": "CCD", "CNM": "CNM", "BJN": "BJN", "LLR": "CD"}
+LEGACY_NUMBERS.update({code: code for code in (
+    "AKJ GOA SDG IOA UBG FJL MMA MYP KBZ KME VAG SJV EOK "
+    "ASV PTA APZ TZP MML QAZ GFA RXI ITY BEL OCN"
+).split()})
+# An old entry such as TCF → S5 cannot identify today's Star Air.
+REASSIGNED_IATA = {ICAO_TO_IATA_AIRLINE[code] for code in LEGACY_NUMBERS
+                   if code not in SHARED_OPERATORS}
 
 # Keep the actual operating designator for regional services without a
 # distinct, reliable two-letter identifier. Do not guess a marketing flight.
 ICAO_OPERATORS = {
+    "XUM": "Sum Air", "AHX": "天草航空", "STA": "Sita Air",
     "GBA": "Barrier Air", "QLK": "QantasLink", "NWK": "Network Aviation",
     "ROU": "Air Canada Rouge", "RVP": "Sevenair", "WST": "Western Air",
     "DVR": "Divi Divi Air", "LYM": "Key Lime Air / Denver Air Connection",
@@ -570,7 +603,7 @@ def normalize_flight_no(raw: str) -> str:
         if prefix in {"YCP", "LTU", "KFR"}:
             return cleaned
         wa = _load_world_airlines().get("by_icao", {}).get(prefix)
-        if wa and wa[0]:
+        if wa and wa[0] and wa[0] not in REASSIGNED_IATA:
             return f"{wa[0]}{num}"
     return cleaned
 
@@ -592,15 +625,21 @@ def legacy_radar_number(number: str, callsign: str, source: str) -> str:
 
 
 def legacy_operator_label(number, callsign, source, airline_name):
-    """Fix two old display lookups, including SYX's generated callsign."""
-    if not isinstance(number, str) or not re.fullmatch(r"(IT|LT)\d{1,4}[A-Z]?", number):
+    """Correct obsolete passenger airline names and SYX's generated callsign."""
+    if not isinstance(number, str) or not isinstance(callsign, str):
+        return None
+    prefix = callsign[:3]
+    if (source in {"adsb_lol", "adsb_fi", "opensky", "airplanes_live", "adsb_trace"}
+            and prefix in LEGACY_NUMBERS and prefix not in SHARED_OPERATORS
+            and re.fullmatch(r"\d{1,4}[A-Z]?", callsign[3:])):
+        code = ICAO_TO_IATA_AIRLINE[prefix]
+        if number == code + callsign[3:] and airline_name and airline_name != AIRLINES[code][1]:
+            return callsign, AIRLINES[code][1]
+    if not re.fullmatch(r"(IT|LT)\d{1,4}[A-Z]?", number):
         return None
     if (number.startswith("LT") and source == "airport_syx" and callsign == "LTU"+number[2:]
             and airline_name == "Air Lituanica"):
         return "SNG"+number[2:], AIRLINES["LT"][1]
-    if (number.startswith("IT") and source in {"adsb_lol", "adsb_fi", "opensky", "airplanes_live"}
-            and callsign == "TTW"+number[2:] and airline_name == "Kingfisher Airlines"):
-        return callsign, AIRLINES["IT"][1]
 
 
 def flight_identity(raw: str) -> str:
@@ -642,7 +681,7 @@ def extract_airline_iata(flight_no: str) -> str:
         if code3 in ICAO_TO_IATA_AIRLINE:
             return ICAO_TO_IATA_AIRLINE[code3]
         wa = _load_world_airlines().get("by_icao", {}).get(code3)
-        if wa and wa[0]:
+        if wa and wa[0] and wa[0] not in REASSIGNED_IATA:
             return wa[0]
         return code3
     if m:

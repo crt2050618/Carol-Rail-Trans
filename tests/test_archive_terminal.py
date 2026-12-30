@@ -137,6 +137,22 @@ def test_review_oldest_generation_first_and_remember_each_baseline(tmp_path):
     assert plan.pending_reviews(today, updated, tmp_path) == [older]
 
 
+def test_oldest_v6_snapshot_precedes_other_upgrades_but_never_a_daily_release(tmp_path):
+    today = AT.date()
+    dates = [today - timedelta(days=n) for n in (1, 2, 9, 10, 11)]
+    for day in dates:
+        (tmp_path / f"{day}.json").write_text("[]")
+    reviews = {str(day): dict(version=6, total=20) for day in dates}
+    state = dict(day=str(dates[0]), leg_version=6, reviews=reviews)
+    assert plan.pending_reviews(today, state, tmp_path) == dates[3::-1]
+    assert plan.select_day(AT.replace(hour=15), state, tmp_path) == (dates[3], True)
+    assert plan.select_day(AT.replace(hour=15), dict(state, day=str(dates[1])), tmp_path) == (dates[0], False)
+    report = dict(day=str(dates[3]), added=1, leg_version=plan.VERSION, net_legs={"total": 2})
+    done = plan.record_report(state, report, True, today)
+    assert done["reviews"][str(dates[3])]["history"] == [reviews[str(dates[3])]]
+    assert plan.pending_reviews(today, done, tmp_path) == dates[2::-1]
+
+
 def test_archive_cannot_drop_a_confirmed_leg_or_change_its_registration():
     original, = recover(crossing())
     check_replay([original], [original], DAY)

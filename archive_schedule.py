@@ -1,7 +1,7 @@
 """Decide whether the normal daily archive or a bounded replay is due (stdlib)."""
 from datetime import date, timedelta
 
-VERSION = 6
+VERSION = 7
 WINDOW = 10
 
 
@@ -12,7 +12,7 @@ def pending_reviews(today, coverage, directory):
         return []
     end = min(today - timedelta(days=1), date.fromisoformat(last))
     reviewed = coverage.get("reviews", {})
-    result, terminals = [], []
+    result, terminals, operators = [], [], []
     for age in range(1, WINDOW + 1):
         day = today - timedelta(days=age)
         if day > end:
@@ -25,8 +25,12 @@ def pending_reviews(today, coverage, directory):
         if (directory / (label + ".json")).is_file():
             # Finish days that still lack the global recovery pass before
             # revisiting dates which only need the new terminal evidence.
-            (terminals if version >= 5 else result).append(day)
-    return result + terminals
+            if version >= 6:
+                operators.append(day)
+            else:
+                (terminals if version >= 5 else result).append(day)
+    # Replay the oldest v6 dates first while they are still in the window.
+    return result + terminals + operators[::-1]
 
 
 def select_day(now, coverage, directory):

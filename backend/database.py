@@ -18,6 +18,7 @@ from backend.aviation_ref import (
     LEGACY_NUMBERS,
     legacy_radar_number,
     legacy_operator_label,
+    REASSIGNED_IATA,
     normalize_aircraft_code,
     normalize_flight_no,
     normalize_registration,
@@ -157,6 +158,9 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 flight_date TEXT PRIMARY KEY, digest TEXT NOT NULL,
                 row_count INTEGER NOT NULL, exported INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS migration_history (
+                name TEXT PRIMARY KEY, applied_at TEXT NOT NULL
+            );
             CREATE TRIGGER IF NOT EXISTS snapshot_new AFTER INSERT ON flight_records
             BEGIN
                 DELETE FROM snapshot_checkpoints WHERE flight_date=NEW.flight_date;
@@ -261,15 +265,16 @@ def init_db(db_path: Path = DB_PATH) -> None:
         )
         if migrate:
             _normalize_cgz(conn)
+        if migrate or not conn.execute("SELECT 1 FROM migration_history WHERE name='operators_20261230'").fetchone():
             _normalize_operators(conn)
-        _repair_operator_labels(conn)
+            _repair_operator_labels(conn)
+            conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('operators_20261230',?)", (now_iso(),))
 
 
 def _repair_operator_labels(conn):
     import json
-    for prefix in ("IT", "LT"):
-        rows = conn.execute("""SELECT * FROM flight_records WHERE flight_no GLOB ?
-                AND airline_name IN ('Kingfisher Airlines','Air Lituanica')""", (prefix+"[0-9]*",))
+    for prefix in sorted(REASSIGNED_IATA):
+        rows = conn.execute("SELECT * FROM flight_records WHERE flight_no GLOB ?", (prefix+"[0-9]*",))
         for row in rows.fetchall():
             label = legacy_operator_label(row["flight_no"], row["callsign"], row["source"], row["airline_name"])
             if label:
@@ -296,7 +301,8 @@ def _normalize_operators(conn):
         return note[len(prefix):-1] if note.startswith(prefix) and note.endswith(")") else ""
 
     for label in LEGACY_NUMBERS.values():
-        aliases = conn.execute("SELECT * FROM flight_records WHERE flight_no GLOB ?", (label+"[0-9]*",))
+        aliases = conn.execute("""SELECT * FROM flight_records WHERE flight_no GLOB ?
+                AND id NOT IN (SELECT record_id FROM flight_alias_duplicates)""", (label+"[0-9]*",))
         for row in aliases.fetchall():
             fn = legacy_radar_number(row["flight_no"], row["callsign"], row["source"])
             if not fn:
@@ -428,8 +434,11 @@ def upsert_flight_record(conn: sqlite3.Connection, rec: dict[str, Any]) -> str:
         if existing["status"] == PENDING and source in RADAR and status != PENDING:
             return "skipped"
         changed_identity = conflicts(dict(existing), dict(rec, actual_aircraft=actual_aircraft))
-        if (changed_identity or existing["status"] != status) and (
-                source in EVIDENCE or PENDING in (status, existing["status"])):
+        changed_radar = (source in RADAR and existing["source"] in RADAR and
+                         (changed_identity or existing["source"] != source or
+                          existing["callsign"] and callsign != existing["callsign"]))
+        if changed_radar or ((changed_identity or existing["status"] != status) and (
+                source in EVIDENCE or PENDING in (status, existing["status"]))):
             import json
             conn.execute("INSERT OR IGNORE INTO flight_record_history VALUES (?,?,?)",
                          (existing["id"], now, json.dumps(dict(existing), ensure_ascii=False)))

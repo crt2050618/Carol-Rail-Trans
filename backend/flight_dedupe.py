@@ -1,5 +1,5 @@
 """Shared comparison for daily snapshots, Pages and local cleanup."""
-from backend.aviation_ref import (REGIONAL_TYPES, airframe_correction, flight_identity, get_airline_info,
+from backend.aviation_ref import (REASSIGNED_IATA, REGIONAL_TYPES, airframe_correction, flight_identity, get_airline_info,
                                   legacy_operator_label, legacy_radar_number, normalize_flight_no)
 from backend.database import SOURCE_PRIORITY
 from backend.flight_legs import EVIDENCE, PENDING, RADAR, merge_radar_times, remember
@@ -89,7 +89,7 @@ def deduplicate(rows, day=""):
         if correct:
             row = remember(dict(row, flight_no=correct, airline_iata=correct[:2],
                                 airline_name=get_airline_info(correct[:2])["name_zh"]), row)
-        elif (row.get("flight_no") or "").startswith(("IT", "LT")):
+        elif (row.get("flight_no") or "")[:2] in REASSIGNED_IATA:
             label = legacy_operator_label(row.get("flight_no"), row.get("callsign"),
                                           row.get("source"), row.get("airline_name"))
             if label:

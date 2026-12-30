@@ -22,6 +22,7 @@ from backend.services.collector import is_china_related
 FREIGHT = frozenset("""
 FDX UPS GTI ABW CKS PAC CLX ICL BOX DHL DHK DHX BCS GEC ABX ATN NCA NPT SQC WGN AJT
 CJT TAY ICV AZG MNB MPH SRR FPO AEG SRN SAR CFS AMF WIG SNC
+CSS CYZ AHK CKK CAO JDL HTK CTJ HLF CNW HKC LHA CSG HYT
 """.split())
 
 # Conservative acceptance windows for passenger operations, not performance
@@ -93,6 +94,14 @@ def operator(cs):
     return prefix[:2]
 
 
+def freighter(cs, model):
+    """Fleet-specific exclusions. B77L can denote a passenger 777-200LR elsewhere."""
+    prefix = cs[:3]
+    return (prefix in FREIGHT
+            or prefix in {"CAL", "EVA"} and model == "B77L"
+            or prefix in {"CAL", "EVA", "CPA"} and model in {"B744", "B748"})
+
+
 def plausible_model(model, altitude, speed, km):
     if model in LIGHT:
         return altitude <= 16000 and speed <= 230 and km <= 850
@@ -119,7 +128,7 @@ def candidate(ac, index, mainland, aircraft, now):
         return None
     airline = operator(cs)
     route = index.lookup(cs)
-    if (not airline or not route or mainland.intersection(route)
+    if (not airline or freighter(cs, model) or not route or mainland.intersection(route)
             or not all(re.fullmatch("[A-Z]{3}", code) and code in index.positions for code in route)):
         return None
     a, b = route

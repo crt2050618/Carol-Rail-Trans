@@ -363,6 +363,8 @@ def check_replay(before, after, label):
 def recover(directory, day, before, candidates, index, airports, aircraft, now, review):
     """Retroactive passes preserve typed segments and keep raw time samples out of snapshots."""
     label = day.isoformat()
+    # Resolve historic operator labels before checking occupied segments.
+    before = deduplicate(before, label)
     extra, regular, fixes = [], [], []
     for r in candidates:
         method = r.get("capture_method")
@@ -445,10 +447,12 @@ def main():
     if review and not before:
         raise ValueError("Missing snapshot during archive review")
     after = recover(path.parent, day, before, candidates, index, airports, tar.aircraft, now, review)
-    stats = report(label, before, after, airports, ref)
+    baseline = deduplicate(before, label)
+    stats = report(label, baseline, after, airports, ref)
     stats["leg_version"] = VERSION if tar.aircraft else 3
-    stats["net_legs"] = net_legs(before, after, airports)
+    stats["net_legs"] = net_legs(baseline, after, airports)
     stats["observed_terminals"] = sum(r.get("route_evidence") == "observed_terminals" for r in after)
+    stats["resolved_unassigned"] = sum(bool(r.get("resolved_unassigned")) for r in after)
     for method in archive_regional.METHODS:
         stats[method] = sum(r.get("capture_method") == method for r in after)
     stats["traced_segments"] = sum(r.get("source") == "adsb_trace" for r in after)

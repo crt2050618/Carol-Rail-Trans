@@ -7,9 +7,9 @@ import re
 from archive_terminal import verified_segments
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_correction, flight_identity, get_airline_info,
                                   normalize_aircraft_code, normalize_registration)
-from backend.flight_legs import PENDING, apply_evidence, distance
+from backend.flight_legs import PENDING, RADAR, apply_evidence, distance
 from backend.services.collector import is_china_related
-from global_feed import fits_leg, operator, plausible_model
+from global_feed import fits_leg, freighter, operator, plausible_model
 from radar_buffer import BJT
 
 METHODS = ("archive_segment", "archive_regional", "archive_global", "archive_international")
@@ -34,10 +34,14 @@ def itinerary(cs, index, airports, domestic):
     path = index.itinerary(cs)
     if not path or len(path) != len(set(path)) or not operator(cs):
         return None
-    if domestic:
-        if not 3 <= len(path) <= 4 or not set(path) <= airports:
-            return None
-    elif not 2 <= len(path) <= 4 or set(path) <= airports or is_china_related(cs, ""):
+    if not 2 <= len(path) <= 4:
+        return None
+    # The original mainland pass already handles direct domestic flights.
+    # A B- registration can also fly beyond the mainland (including a
+    # stopover with one domestic and one international leg).
+    if set(path) <= airports and (not domestic or len(path) == 2):
+        return None
+    if not domestic and is_china_related(cs, ""):
         return None
     if any(not re.fullmatch("[A-Z]{3}", a) or a not in index.positions for a in path):
         return None
@@ -81,6 +85,8 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
     routes, found = {}, {}
 
     def record(cs, pair, first, ts, prev_pos, position, path, terminal=False):
+        if freighter(cs, model):
+            return
         a, b = pair
         if a in airports and b in airports:
             if not domestic:
@@ -193,6 +199,20 @@ def _same_journey(row, earlier):
     return True
 
 
+def _unassigned_aircraft(row, existing):
+    """An unresolved sighting can corroborate, never supply, an archive leg."""
+    if not existing or not row.get("confirmed_at"):
+        return False
+    for old in existing:
+        if (old.get("source") not in RADAR or
+                (old.get("status") != PENDING and (old.get("origin") or old.get("destination")))):
+            return False
+        for field in ("flight_date", "callsign", "registration", "icao_hex", "actual_aircraft"):
+            if not old.get(field) or old[field] != row.get(field):
+                return False
+    return True
+
+
 def append_verified(rows, events, day, adjacent=()):
     """Protect every published segment. Quarantine collisions and overnight repeats."""
     occupied = {(flight_identity(r["flight_no"]), r.get("origin")): r for r in rows}
@@ -219,8 +239,13 @@ def append_verified(rows, events, day, adjacent=()):
             identity = tuple(path), row["registration"], row["icao_hex"]
             if overseas.setdefault(fn, identity) != identity:
                 ambiguous.add(fn)
-            if fn in existing and (old or not _same_journey(row, existing[fn])):
-                continue
+            if fn in existing:
+                if _unassigned_aircraft(row, existing[fn]):
+                    # Use the normal evidence merge. Keep all original IDs and
+                    # hide the pending label once a dated route is visible.
+                    row = dict(row, source="adsb_trace", resolved_unassigned=True)
+                elif old or not _same_journey(row, existing[fn]):
+                    continue
         if old and (old.get("status") != PENDING or old.get("registration") not in (None, "", row["registration"])):
             continue
         when = datetime.fromisoformat(row["captured_at"])
@@ -238,7 +263,7 @@ def append_verified(rows, events, day, adjacent=()):
             if previous and any(previous[k] != row[k] for k in ("destination","icao_hex","registration","actual_aircraft")):
                 accepted[key] = None
     clean = [r for (fn, _), r in accepted.items() if r and fn not in ambiguous]
-    domestic = [r for r in clean if r["capture_method"] == METHODS[0]]
-    foreign = [r for r in clean if r["capture_method"] in METHODS[1:]]
-    merged = apply_evidence(rows, domestic)
+    evidence = [r for r in clean if r["source"] == "adsb_trace"]
+    foreign = [r for r in clean if r["source"] != "adsb_trace"]
+    merged = apply_evidence(rows, evidence)
     return merged + foreign

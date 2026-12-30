@@ -156,6 +156,43 @@ def test_existing_lam_rows_retain_history_ids_and_do_not_duplicate_on_sync(tmp_p
         assert tuple(row) == ("TM301", "LAM301", "TM")
 
 
+def test_new_operators_need_unambiguous_labels_and_keep_real_flight_numbers():
+    for cs, fn in (("AKJ122", "QP122"), ("LLR100", "9I100"), ("GOA123", "IC123"),
+                   ("SDG123", "S5123"), ("IOA101", "I7101"), ("KME987", "KR987"),
+                   ("UBG012", "BS012"), ("APZ111", "YP111"), ("ITY876", "AZ876"),
+                   ("OCN21", "4Y21"), ("PTA810", "WE810")):
+        assert normalize_flight_no(cs) == fn
+        assert flight_no_to_callsign(fn) == cs and g.operator(cs) == fn[:2]
+    for code in ("STA", "XUM", "AHX"):
+        assert g.operator(code+"12") == code and normalize_flight_no(code+"12") == code+"12"
+    assert normalize_flight_no("BJN102") == "CA102" and is_china_related("BJN102", "")
+    assert normalize_flight_no("TCF401") == "TCF401"
+    assert not legacy_radar_number("CD401", "CDR401", "adsb_lol")
+    assert not g.freighter("CCA994", "B748") and not g.freighter("UAE12", "B77L")
+    assert g.operator("HGB333") == "HB" and not g.operator("CSG333")
+
+
+def test_existing_operator_db_applies_new_aliases_once_and_retains_ids(tmp_path):
+    db = tmp_path / "v6.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        conn.execute("DELETE FROM migration_history")
+        for fn, cs, source in (("CD401", "LLR401", "adsb_fi"), ("CD501", "LLR501", "manual_import"),
+                               ("CA201", "BJN201", "adsb_lol"), ("BJN201", "BJN201", "adsb_lol")):
+            conn.execute("""INSERT INTO flight_records(flight_no,callsign,flight_date,origin,destination,
+                actual_aircraft,registration,source,created_at,updated_at)
+                VALUES(?, ?, ?, 'AAA','BBB','E190','VT-AAA',?,'0','0')""", (fn, cs, DAY, source))
+    for _ in range(2):
+        init_db(db)
+        with get_conn(db) as conn:
+            assert [tuple(r) for r in conn.execute("SELECT id,flight_no FROM flight_records ORDER BY id")] == [
+                (1, "9I401"), (2, "CD501"), (3, "CA201"), (4, "BJN201")]
+            assert [r[0] for r in conn.execute("SELECT id FROM flight_observations ORDER BY id")] == [1, 2, 3]
+            prior, = conn.execute("SELECT prior_json FROM flight_record_history WHERE record_id=1")
+            assert json.loads(prior[0])["flight_no"] == "CD401"
+            assert conn.execute("SELECT COUNT(*) FROM migration_history").fetchone()[0] == 1
+
+
 def test_regional_designators_and_shared_variants():
     assert len(CLOUD_FLEET_TYPE_BATCHES) == 3 and max(map(len, CLOUD_FLEET_TYPE_BATCHES)) <= 40
     for code, spelling in [
