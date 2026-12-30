@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Dated western airline reconciliation, batch K
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 58 mainland sectors (32 Sichuan, 24 HNA group, 1 China Southern, 1 Tibet) with 57 registrations. Mainland 69702 → 69760 records, 3596 → 3597 directed pairs. Western pairs 461 → 462 and 22 additional western records. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
+- Preserved every original observation or its complete prior copy, all existing typed legs and assigned tails. All 692359 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 3254 comparison records matched both the generated site and the backup. 616 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — First flight lookup on a cold Pages client
 
 - The growing global archive now also ships 256 optional, hashed flight groups via the existing Python stdlib build. One group contains every available date and leg for a given number, including its source tags. It never becomes the full cache. Restore, route comparisons and registration histories still use the complete verified snapshot. Old hosts, failures and stale groups fall back to that same complete load.
