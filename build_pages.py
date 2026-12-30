@@ -16,6 +16,7 @@ from backend.flight_dedupe import client_records
 import re
 import shutil
 import tempfile
+from time import sleep
 from collections import Counter, defaultdict
 from backend.services.analytics import MIN_RATING_DAYS, percentage, recommendation_score, score_leg
 from datetime import datetime, timedelta, timezone
@@ -58,6 +59,20 @@ def _load_json(path: Path, default: Any) -> Any:
         return default
 
 
+def _rename_snapshot(source: Path, target: Path) -> None:
+    """A Windows scanner may briefly keep a newly built directory open."""
+    delays = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)
+    for attempt in range(len(delays) + 1):
+        try:
+            source.rename(target)
+            return
+        except OSError as exc:
+            if (getattr(exc, "winerror", None) not in (5, 32, 33)
+                    or attempt == len(delays) or target.exists()):
+                raise
+            sleep(delays[attempt])
+
+
 def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dict[str, Any]:
     out_dir = Path(out_dir).resolve()
     flights_dir = Path(flights_dir).resolve()
@@ -67,20 +82,30 @@ def build_pages(out_dir: Path = OUT_DIR, flights_dir: Path = FLIGHTS_DIR) -> dic
     if out_dir.exists() and any(out_dir.iterdir()) and not (out_dir / ".nojekyll").is_file():
         raise ValueError("Refusing to replace an unrecognized directory")
     out_dir.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out_dir.parent, prefix=".aeropattern-") as work:
-        stage = Path(work) / "new"
+    work = Path(tempfile.mkdtemp(dir=out_dir.parent, prefix=".aeropattern-"))
+    previous = work / "previous"
+    published = False
+    try:
+        stage = work / "new"
         stage.mkdir()
         result = _assemble_pages(stage, flights_dir)
-        previous = Path(work) / "previous"
-        if out_dir.exists():
-            out_dir.rename(previous)
         try:
-            stage.rename(out_dir)
-        except OSError:
-            if previous.exists():
-                previous.rename(out_dir)
+            if out_dir.exists():
+                _rename_snapshot(out_dir, previous)
+            _rename_snapshot(stage, out_dir)
+            published = True
+        except BaseException:
+            if previous.exists() and not out_dir.exists():
+                try:
+                    _rename_snapshot(previous, out_dir)
+                except OSError as exc:
+                    # Never clean up the only surviving copy of the last good site.
+                    raise OSError(f"Unable to restore site. Previous snapshot saved at {previous}") from exc
             raise
         return dict(result, out_dir=str(out_dir))
+    finally:
+        if published or not previous.exists():
+            shutil.rmtree(work)
 
 
 def _daily_columns(records, sources):

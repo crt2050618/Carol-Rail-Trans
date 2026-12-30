@@ -172,6 +172,56 @@ def test_new_operators_need_unambiguous_labels_and_keep_real_flight_numbers():
     assert g.operator("HGB333") == "HB" and not g.operator("CSG333")
 
 
+def test_direct_operator_names_do_not_license_an_ambiguous_or_cargo_number():
+    for cs, fn in (("HND486", "OI486"), ("ORC62", "OC62"), ("WIA839", "WM839"),
+                   ("SWU1943", "BQ1943"), ("JMA8662", "JM8662"), ("HFA701", "E2701"),
+                   ("DQA2431", "Q22431"), ("WUK848", "W9848"), ("LHX2507", "VL2507"),
+                   ("VXP318", "XP318"), ("LWA800", "YL800"), ("LLM77", "YC77"),
+                   ("AEZ212A", "XZ212A"), ("JTD517", "JP517"), ("FAD120", "F3120"),
+                   ("EVE815", "E9815"), ("SHU345", "HZ345"), ("IRB9735", "B99735"),
+                   ("AUR301J", "GR301J"), ("BRG663", "8E663"), ("AVA850", "AV850")):
+        assert normalize_flight_no(cs) == fn
+        assert flight_no_to_callsign(fn) == cs and g.operator(cs) == fn[:2]
+    for cs in ("JES3844", "EFW29CF", "STT206", "SUT530", "SKP12", "PAG08", "WMA1533", "VFC18"):
+        assert g.operator(cs) == cs[:3] and normalize_flight_no(cs) == cs
+    for old in ("XPT", "JAB", "VIM", "AJM", "BQB", "FSW", "YCC", "ADR"):
+        assert normalize_flight_no(old+"318") == old+"318"
+        assert g.operator(old+"318") is None
+    assert g.operator("FDX123") is None and not g.operator("FTU5083")
+    assert normalize_flight_no("LAL1843") != "WJ1843"
+    assert normalize_flight_no("EFW29CF") == "EFW29CF"
+
+
+def test_reused_code_requires_original_callsign_and_preserves_database_ids(tmp_path):
+    db = tmp_path / "operators.db"
+    init_db(db)
+    cases = [("OI62", "ORC62", "adsb_fi", "OC62"), ("OI486", "HND486", "adsb_fi", "OI486"),
+             ("YL21", "LLM21", "adsb_lol", "YC21"), ("YL21", "LWA21", "adsb_lol", "YL21"),
+             ("OI63", "ORC62", "opensky", "OI63"), ("OI55", "ORC55", "manual_import", "OI55"),
+             ("DQA2431", "DQA2431", "adsb_fi", "Q22431")]
+    with get_conn(db) as conn:
+        conn.execute("DELETE FROM migration_history WHERE name='operators_20261231a'")
+        for i, (fn, cs, source, target) in enumerate(cases):
+            origin = "CCC" if i == 3 else "AAA"
+            conn.execute("""INSERT INTO flight_records(flight_no,callsign,flight_date,origin,destination,
+                actual_aircraft,registration,source,created_at,updated_at)
+                VALUES(?,?,?,?, 'BBB','DH8D','JA20RC',?,'0','0')""", (fn, cs, DAY, origin, source))
+            row = dict(OLD, flight_no=fn, callsign=cs, source=source, origin=origin)
+            result, = deduplicate([row], DAY)
+            assert result["flight_no"] == target
+            if fn != target:
+                assert row in result["prior_observations"]
+    for _ in range(2):
+        init_db(db)
+        with get_conn(db) as conn:
+            actual = conn.execute("SELECT id,flight_no,callsign FROM flight_records ORDER BY id").fetchall()
+            assert [tuple(row) for row in actual] == [
+                (i, target, cs) for i, (_, cs, _, target) in enumerate(cases, 1)]
+            for idx in (1, 3, 7):
+                item = conn.execute("SELECT prior_json FROM flight_record_history WHERE record_id=?", (idx,)).fetchone()
+                assert json.loads(item[0])["flight_no"] == cases[idx-1][0]
+
+
 def test_regional_operator_lookups_keep_callsigns_and_reassigned_codes_separate():
     for cs, fn in (("BNE5005", "MY5005"), ("AKT245", "5T245"), ("VTE3020", "LF3020"),
                    ("CVA179", "3C179"), ("WMT6416", "W46416"), ("LNK492G", "4Z492G"),

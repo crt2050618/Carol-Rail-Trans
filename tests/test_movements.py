@@ -160,6 +160,63 @@ def test_archive_requires_two_ordered_low_position_fixes_and_respects_elevation(
     assert archive_collect.merge(merged, legs, day) == merged
 
 
+def test_real_airline_overlap_isolates_only_disjoint_radar_timed_inside_a_confirmed_leg(tmp_path):
+    legs = parse(details(reg="B1234") + details("HTN", "URC", "B1234", "13:20", "15:05"))
+    stale = dict(RADAR, origin="CTU", destination="LZY")
+    path = tmp_path / (DAY + ".json")
+    save_rows(path, [stale])
+    m.reconcile(NOW, tmp_path, [], VrsBulkRouteIndex(), (legs, [], {"airline_hna": {}}))
+    rows = read_rows(path.read_bytes(), DAY)
+    old = next(r for r in rows if r["origin"] == "CTU")
+    assert old["status"] == PENDING and old["prior_observations"] == [stale]
+    assert old["confirmed_origin"] == "NGQ" and old["confirmed_destination"] == "HTN"
+    assert m.isolate_stale_routes(rows) == rows
+    for result in (rows, merge_rows(rows, [stale]), merge_rows([stale], rows)):
+        assert {(r["origin"], r["destination"]) for r in visible_rows(result, DAY)} == {
+            ("NGQ", "HTN"), ("HTN", "URC")}
+        assert len(result) == 3
+
+
+def test_airline_overlap_requires_exclusive_actual_interval_and_aircraft_identity():
+    direct = parse(details(reg="B1234"))[0]
+    stale = dict(RADAR, origin="CTU", destination="LZY")
+    conflict = dict(direct, origin="HYN", destination="CKG")
+    assert m.isolate_stale_routes([stale, direct, conflict]) == [stale, direct, conflict]
+    for change in [
+        {"status": "scheduled"}, {"arr_time_actual": ""}, {"dep_time_actual": "10:60"},
+        {"arr_time_actual": "12:01"}, {"dep_time_actual": "12:30"}, {"dep_time_sched": "23:45"},
+        {"registration_source": "adsb_fi"}, {"radar_captured_at": stale["captured_at"]},
+        {"registration": "B-4567"}, {"icao_hex": "780001"}, {"actual_aircraft": "B738"},
+        {"callsign": "LKE9993"}, {"flight_date": "2026-12-25"}, {"source": "airport_ctu"},
+        {"origin": "LZY"}, {"destination": "CTU"}, {"dep_date_actual": "2026-12-27"},
+    ]:
+        both = [stale, dict(direct, **change)]
+        assert m.isolate_stale_routes(both) == both, change
+    moment = int(datetime.fromisoformat(stale["captured_at"]).timestamp())
+    for change in [
+        {"source": "manual_import"}, {"capture_method": "archive_segment"}, {"status": "landed"},
+        {"captured_at": DAY + "T12:00:00"}, {"captured_at": DAY + "T09:55:00+08:00"},
+        {"prior_observations": [RADAR]}, {"radar_times": [[moment - 7200, "adsb_fi"]]},
+        {"radar_times": [[moment, "manual_import"]]}, {"radar_times": ["invalid"]},
+    ]:
+        both = [dict(stale, **change), direct]
+        assert m.isolate_stale_routes(both) == both, change
+
+
+def test_sichuan_dated_landed_event_requires_an_independent_registration():
+    primary = dict(RADAR, flight_no="3U6352", callsign="CSC6352", origin="HAK", destination="TSN",
+                   source="airline_3u", dep_date_actual=DAY, arr_date_actual=DAY,
+                   dep_time_actual="11:53", arr_time_actual="15:25", status="landed")
+    stale = dict(RADAR, flight_no="3U6352", callsign="CSC6352", origin="INC", destination="TFU")
+    at = int(datetime.fromisoformat(stale["captured_at"]).timestamp())
+    stale["radar_times"] = [[at + 60, "adsb_lol"]]
+    assert m.isolate_stale_routes([primary, stale])[1]["status"] == PENDING
+    for change in ({"arr_date_actual": ""}, {"registration_source": "adsb_lol"},
+                   {"dep_date_actual": "2026-12-27"}, {"arr_time_actual": "23:59"}):
+        both = [dict(primary, **change), stale]
+        assert m.isolate_stale_routes(both) == both
+
+
 def test_lossless_reconciliation_rebase_and_manual_precedence(tmp_path):
     events = parse(details() + details("HTN", "URC", "B1234"))
     index = VrsBulkRouteIndex()

@@ -159,6 +159,55 @@ def test_sichuan_bad_leg_is_not_a_hit(mod):
     assert not parse("airline_3u", [dict(SC, **mod)], "3U1234")
 
 
+def _pair_history(directory, records):
+    checks = []
+    for age, number, a, b in records:
+        day = str(NOW.date() - timedelta(days=age))
+        row = (number, a, b, day+"T11:00:00+08:00", day+"T11:12:00+08:00",
+               day+"T12:15:00+08:00", "", "")
+        checks.append(("airline_"+number[:2].lower(), day, a+b, [row]))
+    w.history.store(directory / "movements", checks, NOW)
+
+
+def test_western_rotation_promotes_prior_confirmed_service_without_adding_flights(tmp_path):
+    folder = tmp_path / "flights"
+    folder.mkdir()
+    day = NOW.date() - timedelta(days=1)
+    (folder / (str(day) + ".json")).write_text("[]", encoding="utf-8")
+    _pair_history(tmp_path, [
+        (2, "3U8229", "KMG", "XIY"), (4, "3U8229", "KMG", "XIY"),
+        (8, "3U8123", "CTU", "YUS"),  # same weekday
+        (3, "3U8991", "CTU", "KMG"), (3, "3U8993", "CTU", "KMG"),
+        (2, "3U9000", "XNN", "YUS"), (1, "3U9000", "XNN", "YUS"),
+        (3, "CZ1111", "URC", "KHG"), (4, "CZ1111", "URC", "KHG"),
+        (8, "3U8900", "CTU", "PEK"),
+    ])
+    pool = ["CTULXA", "CKGXNN", "KMGXIY", "CTUXIC", "TXNZUH"]
+    promoted = w._active_pairs("airline_3u", pool, folder, day, APS | {"PEK"})
+    assert promoted == ["CTULXA", "KMGXIY", "CKGXNN", "CTUYUS", "CTUXIC", "TXNZUH"]
+    assert "XNNYUS" not in promoted  # only one earlier day
+    assert "CTUKMG" not in promoted  # two numbers, same date
+    jobs = w.plan("airline_3u", NOW.date(), folder, VrsBulkRouteIndex(), APS)
+    assert ["CTUYUS", 1] in jobs and ["KMGXIY", 1] in jobs
+    assert (folder / (str(day) + ".json")).read_text(encoding="utf-8") == "[]"
+
+
+def test_cz_rotation_keeps_xinjiang_scope_and_excludes_conflicting_receipts(tmp_path):
+    folder = tmp_path / "flights"
+    folder.mkdir()
+    day = NOW.date() - timedelta(days=1)
+    _pair_history(tmp_path, [
+        (2, "CZ6001", "KRY", "URC"), (3, "CZ6001", "KRY", "URC"),
+        (8, "CZ6222", "CTU", "XIY"),
+        (8, "CZ6002", "KRY", "KHG"), (8, "CZ6002", "KRY", "AKU"),
+        (8, "CZ6003", "KRY", "YIN"),
+    ])
+    pool = ["URCKHG", "YLXURC", "URCINC"]
+    assert w._active_pairs("airline_cz", pool, folder, day, APS | {"KRY"}) == [
+        "URCKHG", "KRYURC", "YLXURC", "URCINC"]
+    assert w._active_pairs("airline_tv", pool, folder, day, APS | {"KRY"}) == pool
+
+
 def test_cz_requires_leg_and_real_times_not_seat_code():
     legs = parse("airline_cz", [CZ, dict(CZ, transArp="AKU"), dict(CZ, actArvDt=None),
                                dict(CZ, ocFltNr="MF0001"), dict(CZ, soflSeqNr="1_2"),

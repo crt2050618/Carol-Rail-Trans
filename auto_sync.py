@@ -13,12 +13,31 @@ REMOTE = "https://github.com/crt2050618/Carol-Rail-Trans.git"
 HOME = BASE_DIR / "data/auto_sync"
 
 
+def _scheduled_git(exe, program_files):
+    """Skip the extra Git for Windows launcher only in a complete system install."""
+    if not program_files:
+        return exe
+    base = Path(program_files) / "Git"
+    if not base.is_absolute() or Path(exe) != base / "cmd/git.exe":
+        return exe
+    native = base / "ucrt64/bin/git.exe"
+    https = base / "ucrt64/libexec/git-core/git-remote-https.exe"
+    try:
+        if all(p.is_file() and p.resolve() == p for p in (native, https)):
+            return str(native)
+    except (OSError, RuntimeError):
+        pass
+    return exe
+
+
 def synchronize(home=HOME, remote=REMOTE, db=DB_PATH):
     home.mkdir(parents=True, exist_ok=True)
     root = home / "repo"
     exe = _find_git_exe()
     if not exe:
         raise SyncError("未找到 Git")
+    if os.name == "nt" and not os.environ.get("GIT_EXEC_PATH"):
+        exe = _scheduled_git(exe, os.environ.get("ProgramFiles"))
     if not (root / ".git").is_dir():
         SnapshotGit(home, exe).run("clone", "--sparse", "--depth", "1", "--single-branch", "--no-tags",
                                     "--branch", "main", remote, "repo")

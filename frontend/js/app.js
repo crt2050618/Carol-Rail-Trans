@@ -1191,7 +1191,8 @@
       `;
 
       if (fl || d.records.some(r => r.source !== "demo")) {
-        AeroLibrary.mountPhoto(container.querySelector(".reg-identity"), d.registration);
+        AeroLibrary.mountPhoto(container.querySelector(".reg-identity"), d.registration, "", "registration",
+          d.records[0]?.actual_aircraft || fl?.aircraft_icao);
       }
       AeroLibrary.addFlightLogos(container, d.records);
       container.querySelectorAll("[data-jump-flight]").forEach((btn) => {

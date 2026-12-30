@@ -300,11 +300,13 @@ def init_db(db_path: Path = DB_PATH) -> None:
         )
         if migrate:
             _normalize_cgz(conn)
-        if migrate or not conn.execute("SELECT 1 FROM migration_history WHERE name='operators_20261230c'").fetchone():
+        if migrate or conn.execute("SELECT COUNT(*) FROM migration_history WHERE name IN "
+                                   "('operators_20261230c','operators_20261231a')").fetchone()[0] < 2:
             _normalize_operators(conn)
             _repair_operator_labels(conn)
             _hold_unverified_cache_routes(conn)
-            conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('operators_20261230c',?)", (now_iso(),))
+            conn.executemany("INSERT OR IGNORE INTO migration_history VALUES (?,?)",
+                             [(name, now_iso()) for name in ("operators_20261230c", "operators_20261231a")])
 
         if conn.execute("SELECT COUNT(*) FROM migration_history WHERE name IN "
                         "('fleet_labels_20261230','fleet_labels_20261231')").fetchone()[0] < 2:

@@ -214,6 +214,47 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "LS": ("EXS", "Jet2 航空", "Jet2.com"),
     "W6": ("WZZ", "维兹航空", "Wizz Air Hungary"),
     "MY": ("BNE", "婆罗洲航空 AirBorneo", "AirBorneo"),
+    # Current operators confirmed against FAA JO 7340.2, chapter 3.
+    # Keep the operating callsign even when a previous IATA code was reused.
+    "OC": ("ORC", "日本东方空桥航空", "Oriental Air Bridge"),
+    "OI": ("HND", "澳大利亚 Hinterland 航空", "Hinterland Aviation"),
+    "WM": ("WIA", "迎风群岛航空", "Winair"),
+    "BQ": ("SWU", "意大利 SkyAlps 航空", "SkyAlps"),
+    "JM": ("JMA", "肯尼亚 Jambojet 航空", "Jambojet"),
+    "E2": ("HFA", "海法航空", "airHaifa"),
+    "Q2": ("DQA", "马尔代夫国家航空", "Maldivian"),
+    "W9": ("WUK", "英国维兹航空", "Wizz Air UK"),
+    "VL": ("LHX", "汉莎城市航空", "Lufthansa City Airlines"),
+    "XP": ("VXP", "美国 Avelo 航空", "Avelo Airlines"),
+    "XZ": ("AEZ", "意大利 Aeroitalia 航空", "Aeroitalia"),
+    "YC": ("LLM", "亚马尔航空", "Yamal Airlines"),
+    "YL": ("LWA", "利比亚之翼航空", "Libyan Wings"),
+    "F3": ("FAD", "沙特阿迪尔航空", "flyadeal"),
+    "HZ": ("SHU", "俄罗斯阿芙乐尔航空", "Aurora Airlines"),
+    "B9": ("IRB", "伊朗航空旅游公司", "Iran Airtour"),
+    "E9": ("EVE", "西班牙 Iberojet 航空", "Iberojet"),
+    "JP": ("JTD", "丹麦 Jettime 航空", "Jettime"),
+    # The same callsign can now prove an unlisted route using the existing
+    # terminal rules. A code table alone never establishes an airport pair.
+    "GR": ("AUR", "奥尔德尼航空", "Aurigny Air Services"),
+    "8E": ("BRG", "白令航空", "Bering Air"),
+    "9R": ("NSE", "哥伦比亚 SATENA 航空", "SATENA"),
+    "YW": ("ANE", "西班牙诺斯特姆航空", "Air Nostrum"),
+    "AD": ("AZU", "巴西蓝色航空", "Azul"),
+    "TO": ("TVF", "法国泛航航空", "Transavia France"),
+    "AV": ("AVA", "哥伦比亚航空", "Avianca"),
+    "LA": ("LAN", "南美航空智利", "LATAM Airlines Chile"),
+    "6H": ("ISR", "以色列 Israir 航空", "Israir"),
+    "XQ": ("SXS", "太阳快运航空", "SunExpress"),
+    "SA": ("SAA", "南非航空", "South African Airways"),
+    "F9": ("FFT", "美国边疆航空", "Frontier Airlines"),
+    "G4": ("AAY", "美国忠实航空", "Allegiant Air"),
+    "VA": ("VOZ", "维珍澳大利亚航空", "Virgin Australia"),
+    "LY": ("ELY", "以色列航空", "El Al"),
+    "JU": ("ASL", "塞尔维亚航空", "Air Serbia"),
+    "UX": ("AEA", "欧罗巴航空", "Air Europa"),
+    "AT": ("RAM", "摩洛哥皇家航空", "Royal Air Maroc"),
+    "DG": ("SRQ", "菲律宾 Cebgo 航空", "Cebgo"),
     "5X": ("UPS", "UPS 联合包裹货航", "UPS Airlines"),
     "FX": ("FDX", "联邦快递货航", "FedEx Express"),
     "5Y": ("GTI", "阿特拉斯货航", "Atlas Air"),
@@ -236,11 +277,12 @@ LEGACY_NUMBERS = {"LAM": "LM", "GDC": "GDC", "SNG": "V7", "TTW": "TTW",
 LEGACY_NUMBERS.update({code: code for code in (
     "AKJ GOA SDG IOA UBG FJL MMA MYP KBZ KME VAG SJV EOK "
     "ASV PTA APZ TZP MML QAZ GFA RXI ITY BEL OCN "
-    "WMT NOZ NSZ LNK SFR CVA AKT VTE ADY DWI NOS BOV APG AYN QNT RYL RUK PAS EJU BNE"
+    "WMT NOZ NSZ LNK SFR CVA AKT VTE ADY DWI NOS BOV APG AYN QNT RYL RUK PAS EJU BNE "
+    "ORC HND WIA SWU JMA HFA DQA WUK LHX VXP AEZ LLM LWA FAD SHU IRB EVE JTD"
 ).split()})
 # A subset of earlier snapshots labelled the same operators with obsolete
 # two-character aliases. In every case the operating callsign must agree.
-LEGACY_ALIASES = {"PAS": "6D", "APG": "3D", "RYL": "V5"}
+LEGACY_ALIASES = {"PAS": "6D", "APG": "3D", "RYL": "V5", "ORC": "OI", "LLM": "YL"}
 # An old entry such as TCF → S5 cannot identify today's Star Air.
 REASSIGNED_IATA = {ICAO_TO_IATA_AIRLINE[code] for code in LEGACY_NUMBERS
                    if code not in SHARED_OPERATORS}
@@ -265,6 +307,15 @@ ICAO_OPERATORS = {
     "NMA": "Nesma Airlines",
     "PBD": "Pobeda",
     "MNS": "Medsky Airways",
+    # Separate the operator from codeshare numbers and ambiguous aliases.
+    "JES": "JetSMART Argentina",
+    "EFW": "BA Euroflyer",
+    "STT": "Western Aircraft / Lanai Air",
+    "SUT": "Summit Air",
+    "SKP": "SmartLynx Australia",
+    "PAG": "Perimeter Aviation",
+    "WMA": "Watermakers Air",
+    "VFC": "Vietnam Air Services Company",
 }
 
 # Standardized ICAO aircraft code -> metadata

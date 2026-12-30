@@ -9,6 +9,99 @@ import pytest
 from build_pages import BJT, _daily_columns, build_pages
 
 
+def _sample_build(stage, _flights):
+    (stage / ".nojekyll").touch()
+    (stage / "version").write_text("new")
+    return {}
+
+
+@pytest.mark.parametrize("winerror", [5, 32, 33])
+def test_snapshot_retries_transient_windows_locks(tmp_path, monkeypatch, winerror):
+    import build_pages as pages
+    out = tmp_path / "snapshot"
+    out.mkdir()
+    _sample_build(out, None)
+    (out / "version").write_text("old")
+    original, locks, pauses = Path.rename, set(), []
+
+    def rename(source, target):
+        if source.name in ("snapshot", "new") and source.name not in locks:
+            locks.add(source.name)
+            exc = PermissionError("temporarily in use")
+            exc.winerror = winerror
+            raise exc
+        return original(source, target)
+
+    monkeypatch.setattr(pages, "_assemble_pages", _sample_build)
+    monkeypatch.setattr(pages, "sleep", pauses.append)
+    monkeypatch.setattr(Path, "rename", rename)
+    build_pages(out, tmp_path / "flights")
+    assert (out / "version").read_text() == "new"
+    assert len(pauses) == 2 and all(t > 0 for t in pauses)
+    assert not list(tmp_path.glob(".aeropattern-*"))
+
+
+@pytest.mark.parametrize("recovery_locked", [False, True])
+def test_snapshot_retains_previous_site_when_publish_fails(tmp_path, monkeypatch, recovery_locked):
+    import build_pages as pages
+    out = tmp_path / "snapshot"
+    out.mkdir()
+    (out / ".nojekyll").touch()
+    (out / "version").write_text("old")
+    original, pauses = Path.rename, []
+
+    def rename(source, target):
+        if source.name == "new" or recovery_locked and source.name == "previous":
+            exc = PermissionError("locked")
+            exc.winerror = 5
+            raise exc
+        return original(source, target)
+
+    monkeypatch.setattr(pages, "_assemble_pages", _sample_build)
+    monkeypatch.setattr(pages, "sleep", pauses.append)
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(OSError) as error:
+        build_pages(out, tmp_path / "flights")
+    assert 0 < len(pauses) < 20
+    if recovery_locked:
+        previous, = tmp_path.glob(".aeropattern-*/previous")
+        assert str(previous) in str(error.value)
+        assert (previous / "version").read_text() == "old"
+    else:
+        assert (out / "version").read_text() == "old"
+        assert not list(tmp_path.glob(".aeropattern-*"))
+
+
+def test_snapshot_restores_site_after_interruption(tmp_path, monkeypatch):
+    import build_pages as pages
+    out = tmp_path / "snapshot"
+    out.mkdir()
+    (out / ".nojekyll").touch()
+    (out / "version").write_text("old")
+    original = Path.rename
+
+    def rename(source, target):
+        if source.name == "new":
+            raise KeyboardInterrupt()
+        return original(source, target)
+
+    monkeypatch.setattr(pages, "_assemble_pages", _sample_build)
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(KeyboardInterrupt):
+        build_pages(out, tmp_path / "flights")
+    assert (out / "version").read_text() == "old"
+    assert not list(tmp_path.glob(".aeropattern-*"))
+
+
+def test_snapshot_does_not_retry_unrelated_errors(tmp_path, monkeypatch):
+    import build_pages as pages
+    pauses = []
+    monkeypatch.setattr(pages, "sleep", pauses.append)
+    with pytest.raises(FileNotFoundError):
+        pages._rename_snapshot(tmp_path / "missing", tmp_path / "output")
+    assert not pauses
+
+
 def test_public_data_and_cache_boundaries(tmp_path):
     day = datetime.now(BJT).date().isoformat()
     flights = tmp_path / "archive"

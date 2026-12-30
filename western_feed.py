@@ -365,6 +365,47 @@ def pair_pool(source, index, airports, today):
     return core
 
 
+def _active_pairs(source, pairs, directory, day, airports):
+    """Promote proven western sectors. Keep room for previously unseen routes."""
+    if source not in ("airline_3u", "airline_cz"):
+        return pairs
+    carrier = source[-2:].upper()
+    core = set(PRIORITY[source].split())
+    # The target day and later results must never leak into the ranking.
+    days = defaultdict(set)
+    frequencies = Counter()
+    for gap in range(1, 8):
+        prior = str(day - timedelta(days=gap))
+        try:
+            _, arrivals = history.read_day(directory.parent / "movements", prior)
+        except (ValueError, OSError):
+            continue
+        for fn, a, b, *_ in history.unambiguous(arrivals):
+            if (fn[:2] != carrier or {a, b} - WEST or {a, b} - airports
+                    or a + b in core or (carrier == "CZ" and not {a, b} & XINJIANG)):
+                continue
+            days[a+b].add(gap)
+            frequencies[a+b] += 1
+    region = XINJIANG if carrier == "CZ" else PLATEAU
+    ranked = sorted((q for q, seen in days.items() if len(seen) >= 2 or 7 in seen),
+                    key=lambda q: (-len(days[q]), 7 not in days[q],
+                                   not {q[:3], q[3:]} & region, -frequencies[q], min(days[q]), q))
+    # One matching weekday is a lead for less frequent regional services.
+    # Retain at least one rotating slot for each promoted search.
+    limit = 36 if carrier == "3U" else 10
+    priority = ranked[:limit]
+    if not priority:
+        return pairs
+    promote = set(priority)
+    spare = iter(q for q in pairs if q not in core and q not in promote)
+    active = [q for q in pairs if q in core]
+    for q in priority:
+        active.append(q)
+        other = next(spare, None)
+        if other:
+            active.append(other)
+    return active + list(spare)
+
 def tv_numbers(rows, index):
     # The public Tibet feed normally lacks a tail or type. Start with
     # time-stamped radar hits, including pending multi-stop sightings.
@@ -594,7 +635,10 @@ def plan(source, today, directory, index, airports):
             jobs.extend([fn, 1] for fn in spare[start:] + spare[:start] if fn not in covered)
         return jobs[:144]
     pairs = pair_pool(source, index, airports, today)
-    jobs = [[p, 1] for p in pairs] if 1 in days else []
+    # Preserve the original historical rotation even when today's live
+    # pair order changes. The same daily caps and lookback slots apply.
+    active = _active_pairs(source, pairs, directory, today - timedelta(days=1), airports) if 1 in days else ()
+    jobs = [[p, 1] for p in active]
     # Reserve dated airport searches even where there was no radar contact.
     history = []
     for i in range(min(36, len(pairs))):

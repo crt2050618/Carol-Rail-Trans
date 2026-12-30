@@ -818,6 +818,91 @@ def track_arrivals(now, previous, directory, batch, airports, aircraft, retentio
     return state
 
 
+def _actual_window(row):
+    """Only use an airline's own, dated aircraft and both actual clocks."""
+    if (row.get("source") not in {"airline_3u", "airline_tv", "airline_cz", "airline_hna"}
+            or row.get("status") != "landed" or row.get("registration_source")
+            or row.get("radar_captured_at") or row.get("split_registration")
+            or not all(row.get(k) for k in ("flight_date", "origin", "destination",
+                                            "registration", "icao_hex", "actual_aircraft", "callsign"))
+            or row.get("callsign") != flight_no_to_callsign(row["flight_no"])
+            or row.get("actual_aircraft") not in AIRCRAFT_TYPES):
+        return None
+    day = row["flight_date"]
+    try:
+        dep, arr = row["dep_time_actual"], row["arr_time_actual"]
+        if not CLOCK.fullmatch(dep) or not CLOCK.fullmatch(arr):
+            return None
+        start, end = row.get("dep_date_actual"), row.get("arr_date_actual")
+        if row["source"] == "airline_hna" and not start and not end:
+            # Older HNA records give only clocks. Skip midnight ambiguity.
+            sched = row["dep_time_sched"]
+            if not CLOCK.fullmatch(sched):
+                return None
+            if datetime.fromisoformat(day + "T" + dep) < datetime.fromisoformat(day + "T" + sched) - timedelta(hours=2):
+                return None
+            start = end = day
+        if start != day or end != day:
+            return None
+        takeoff = datetime.fromisoformat(day + "T" + dep).replace(tzinfo=BJT)
+        landing = datetime.fromisoformat(day + "T" + arr).replace(tzinfo=BJT)
+    except (TypeError, KeyError, ValueError):
+        return None
+    if timedelta(minutes=10) <= landing - takeoff <= timedelta(hours=10):
+        return takeoff, landing
+
+
+def _overlap(row, authorities):
+    if (row.get("source") not in RADAR or row.get("status") not in (None, "", "observed")
+            or row.get("capture_method") or row.get("prior_observations")
+            or not row.get("origin") or not row.get("destination")):
+        return None
+    try:
+        instant = datetime.fromisoformat(row["captured_at"])
+        if not instant.tzinfo or instant.astimezone(BJT).date().isoformat() != row["flight_date"]:
+            return None
+        times = [instant]
+        for t, source in row.get("radar_times") or ():
+            if source not in RADAR or type(t) is not int:
+                return None
+            times.append(datetime.fromtimestamp(t, BJT))
+    except (ValueError, KeyError, TypeError, OverflowError, OSError):
+        return None
+    hits = []
+    for leg, (start, end) in authorities:
+        if {row["origin"], row["destination"]} & {leg["origin"], leg["destination"]}:
+            return None  # an adjacent or through leg is not a disjoint stale label
+        if any(start <= point <= end for point in times):
+            if not all(start + timedelta(minutes=2) <= point <= end - timedelta(minutes=2)
+                       for point in times):
+                return None
+            if any(row.get(k) != leg[k] for k in ("callsign", "registration", "icao_hex", "actual_aircraft")):
+                return None
+            hits.append(leg)
+    if len(hits) == 1:
+        return hits[0]
+
+
+def isolate_stale_routes(rows):
+    """Retain each raw fix. Only disprove its route during a different confirmed flight."""
+    from backend.flight_legs import remember
+
+    by_flight = defaultdict(list)
+    for row in rows:
+        if window := _actual_window(row):
+            by_flight[row["flight_date"], row["flight_no"]].append((row, window))
+    if not by_flight:
+        return rows
+    result = list(rows)
+    for i, row in enumerate(rows):
+        options = by_flight.get((row.get("flight_date"), row["flight_no"]))
+        if options and (leg := _overlap(row, options)):
+            result[i] = remember(dict(row, status=PENDING, route_review="airline_overlap",
+                                      confirmed_origin=leg["origin"],
+                                      confirmed_destination=leg["destination"]), row)
+    return result
+
+
 def reconcile(now, directory, current, index, batch, retention=30):
     """Update only affected days. Never synthesize a missing historical snapshot."""
     from backend.flight_legs import mark_unresolved, apply_evidence, EVIDENCE
@@ -846,6 +931,7 @@ def reconcile(now, directory, current, index, batch, retention=30):
             observations.extend(ctu)
             stats["airport_ctu"]["matched"] = len(ctu)
         updated = apply_evidence(mark_unresolved(rows, index), observations)
+        updated = isolate_stale_routes(updated)
         if rows == updated:
             continue
         for i, row in enumerate(updated):

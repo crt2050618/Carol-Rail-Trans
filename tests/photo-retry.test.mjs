@@ -13,9 +13,9 @@ function app(fetch) {
   const document = {currentScript:{src:"https://example.org/js/library.js"}, createElement:element};
   const context = {document, window:{}, fetch, AbortSignal, URL, URLSearchParams};
   vm.runInNewContext(code, context);
-  return async reg => {
+  return async (reg, model = "") => {
     const box = element("aside");
-    await context.window.AeroLibrary.mountPhoto(box, reg);
+    await context.window.AeroLibrary.mountPhoto(box, reg, "", "registration", model);
     await new Promise(resolve => setImmediate(resolve));
     return box.children[0];
   };
@@ -62,4 +62,39 @@ test("no endless reload or substitute aircraft on a failing network", async () =
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(photo.children.length, 1);
   assert.equal(photo.children[0].href, "https://www.jetphotos.com/registration/N241BA");
+});
+
+test("a reused registration needs a matching type across all three photo services", async () => {
+  const mount = app(async url => {
+    if (url.startsWith("/api/")) return Response.json({photos:[{
+      link:"https://www.planespotters.net/photo/1/n495sa-boeing-737-45d-f",
+      thumbnail:{src:"https://t.plnspttrs.net/older.jpg"}}]});
+    if (url.includes("adsbdb.com")) return Response.json({response:{aircraft:{
+      registration:"N495SA", icao_type:"B734", url_photo:"https://image.airport-data.com/aircraft/991.jpg"}}});
+    return Response.json({});
+  });
+  for (const code of ["C208", ""]) {
+    const link = (await mount("N495SA", code)).children[0];
+    assert.equal(link.href, "https://www.jetphotos.com/aircraft/manufacturer/Cessna/serial/208B5942");
+    assert.match(link.title, /208B5942/);
+  }
+});
+
+test("keep looking for the correct commuter even if a different type is listed first", async () => {
+  const photo = slug => ({link:"https://www.planespotters.net/photo/1/n495sa-" + slug,
+    photographer:"Spotter", thumbnail:{src:"https://t.plnspttrs.net/" + slug + ".jpg"}});
+  const mount = app(async () => Response.json({
+    photos:[photo("operator-only"), photo("boeing-737"), photo("cessna-208b-grand-caravan-ex")]}));
+  const image = (await mount("N495SA", "C208")).children[0].children[0];
+  assert.match(image.src, /cessna-208b-grand-caravan-ex/);
+  assert.equal(image.alt, "N495SA 注册号照片");
+});
+
+test("use an exact external photo only for its verified aircraft family", async () => {
+  const mount = app(async () => Response.json({}));
+  const exact = (await mount("N124GP", "B190")).children[0];
+  assert.equal(exact.href, "https://www.jetphotos.com/photo/9742623");
+  assert.match(exact.title, /JC/);
+  const fallback = (await mount("N124GP", "C208")).children[0];
+  assert.equal(fallback.href, "https://www.jetphotos.com/registration/N124GP");
 });

@@ -197,12 +197,36 @@ window.AeroLibrary = (() => {
     } catch { /* malformed metadata */ }
     return null;
   }
-  function matchedPhoto(photos, reg, tried = new Set()) {
+  // A registration can be reissued to a different airframe. Check the
+  // selected flight's model, not just the text before the first dash.
+  const commuterNames = {
+    C208: /\b(?:C?208B?|(?:GRAND[- _])?CARAVAN)\b/i,
+    B190: /\b(?:B190|1900[CD]?)\b/i,
+    C402: /\bC?40[12][ABC]?\b/i,
+    PC12: /\bPC[- _]?12\b/i,
+    DHC6: /\b(?:DHC[- _]?6|TWIN[- _]OTTER)\b/i,
+  };
+  function photoCompatible(reg, code, name, reported) {
+    // N495SA also appears on photos of a former 737. The current C208
+    // needs positive evidence even when its flight data is still loading.
+    const reused = reg === "N495SA";
+    const model = reused && (!code || code === "UNKNOWN") ? "C208" : code;
+    if (reused && model !== "C208") return reported ? reported === model : /\b(?:B734|737)\b/i.test(name);
+    const pattern = Object.prototype.hasOwnProperty.call(commuterNames, model) && commuterNames[model];
+    if (!pattern) return true;
+    if (reported) return String(reported).toUpperCase() === model;
+    const label = String(name || "").replace(/_/g, " ");
+    if (pattern.test(label)) return true;
+    if (reused || Object.values(commuterNames).some(other => other.test(label))) return false;
+    return !/\b(?:BOEING|AIRBUS|EMBRAER|B?7[0-9]7|A3[0-9]{2})\b/i.test(label);
+  }
+  function matchedPhoto(photos, reg, tried = new Set(), model = "") {
     if (!validReg(reg) || !Array.isArray(photos)) return null;
     for (const photo of photos) {
       const url = trustedUrl(photo?.link, ["www.planespotters.net"]);
       const slug = url?.pathname.match(/^\/photo\/\d+\/([^/]+)$/)?.[1]?.toUpperCase() || "";
       if (!(slug.startsWith(reg + "-") || slug.startsWith(compact(reg) + "-"))) continue;
+      if (!photoCompatible(reg, model, slug)) continue;
       for (const item of [photo.thumbnail_large, photo.thumbnail]) {
         const src = trustedUrl(item?.src, ["t.plnspttrs.net"])?.href;
         if (src && !tried.has(src)) return {photo, src};
@@ -210,7 +234,7 @@ window.AeroLibrary = (() => {
     }
     return null;
   }
-  function commonsPhoto(pages, reg) {
+  function commonsPhoto(pages, reg, model = "") {
     // Only files from the exact registration category with the same identifier
     // in the filename. A text search for B-1885 also returns people born in 1885.
     if (!validReg(reg) || !Array.isArray(pages)) return null;
@@ -219,6 +243,7 @@ window.AeroLibrary = (() => {
       const info = page?.imageinfo?.[0], meta = info?.extmetadata;
       if (page?.ns !== 6 || !meta || meta.Restrictions?.value || meta.Attribution?.value ||
           !/^File:.+\.jpe?g$/i.test(page.title) || !token.test(page.title.slice(5))) continue;
+      if (!photoCompatible(reg, model, page.title)) continue;
       const link = trustedUrl(info.descriptionurl, ["commons.wikimedia.org"]);
       const src = trustedUrl(info.thumburl, ["thumb.wikimedia.org", "upload.wikimedia.org"]);
       if (!link || !src || !src.pathname.startsWith("/wikipedia/commons/thumb/") ||
@@ -303,7 +328,7 @@ window.AeroLibrary = (() => {
     try {
       const result = await photoLookup(key, url.href);
       if (!box.isConnected) return;
-      const photo = commonsPhoto(result?.query?.pages, reg);
+      const photo = commonsPhoto(result?.query?.pages, reg, box.dataset.aircraft);
       if (!photo) return fallback();
       displayPhoto(box, photo.src, photo.link, "© " + photo.author + " / Commons", fallback, photo);
     } catch {
@@ -314,14 +339,22 @@ window.AeroLibrary = (() => {
   // Links only. Never mirror third-party photos or substitute a similar aircraft.
   const referencePhotos = new Map([
     ["D2-TFE", [12023247, "Rohan Paliwal"]],
+    ["N124GP", [9742623, "JC", "B190"]],
   ]);
   function photoFallback(box, reg) {
     if (!box.isConnected) return;
+    const model = box.dataset.aircraft;
     const ref = referencePhotos.get(reg);
-    const href = ref ? jp(ref[0]) : "https://www.jetphotos.com/registration/" + encodeURIComponent(reg);
-    const title = ref ? reg + " 实拍 · JetPhotos ↗" : "在 JetPhotos 查看 " + reg + " ↗";
+    const exact = ref && (!model || !ref[2] || model === ref[2]);
+    const serial = reg === "N495SA" && (!model || model === "C208");
+    let href = "https://www.jetphotos.com/registration/" + encodeURIComponent(reg);
+    if (exact) href = jp(ref[0]);
+    if (serial) href = "https://www.jetphotos.com/aircraft/manufacturer/Cessna/serial/208B5942";
+    const title = exact ? reg + " 实拍 · JetPhotos ↗" :
+      serial ? reg + " · 按序列号查照片 ↗" : "在 JetPhotos 查看 " + reg + " ↗";
     const a = link(title, href);
-    if (ref) a.title = "© " + ref[1] + " / JetPhotos";
+    if (exact) a.title = "© " + ref[1] + " / JetPhotos";
+    if (serial) a.title = "Cessna 208B · 208B5942 · JetPhotos";
     box.replaceChildren(a);
     if (!box.dataset.endpoint || box.dataset.retried) return;
     // One explicit retry after a transient failure. Never re-query a
@@ -346,6 +379,7 @@ window.AeroLibrary = (() => {
       if (!box.isConnected) return;
       const aircraft = data?.response?.aircraft;
       if (!aircraft || compact(aircraft.registration) !== compact(reg)) return commons();
+      if (!photoCompatible(reg, box.dataset.aircraft, aircraft.type, aircraft.icao_type)) return commons();
       const src = trustedUrl(aircraft.url_photo, ["image.airport-data.com"]);
       if (!src || !/^\/aircraft\/\d+\.jpg$/.test(src.pathname)) return commons();
       displayPhoto(box, src.href, src.href, "机号参考 · Airport-Data.com / ADSBdb", commons);
@@ -362,7 +396,7 @@ window.AeroLibrary = (() => {
       const tried = new Set();
       const next = () => {
         if (!box.isConnected) return;
-        const matched = tried.size < 3 && matchedPhoto(result?.photos, reg, tried);
+        const matched = tried.size < 3 && matchedPhoto(result?.photos, reg, tried, box.dataset.aircraft);
         if (!matched) return alternatePhoto(box);
         const {photo, src} = matched;
         tried.add(src);
@@ -412,12 +446,13 @@ window.AeroLibrary = (() => {
   // Keep one visible photo per lookup. Historical flights and the aircraft
   // tab share the same short-lived metadata cache, including regional types.
   const photoObservers = new Map();
-  function mountPhoto(box, raw, base = "", slot = "registration") {
+  function mountPhoto(box, raw, base = "", slot = "registration", model = "") {
     photoObservers.get(slot)?.disconnect();
     const reg = registration(raw);
     if (!box || !validReg(reg)) return;
     const photo = el("div", "lib-photo today-photo", "加载实拍…");
     photo.dataset.reg = reg;
+    if (model) photo.dataset.aircraft = model;
     photo.dataset.endpoint = base + "/api/aircraft/" + encodeURIComponent(reg) + "/photo";
     box.append(photo);
     if (typeof IntersectionObserver === "undefined") return showPhoto(photo);
@@ -459,7 +494,7 @@ window.AeroLibrary = (() => {
     details.append(jump, aircraft);
     if (code) details.append(el("small", "today-type", [aircraftRef[code]?.series, code].filter(Boolean).join(" · ")));
     details.append(el("small", "", "同机照片，拍摄日期可能不同"));
-    return mountPhoto(box, reg, base, "flight");
+    return mountPhoto(box, reg, base, "flight", code);
   }
 
   const states = {
@@ -494,6 +529,7 @@ window.AeroLibrary = (() => {
     } else {
       photo.textContent = reg;
       photo.dataset.reg = reg;
+      photo.dataset.aircraft = model;
       if (observer) observer.observe(photo);
       else photo.append(button("加载照片", () => showPhoto(photo)));
     }

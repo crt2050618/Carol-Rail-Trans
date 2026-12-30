@@ -980,7 +980,8 @@
         }
       </div>
     `;
-    if (fl || rows.length) AeroLibrary.mountPhoto(area.querySelector(".reg-identity"), reg, state.authApiBase);
+    if (fl || rows.length) AeroLibrary.mountPhoto(area.querySelector(".reg-identity"), reg, state.authApiBase, "registration",
+      rows[0]?.actual_aircraft || acCode);
     AeroLibrary.addFlightLogos(area, rows, state.bundle.airline_icao);
     area.querySelectorAll("[data-jump-fn]").forEach((b) =>
       b.addEventListener("click", () => {

@@ -19,6 +19,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$action = New-ScheduledTaskAction -Execute $pyw -Argument ('\"' + $script + '\" scheduled_task') -WorkingDirectory $workDir; " ^
   "$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1); " ^
   "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew; " ^
+  "$settings.Priority=6;" ^
   "Register-ScheduledTask -TaskName 'AeroPattern_AutoCollect' -Action $action -Trigger $trigger -Settings $settings -Description 'AeroPattern hourly real ADS-B collector (0 MB idle RAM)' -Force | Out-Null"
 
 if errorlevel 1 (

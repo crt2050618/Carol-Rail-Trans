@@ -7,6 +7,7 @@ powershell.exe -NoProfile -Command ^
  "$login=New-ScheduledTaskTrigger -AtLogOn -User $user;" ^
  "$timer=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10) -RepetitionInterval (New-TimeSpan -Minutes 10);" ^
  "$settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 9);" ^
+ "$settings.Priority=6;" ^
  "Register-ScheduledTask -TaskName 'AeroPattern_AutoSync' -Action $action -Trigger @($login,$timer) -Settings $settings -User $user -RunLevel Limited -Force | Out-Null;" ^
  "Start-ScheduledTask -TaskName 'AeroPattern_AutoSync'"
 if errorlevel 1 exit /b 1
