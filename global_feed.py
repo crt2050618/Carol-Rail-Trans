@@ -15,7 +15,7 @@ from backend.aviation_ref import (
     flight_identity, flight_no_to_callsign, matching_airframe,
     get_airline_info, normalize_aircraft_code, normalize_flight_no, normalize_registration,
 )
-from backend.flight_legs import distance
+from backend.flight_legs import RADAR, distance
 from backend.services.collector import is_china_related
 
 # Exclude known parcel/cargo operators and unidentifiable or non-airline calls.
@@ -123,6 +123,35 @@ def verified_fallback(ac, route, positions):
     return route
 
 
+def unpadded_route(cs, index, model):
+    """A candidate only. Require the actual aircraft and geometry at both callers.
+
+    Keep VRS lookup exact for non-positional consumers, in particular the
+    radar buffer. Never remove a technical suffix or bypass an explicit conflict.
+    """
+    match = re.fullmatch(r"([A-Z]{3})0([0-9]{1,3})", cs)
+    if (not match or not operator(cs) or freighter(cs, model)
+            or index.itinerary(cs) is not None):
+        return None
+    prefix, num = match[1], match[2].lstrip("0")
+    if not num or flight_no_to_callsign(flight_identity(cs)) != prefix + num:
+        return None
+    route = index.itinerary(prefix + num)
+    if (not route or len(route) != 2 or route[0] == route[1]
+            or any(len(code) != 3 or code not in index.positions for code in route)):
+        return None
+    for width in range(len(num) + 1, 5):
+        other = index.itinerary(prefix + num.zfill(width))
+        if other is not None and other != route:
+            return None
+    km = distance(index.positions[route[0]], index.positions[route[1]])
+    # Some old registry labels put turboprops on transpacific flights.
+    if (model in REGIONAL_TYPES and km > 4000
+            or model in {"AT46", "AT72", "AT75", "AT76", "DH8A", "DH8B", "DH8C", "DH8D"} and km > 2200):
+        return None
+    return route
+
+
 def candidate(ac, index, mainland, aircraft, now):
     cs = ac.get("callsign") or ""
     reg = normalize_registration(ac.get("registration"))
@@ -131,7 +160,7 @@ def candidate(ac, index, mainland, aircraft, now):
     if (ac.get("source") != "adsb_lol" or model not in AIRCRAFT_TYPES
             or not re.fullmatch("[0-9A-F]{6}", hx) or hx in ("000000", "FFFFFF")
             or not re.fullmatch(r"[A-Z0-9]{1,4}-?[A-Z0-9]{2,6}", reg)
-            or reg in ("UNKNOWN", "NONE", "NULL", "NIL") or is_china_related(cs, reg, icao_hex=hx)):
+            or reg in ("UNKNOWN", "NONE", "NULL", "NIL")):
         return None
     stamp = ac.get("snapshot_time")
     if not _number(stamp) or abs(stamp-now.timestamp()) > 180:
@@ -141,13 +170,20 @@ def candidate(ac, index, mainland, aircraft, now):
         return None
     airline = operator(cs)
     route = index.lookup(cs)
-    if (not airline or freighter(cs, model) or not route or mainland.intersection(route)
+    padded = not route
+    hit = aircraft.get(hx)
+    if padded:
+        route = unpadded_route(cs, index, model)
+        if not route or set(route) <= mainland or not matching_airframe(hit, reg, hx, model):
+            return None
+    elif is_china_related(cs, reg, icao_hex=hx) or mainland.intersection(route):
+        return None
+    if (not airline or freighter(cs, model)
             or not all(re.fullmatch("[A-Z]{3}", code) and code in index.positions for code in route)):
         return None
     a, b = route
     if a == b or not on_route(ac, index.positions[a], index.positions[b]):
         return None
-    hit = aircraft.get(hx)
     if model in COMMUTER and hit != (reg, model):
         return None
     if hit:
@@ -159,7 +195,7 @@ def candidate(ac, index, mainland, aircraft, now):
             variant = normalize_aircraft_code(known_model)
             if variant not in (model, "UNKNOWN") and not matching_airframe((known_reg, variant), reg, hx, model):
                 return None
-    extra = {}
+    extra = {"route_evidence": "padded_callsign"} if padded else {}
     correction = airframe_correction(reg, hx, model, observed.date().isoformat())
     if correction:
         extra.update(model_source="airframe_reference", reported_aircraft=model, model_url=correction[1])
@@ -175,9 +211,16 @@ def candidate(ac, index, mainland, aircraft, now):
                 captured_at=observed.isoformat(timespec="seconds"), **extra)
 
 
+def observation_call(cs):
+    """Use numeric padding equivalence only to reject a duplicate observation."""
+    match = re.fullmatch(r"([A-Z]{3})0([0-9]{1,3})", cs or "")
+    return match[1] + str(int(match[2])) if match else cs
+
+
 def continuing(row, old, index, now):
     """Do not count one overnight crossing twice just because BJT rolled over."""
-    if not old or any(row[k] != old.get(k) for k in ("registration", "callsign", "origin", "destination")):
+    if (not old or observation_call(row["callsign"]) != observation_call(old.get("callsign"))
+            or any(row[k] != old.get(k) for k in ("registration", "origin", "destination"))):
         return False
     try:
         age = (now - datetime.fromisoformat(old["captured_at"])).total_seconds()/3600
@@ -192,9 +235,14 @@ def supplement(planes, rows, yesterday, index, mainland, aircraft, now):
     stats = dict(checked=len(planes), matched=0, added=0, regional=0, overnight=0)
     if not mainland or not planes or not index.positions or not aircraft:
         return [], stats
-    seen = {flight_identity(r["flight_no"]) for r in rows}
-    calls = {r.get("callsign") for r in rows}
-    previous = {r["callsign"]: r for r in yesterday if r.get("capture_method") == "global"}
+    seen = {}
+    for row in rows:
+        seen.setdefault(flight_identity(row["flight_no"]), []).append(row)
+    calls = Counter(r.get("callsign") for r in rows)
+    previous = {}
+    for old in yesterday:
+        if old.get("capture_method") == "global" or old.get("route_evidence") == "padded_callsign":
+            previous.setdefault(observation_call(old.get("callsign")), []).append(old)
     counts = Counter(p.get("callsign") for p in planes)
     transponders = Counter(p.get("hex") for p in planes)
     registrations = Counter(p.get("registration") for p in planes)
@@ -217,8 +265,16 @@ def supplement(planes, rows, yesterday, index, mainland, aircraft, now):
             continue
         stats["matched"] += 1
         if fn in seen or r["callsign"] in calls:
-            continue
-        if continuing(r, previous.get(r["callsign"]), index, now):
+            # The mainland pass can also see this aircraft, but without a
+            # route. Keep that raw hit. Allow only its exact dated identity.
+            if (r.get("route_evidence") != "padded_callsign" or not seen.get(fn)
+                    or calls[r["callsign"]] != len(seen[fn])
+                    or any(old.get("source") not in RADAR or old.get("origin") or old.get("destination")
+                           or any(old.get(k) != r[k] for k in
+                                  ("flight_date", "callsign", "registration", "icao_hex", "actual_aircraft"))
+                           for old in seen[fn])):
+                continue
+        if any(continuing(r, old, index, now) for old in previous.get(observation_call(r["callsign"]), ())):
             stats["overnight"] += 1
             continue
         result.append(r)

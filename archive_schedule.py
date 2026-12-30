@@ -1,7 +1,7 @@
 """Decide whether the normal daily archive or a bounded replay is due (stdlib)."""
 from datetime import date, timedelta
 
-VERSION = 8
+VERSION = 9
 WINDOW = 10
 
 

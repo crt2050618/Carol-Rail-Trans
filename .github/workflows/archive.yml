@@ -29,8 +29,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: data/vrs_cache/archive
-          key: archive-v8-${{ hashFiles('cloud_data/coverage.json') }}
-          restore-keys: archive-v8-
+          key: archive-v9-${{ hashFiles('cloud_data/coverage.json') }}
+          restore-keys: archive-v9-
       - run: pip install --quiet httpx
       - run: python -u archive_collect.py
       - name: Publish only daily results

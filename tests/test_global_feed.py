@@ -53,6 +53,47 @@ def test_airborne_only_and_idempotent(index):
     assert match(index, yesterday=[dict(other, origin="CCC")])[0]
 
 
+def test_zero_padding_is_only_a_live_lead_and_never_a_route_lookup(index):
+    index.routes = {"PDT123": ("AAA", "BBB")}
+    assert index.lookup("PDT0123") is None
+    rows, _ = match(index)
+    row, = rows
+    assert (row["flight_no"], row["callsign"], row["route_evidence"]) == ("PT123", "PDT0123", "padded_callsign")
+    assert index.lookup("PDT0123") is None
+    assert not match(index, tar={})[0]
+    assert not match(index, planes=[dict(FIX, track=270.)])[0]
+    assert not match(index, planes=[dict(FIX, seen_pos=91)])[0]
+    assert not match(index, planes=[dict(FIX, callsign="PDT0123A")])[0]
+    assert not match(index, mainland={"AAA", "BBB"})[0]
+    assert not match(index, yesterday=[dict(row, captured_at=(NOW-timedelta(hours=1)).isoformat())])[0]
+    unknown = dict(row, flight_no="PT0123", origin="", destination="", status="route_pending")
+    assert match(index, today=[unknown])[0] == rows
+    assert not match(index, today=[unknown, dict(unknown, flight_no="PT555")])[0]
+    prior = dict(row, callsign="PDT123", captured_at=(NOW-timedelta(hours=1)).isoformat())
+    assert not match(index, yesterday=[prior, dict(row, registration="N11111")])[0]
+    assert g.observation_call("PDT0123A") != g.observation_call("PDT123A")
+    for change in (dict(origin="AAA"), dict(registration="N99999"), dict(source="manual_import"),
+                   dict(flight_date="2026-12-27"), dict(icao_hex="000000")):
+        assert not match(index, today=[dict(unknown, **change)])[0]
+    assert unknown["origin"] == ""
+
+
+def test_zero_padding_refuses_ambiguous_or_impossible_aircraft(index):
+    index.routes = {"PDT1": ("AAA", "BBB"), "PDT001": ("BBB", "AAA")}
+    assert not g.unpadded_route("PDT01", index, "E145")
+    index.routes["PDT001"] = ()
+    assert not g.unpadded_route("PDT01", index, "E145")
+    index.routes["PDT001"] = ("AAA", "CCC", "BBB")
+    assert not g.unpadded_route("PDT01", index, "E145")
+    index.routes.pop("PDT001")
+    assert g.unpadded_route("PDT01", index, "E145") == ("AAA", "BBB")
+    index.positions["BBB"] = (0., 100., 50.)
+    assert not g.unpadded_route("PDT01", index, "AT76")
+    assert not g.unpadded_route("PDT01", index, "DH8C")
+    assert not g.unpadded_route("PDT01", index, "E145")
+    assert g.unpadded_route("PDT01", index, "B789") == ("AAA", "BBB")
+
+
 def test_reissued_airframe_is_checked_before_speed_filter(index):
     index.routes["ACA439"] = ("AAA", "BBB")
     plane = dict(FIX, hex="C01407", callsign="ACA439", registration="C-FHPE",

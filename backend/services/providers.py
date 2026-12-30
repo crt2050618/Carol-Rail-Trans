@@ -68,6 +68,8 @@ def _known_through(callsign):
 def _airport_index(path, modified):
     """Share the on-disk coordinates with interactive lookups, with no extra network call."""
     import csv
+    from backend.airport_reference import airport_position
+
     aliases, positions = {}, {}
     with path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
         for row in csv.DictReader(stream):
@@ -77,8 +79,8 @@ def _airport_index(path, modified):
                 aliases[ic] = ia
             if ic or ia:
                 try:
-                    positions[ia or ic] = (float(row["Latitude"]), float(row["Longitude"]),
-                                           float(row["AltitudeFeet"]))
+                    positions[ia or ic] = airport_position(
+                        ic, ia, float(row["Latitude"]), float(row["Longitude"]), float(row["AltitudeFeet"]))
                 except (KeyError, TypeError, ValueError):
                     continue
     return aliases, positions

@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Numeric callsign padding and airport reference checks (archive v9)
+
+- Applied 68 verified coordinate and 23 elevation fixes at read time. Require exact ICAO, IATA and old tuple. For example ZWRQ RQA had reversed axes, ZBEN EJN duplicated the latitude, FNBJ NBJ had the wrong sign. The old VRS file stays intact. Cross-checked against [OurAirports](https://ourairports.com/data/) plus runway positions or an independent reference. Lhasa elevation checked against [CAAC](https://www.caac.gov.cn/ZTZL/RDZT/XJSYY/201511/P020151126413569651867.pdf).
+- For a zero-padded numeric call missing from the exact index, require an unambiguous direct path, reversible operator identity, registry match, plausible range and a current directional fix or two dated named trace fixes. Preserve the transmitted call. Exclude domestic-only aliases, conflicting and multi-stop paths. Check both spellings for midnight continuity. Keep the shared non-positional VRS lookups exact. No added requests. The normal replay queue rechecks the rolling ten days.
+- 1,222 real traces replayed locally against the same baseline. The coordinate changes retained all 2,950 candidate legs. Padding added 32 candidates, 26 eligible new typed legs against the local Dec 28–30 snapshots at 8d67af9, zero lost, second application identical. These figures are offline checks only. No snapshot imported from the sample.
+- 342 pytest and 34 Node tests passed. Stdlib build passed for 11 days.
+
 ## 2026-12-30 — Dated stopover queues under the existing per-host limits
 
 - The western airport pair pool alone can exceed a daily queue. Keep core and rotating radar-dark airport searches, interleave time-stamped stopovers before their dates expire and preserve order through truncation. A repeat of yesterday's number may be skipped only if each directed leg has an unambiguous actual arrival. HNA prioritizes a missing direction over a fully typed radar day. Existing cursors run to completion and the next Beijing service day builds the new queue. No change to data acceptance or request limits.

@@ -29,6 +29,25 @@ def hits(points, ref=None, domestic=True, wrong=False):
     return list(regional.trace_rows(data,r,airports,{hx:(reg,"E145" if wrong else "CRJ9")}))
 
 
+def test_padded_callsigns_require_two_matching_fixes_and_never_collapse_a_stop():
+    points = [fix(60, .9, cs="PDT0300"), fix(165, 1.05, cs="PDT0300")]
+    ref = index()
+    row, = hits(points, ref, domestic=False)
+    assert (row["flight_no"], row["callsign"], row["route_evidence"]) == ("PT300", "PDT0300", "padded_callsign")
+    adjacent = dict(row, callsign="PDT300", captured_at=(AT - timedelta(hours=4)).isoformat())
+    assert not regional.append_verified([], [row], DAY, [adjacent])
+    conflict = dict(row, flight_no="PT555")
+    assert regional.append_verified([conflict], [row], DAY) == [conflict]
+    assert not hits(points[:1], ref, domestic=False)
+    assert not hits(points, ref, domestic=False, wrong=True)
+    assert not hits(points, ref, domestic=True)
+    ref.routes["PDT300"] = ("BAV", "TNA", "XIL")
+    assert not hits(points, ref, domestic=False)
+    ref.routes["PDT300"] = ("BAV", "XIL")
+    ref.routes["PDT0300"] = ()
+    assert not hits(points, ref, domestic=False)
+
+
 def test_distinct_segment_only_and_evidence_per_leg():
     first = [fix(60,.9),fix(165,1.05)]
     second = [fix(4200,2,.9,0),fix(4305,2,1.05,0)]

@@ -9,7 +9,7 @@ from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_corre
                                   matching_airframe, normalize_aircraft_code, normalize_registration)
 from backend.flight_legs import PENDING, RADAR, apply_evidence, distance
 from backend.services.collector import is_china_related
-from global_feed import fits_leg, freighter, operator, plausible_model
+from global_feed import fits_leg, freighter, observation_call, operator, plausible_model, unpadded_route
 from radar_buffer import BJT
 
 METHODS = ("archive_segment", "archive_regional", "archive_global", "archive_international")
@@ -83,6 +83,7 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
             model = correction[0]
     domestic = is_china_related("", reg, icao_hex=hx)
     routes, found = {}, {}
+    padded = set()
 
     def record(cs, pair, first, ts, prev_pos, position, path, terminal=False):
         if freighter(cs, model):
@@ -108,6 +109,8 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
             row["archive_path"] = list(path)
         if terminal:
             row["route_evidence"] = "observed_terminals"
+        elif cs in padded:
+            row["route_evidence"] = "padded_callsign"
         found.setdefault(cs, {}).setdefault(pair, (row, first, ts, prev_pos, position))
 
     anchor = None
@@ -127,6 +130,11 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
         cs = (detail.get("flight") or "").strip().upper()
         if cs not in routes:
             routes[cs] = itinerary(cs, index, airports, domestic)
+            if not routes[cs]:
+                alternate = unpadded_route(cs, index, model)
+                if alternate and not set(alternate) <= airports:
+                    routes[cs] = alternate
+                    padded.add(cs)
         path = routes[cs]
         if not path or (len(path) == 2 and cs in found):
             anchor = None
@@ -158,6 +166,10 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
         record(cs, pair, first, ts, prev_pos, position, path)
     if terminals:
         for cs, a, b, start, end in verified_segments(data.get("trace", []), index, terminals, model):
+            if cs in padded:
+                # Full terminal evidence wins, including an unlisted diversion.
+                found.pop(cs, None)
+                padded.remove(cs)
             if (a, b) in found.get(cs, {}):
                 continue
             record(cs, (a, b), data["timestamp"] + start, data["timestamp"] + end,
@@ -219,10 +231,14 @@ def append_verified(rows, events, day, adjacent=()):
     existing = defaultdict(list)
     for (number, _), r in occupied.items():
         existing[number].append(r)
+    calls = defaultdict(set)
+    for r in rows:
+        if r.get("callsign"):
+            calls[r["callsign"]].add(flight_identity(r["flight_no"]))
     neighbors = defaultdict(list)
     for r in adjacent:
         if r.get("registration") and r.get("captured_at"):
-            neighbors[(r.get("callsign"), r["registration"])].append(r)
+            neighbors[(observation_call(r.get("callsign")), r["registration"])].append(r)
     accepted, ambiguous = {}, set()
     overseas = {}
     for row in events:
@@ -233,6 +249,8 @@ def append_verified(rows, events, day, adjacent=()):
         old = occupied.get(key)
         international = row["capture_method"] in METHODS[1:]
         if international:
+            if row.get("route_evidence") == "padded_callsign" and calls.get(row["callsign"], {fn}) != {fn}:
+                continue
             path = row.get("archive_path") or [row["origin"], row["destination"]]
             if (row["origin"], row["destination"]) not in zip(path, path[1:]):
                 ambiguous.add(fn)
@@ -249,12 +267,13 @@ def append_verified(rows, events, day, adjacent=()):
         if old and (old.get("status") != PENDING or old.get("registration") not in (None, "", row["registration"])):
             continue
         when = datetime.fromisoformat(row["captured_at"])
-        for other in neighbors[(row["callsign"], row["registration"])]:
+        for other in neighbors[(observation_call(row["callsign"]), row["registration"])]:
             try:
                 age = abs((when - datetime.fromisoformat(other["captured_at"])).total_seconds())
             except (ValueError, TypeError):
                 continue
-            window = 20 if row["capture_method"] in METHODS[2:] else 9
+            window = 20 if (row["capture_method"] in METHODS[2:]
+                            or row.get("route_evidence") == "padded_callsign") else 9
             if (age < window * 3600 and row["origin"] == other.get("origin")
                     and row["destination"] == other.get("destination")):
                 break
