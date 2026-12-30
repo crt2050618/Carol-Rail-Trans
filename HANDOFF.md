@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Registration photo recovery on both clients
+
+- Bound desktop metadata lookups to two 3.2s attempts on transient network failures / selected 5xx only. Respect access errors, missing registrations, throttling and Retry-After. Return a non-cacheable failure like the online proxy rather than caching an empty library for ten minutes.
+- Offer one explicit retry on transient lookup or thumbnail failure. On-demand metadata only, no archives of images. Added a credited external [D2-TFE photo by Rohan Paliwal](https://www.jetphotos.com/photo/12023247). Unmatched registrations link to a registration search, never a substitute aircraft or a claim that a reference photo was taken on the flight date.
+- 413 pytest, 37 Node checks and stdlib build passed. A desktop browser checked flight and registration views for G54445, G54526, 3U6139, 3U8244, TV9784 and a second date of 3U8244. All six aircraft had matching photos. B-3381 first showed the registration link on the flight page and loaded on the registration page. DT120 showed the exact external photo link. With the first response forced to fail, an initial browser run timed out. A follow-up run loaded the exact 420 px B-3381 thumbnail after clicking retry with two metadata attempts.
+
 ## 2026-12-30 — Recover observed mainland stopovers and retry Pages publication
 
 - Combine existing adsb.lol and [adsb.fi](https://adsb.fi/) commercial observations across sweeps, with no additional network calls. Require the same callsign, registration, Mode S, registry type and 3–4 airport itinerary, one unique adjacent leg on both fixes, plausible speed and progress in both directions. Skip direct overflights, ambiguous fixes, conflicts, midnight repeats and already assigned flights. Retain only short-lived distance and speed checkpoints in current status, with no raw positions. Source radar_segment means airborne, never an actual landing or evidence for the onward segment.

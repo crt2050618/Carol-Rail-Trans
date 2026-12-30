@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {readFileSync} from "node:fs";
+
+const code = readFileSync(new URL("../frontend/js/library.js", import.meta.url), "utf8");
+function element(tag) {
+  return {tag, isConnected:true, dataset:{}, children:[],
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; }};
+}
+function app(fetch) {
+  const document = {currentScript:{src:"https://example.org/js/library.js"}, createElement:element};
+  const context = {document, window:{}, fetch, AbortSignal, URL, URLSearchParams};
+  vm.runInNewContext(code, context);
+  return async reg => {
+    const box = element("aside");
+    await context.window.AeroLibrary.mountPhoto(box, reg);
+    await new Promise(resolve => setImmediate(resolve));
+    return box.children[0];
+  };
+}
+
+test("manual retry only repeats the unavailable source and validates the registration", async () => {
+  let attempts = 0, requests = 0;
+  const mount = app(async url => {
+    requests++;
+    if (!url.startsWith("/api/aircraft/")) return Response.json({});
+    if (!attempts++) return Response.json({upstream:504}, {status:502});
+    return Response.json({photos:[{link:"https://www.planespotters.net/photo/1/b-321e-airbus",
+      photographer:"Test", thumbnail:{src:"https://t.plnspttrs.net/a.jpg"}}]});
+  });
+  const photo = await mount("B-321E");
+  const [link, retry] = photo.children;
+  assert.equal(link.href, "https://www.jetphotos.com/registration/B-321E");
+  assert.equal(retry.type, "button");
+  await retry.onclick();
+  assert.equal(photo.children[0].children[0].alt, "B-321E 注册号照片");
+  assert.equal(attempts, 2);
+  assert.equal(requests, 4);
+});
+
+test("limited sources are not retried and the dated D2-TFE reference is an external link", async () => {
+  let requests = 0;
+  const mount = app(async () => {
+    requests++;
+    return Response.json({upstream:429}, {status:429});
+  });
+  for (let i = 0; i < 2; i++) {
+    const {children} = await mount("D2-TFE");
+    assert.equal(children.length, 1);
+    assert.equal(children[0].href, "https://www.jetphotos.com/photo/12023247");
+    assert.match(children[0].title, /Rohan Paliwal/);
+  }
+  assert.equal(requests, 3);
+});
+
+test("no endless reload or substitute aircraft on a failing network", async () => {
+  const mount = app(async () => { throw new Error("offline"); });
+  const photo = await mount("N241BA");
+  await photo.children[1].onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(photo.children.length, 1);
+  assert.equal(photo.children[0].href, "https://www.jetphotos.com/registration/N241BA");
+});

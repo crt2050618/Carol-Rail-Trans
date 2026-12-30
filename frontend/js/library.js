@@ -248,9 +248,17 @@ window.AeroLibrary = (() => {
     if (hit?.until > Date.now()) return hit.data;
     if (photos.size >= 32) photos.delete(photos.keys().next().value);
     const data = fetch(url, {signal: AbortSignal.timeout(7500), credentials: "omit",
-      referrerPolicy: "no-referrer"}).then(r => {
+      referrerPolicy: "no-referrer"}).then(async r => {
         if (r.ok) return r.json();
-        photos.delete(key);
+        // Both proxies report the original HTTP status without exposing
+        // upstream headers. Respect missing images, denials and cooldowns.
+        let status = r.status;
+        if (status === 502 && key === url) {
+          const detail = await r.json().catch(() => null);
+          if (detail?.cooldown) return null;
+          status = Number(detail?.upstream) || status;
+        }
+        if (![401, 403, 404, 410, 429].includes(status)) photos.delete(key);
         return null;
       });
     photos.set(key, {data, until: Date.now() + 10 * 60000});
@@ -264,7 +272,10 @@ window.AeroLibrary = (() => {
     img.referrerPolicy = "no-referrer";
     img.alt = box.dataset.reg + " 注册号照片";
     img.onerror = () => {
-      if (img.isConnected && box.contains(img)) fail();
+      if (img.isConnected && box.contains(img)) {
+        box.dataset.imageError = "1";
+        fail();
+      }
     };
     a.append(img);
     if (rights) {
@@ -300,13 +311,34 @@ window.AeroLibrary = (() => {
       fallback();
     }
   }
+  // Links only. Never mirror third-party photos or substitute a similar aircraft.
+  const referencePhotos = new Map([
+    ["D2-TFE", [12023247, "Rohan Paliwal"]],
+  ]);
+  function photoFallback(box, reg) {
+    if (!box.isConnected) return;
+    const ref = referencePhotos.get(reg);
+    const href = ref ? jp(ref[0]) : "https://www.jetphotos.com/registration/" + encodeURIComponent(reg);
+    const title = ref ? reg + " 实拍 · JetPhotos ↗" : "在 JetPhotos 查看 " + reg + " ↗";
+    const a = link(title, href);
+    if (ref) a.title = "© " + ref[1] + " / JetPhotos";
+    box.replaceChildren(a);
+    if (!box.dataset.endpoint || box.dataset.retried) return;
+    // One explicit retry after a transient failure. Never re-query a
+    // negative/limited metadata response or spin on a missing photo.
+    const sources = [box.dataset.endpoint, "db:" + reg, "commons:" + reg];
+    if (box.dataset.imageError || sources.some(key => !photos.has(key))) {
+      box.append(button("重试加载照片", () => {
+        box.dataset.retried = "1";
+        box.replaceChildren("加载实拍…");
+        return showPhoto(box);
+      }, "lib-photo-retry"));
+    }
+  }
   async function alternatePhoto(box) {
     if (!box.isConnected) return;
     const reg = box.dataset.reg;
-    const fallback = () => {
-      if (box.isConnected) box.replaceChildren(link("在 JetPhotos 查看 " + reg + " ↗",
-        "https://www.jetphotos.com/registration/" + encodeURIComponent(reg)));
-    };
+    const fallback = () => photoFallback(box, reg);
     const commons = () => commonsFallback(box, reg, fallback);
     try {
       const key = "db:" + reg;
