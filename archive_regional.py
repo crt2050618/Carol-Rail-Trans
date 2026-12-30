@@ -109,6 +109,8 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
             row["archive_path"] = list(path)
         if terminal:
             row["route_evidence"] = "observed_terminals"
+            if path and len(path) == 2 and tuple(path) != pair:
+                row.update(route_evidence="observed_ground_pair", standing_route=list(path))
         elif cs in padded:
             row["route_evidence"] = "padded_callsign"
         found.setdefault(cs, {}).setdefault(pair, (row, first, ts, prev_pos, position))
@@ -172,8 +174,16 @@ def trace_rows(data, index, airports, aircraft, terminals=None):
                 padded.remove(cs)
             if (a, b) in found.get(cs, {}):
                 continue
+            path = index.itinerary(cs)
+            if path and len(path) == 2 and tuple(path) != (a, b) and cs in found:
+                # Supersede only a tentative in-flight match inside this same
+                # continuous trace. Never reassign another leg or a stored row.
+                prior = found[cs].get(tuple(path))
+                if (not prior or not data["timestamp"] + start <= prior[1] < prior[2] <= data["timestamp"] + end):
+                    continue
+                found.pop(cs)
             record(cs, (a, b), data["timestamp"] + start, data["timestamp"] + end,
-                   index.positions[a], index.positions[b], index.itinerary(cs), terminal=True)
+                   index.positions[a], index.positions[b], path, terminal=True)
     for legs in found.values():
         ordered = sorted(legs.values(), key=lambda item: item[1])
         # A continuous flight passing a waypoint cannot become two flights.
@@ -247,9 +257,15 @@ def append_verified(rows, events, day, adjacent=()):
         fn = flight_identity(row["flight_no"])
         key = fn, row["origin"]
         old = occupied.get(key)
+        if row.get("route_evidence") == "observed_ground_pair" and (
+                calls.get(row["callsign"], {fn}) != {fn}
+                or fn in existing and not _unassigned_aircraft(row, existing[fn])):
+            continue
         international = row["capture_method"] in METHODS[1:]
         if international:
-            if row.get("route_evidence") == "padded_callsign" and calls.get(row["callsign"], {fn}) != {fn}:
+            # Older snapshots can contain the operating call alongside a
+            # different commercial label. Never publish a second copy.
+            if calls.get(row["callsign"], {fn}) != {fn}:
                 continue
             path = row.get("archive_path") or [row["origin"], row["destination"]]
             if (row["origin"], row["destination"]) not in zip(path, path[1:]):

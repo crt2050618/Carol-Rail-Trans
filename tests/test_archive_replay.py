@@ -90,6 +90,9 @@ def test_international_overnight_and_conflict_guards():
     assert not regional.append_verified([], [other], DAY, [old])
     assert not regional.append_verified([], [other, dict(other, registration="N125XX")], DAY)
     assert regional.append_verified([old], [other], DAY) == [old]
+    alias = dict(other, flight_no="EC96PU", callsign="EJU96PU")
+    replay = dict(alias, flight_no="EJU96PU")
+    assert regional.append_verified([alias], [replay], DAY) == [alias]
     assert ac.net_legs([], [other, inbound], AIRPORTS) == dict(total=2, domestic=0, western=0,
                                                                regional=0, overseas=1)
 

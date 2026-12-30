@@ -16,6 +16,7 @@ from backend.aviation_ref import (
     flight_no_to_callsign,
     get_aircraft_info,
     get_airline_info,
+    LEGACY_ALIASES,
     LEGACY_NUMBERS,
     legacy_radar_number,
     legacy_operator_label,
@@ -298,11 +299,11 @@ def init_db(db_path: Path = DB_PATH) -> None:
         )
         if migrate:
             _normalize_cgz(conn)
-        if migrate or not conn.execute("SELECT 1 FROM migration_history WHERE name='operators_20261230b'").fetchone():
+        if migrate or not conn.execute("SELECT 1 FROM migration_history WHERE name='operators_20261230c'").fetchone():
             _normalize_operators(conn)
             _repair_operator_labels(conn)
             _hold_unverified_cache_routes(conn)
-            conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('operators_20261230b',?)", (now_iso(),))
+            conn.execute("INSERT OR IGNORE INTO migration_history VALUES ('operators_20261230c',?)", (now_iso(),))
 
         if not conn.execute("SELECT 1 FROM migration_history WHERE name='fleet_labels_20261230'").fetchone():
             # Old automatic updates changed the code but retained a stale generated label.
@@ -378,7 +379,7 @@ def _normalize_operators(conn):
         prefix = "GitHub 云端 24h 抓拍 ("
         return note[len(prefix):-1] if note.startswith(prefix) and note.endswith(")") else ""
 
-    for label in LEGACY_NUMBERS.values():
+    for label in (*LEGACY_NUMBERS.values(), *LEGACY_ALIASES.values()):
         aliases = conn.execute("""SELECT * FROM flight_records WHERE flight_no GLOB ?
                 AND id NOT IN (SELECT record_id FROM flight_alias_duplicates)""", (label+"[0-9]*",))
         for row in aliases.fetchall():

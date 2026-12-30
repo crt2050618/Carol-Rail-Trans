@@ -172,6 +172,48 @@ def test_new_operators_need_unambiguous_labels_and_keep_real_flight_numbers():
     assert g.operator("HGB333") == "HB" and not g.operator("CSG333")
 
 
+def test_regional_operator_lookups_keep_callsigns_and_reassigned_codes_separate():
+    for cs, fn in (("BNE5005", "MY5005"), ("AKT245", "5T245"), ("VTE3020", "LF3020"),
+                   ("CVA179", "3C179"), ("WMT6416", "W46416"), ("LNK492G", "4Z492G"),
+                   ("SFR871", "FA871"), ("NSZ5036", "D85036"), ("NOZ329", "DY329"),
+                   ("RYL609", "RW609"), ("RPA609", "YX609"), ("BOV777", "OB777"),
+                   ("PAS102", "IP102"), ("APG095", "Z2095"), ("EJU6007", "EC6007")):
+        assert normalize_flight_no(cs) == fn and flight_no_to_callsign(fn) == cs
+        assert g.operator(cs) == fn[:2]
+    for cs in ("JTE792", "NAY92V", "HOP52HM", "SHT8A", "VOS4323"):
+        assert g.operator(cs) == cs[:3] and normalize_flight_no(cs) == cs
+    assert normalize_flight_no("EJU42RB") == "EJU42RB"
+    for old in ("WER", "DJB", "ISK", "CEA", "TWN", "MWA"):
+        assert normalize_flight_no(old+"123") == old+"123" and not g.operator(old+"123")
+
+
+def test_legacy_secondary_codes_require_exact_callsign_and_preserve_observations(tmp_path):
+    db = tmp_path / "previous.db"
+    init_db(db)
+    with get_conn(db) as conn:
+        conn.execute("DELETE FROM migration_history WHERE name='operators_20261230c'")
+        conn.execute("INSERT INTO migration_history VALUES ('operators_20261230b', '0')")
+        for fn, cs, source in (("6D307", "PAS307", "adsb_fi"), ("PAS307", "PAS307", "adsb_lol"),
+                               ("3D95", "APG095", "adsb_lol"), ("V5609", "RYL609", "opensky"),
+                               ("3D96", "APG095", "adsb_lol"), ("6D301", "PAS301", "manual_import"),
+                               ("6D302", "SHT302", "adsb_lol"), ("V5608", "RYL608A", "opensky")):
+            conn.execute("""INSERT INTO flight_records(flight_no,callsign,flight_date,origin,destination,
+                actual_aircraft,registration,source,created_at,updated_at)
+                VALUES(?, ?, ?, 'AAA','BBB','A320','PK-PWG',?,'0','0')""", (fn, cs, DAY, source))
+    for _ in range(2):
+        init_db(db)
+        with get_conn(db) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0] == 8
+            assert sorted(r[0] for r in conn.execute("SELECT flight_no FROM flight_observations")) == [
+                "3D96", "6D301", "6D302", "IP307", "RW609", "V5608", "Z295"]
+            assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    first = dict(OLD, flight_no="PAS307", callsign="PAS307")
+    alias = dict(first, flight_no="6D307")
+    one, = deduplicate([first, alias])
+    assert one["flight_no"] == "IP307" and first in one["prior_observations"] and alias in one["prior_observations"]
+    assert deduplicate([one, first, alias]) == [one]
+
+
 def test_existing_operator_db_applies_new_aliases_once_and_retains_ids(tmp_path):
     db = tmp_path / "v6.db"
     init_db(db)
@@ -191,7 +233,7 @@ def test_existing_operator_db_applies_new_aliases_once_and_retains_ids(tmp_path)
             prior, = conn.execute("SELECT prior_json FROM flight_record_history WHERE record_id=1")
             assert json.loads(prior[0])["flight_no"] == "CD401"
             assert conn.execute("SELECT COUNT(*) FROM migration_history "
-                                "WHERE name='operators_20261230b'").fetchone()[0] == 1
+                                "WHERE name='operators_20261230c'").fetchone()[0] == 1
 
 
 def test_previous_airline_codes_require_positive_operator_evidence():

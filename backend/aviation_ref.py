@@ -188,6 +188,28 @@ AIRLINES: dict[str, tuple[str, str, str]] = {
     "AZ": ("ITY", "意大利航空 ITA", "ITA Airways"),
     "SN": ("BEL", "布鲁塞尔航空", "Brussels Airlines"),
     "4Y": ("OCN", "德国探索航空", "Discover Airlines"),
+    # Operating codes checked against FAA JO 7340.2 ch. 3 and IATA.
+    # BNE is in the 10 Aug 2026 supplement. RW no longer denotes Republic.
+    "W4": ("WMT", "马耳他维兹航空", "Wizz Air Malta"),
+    "DY": ("NOZ", "挪威航空", "Norwegian Air Shuttle"),
+    "D8": ("NSZ", "挪威航空瑞典", "Norwegian Air Sweden"),
+    "4Z": ("LNK", "南非 Airlink", "Airlink"),
+    "FA": ("SFR", "南非 FlySafair", "FlySafair"),
+    "3C": ("CVA", "查塔姆航空", "Air Chathams"),
+    "5T": ("AKT", "加拿大北方航空", "Canadian North"),
+    "LF": ("VTE", "美国 Contour 航空", "Contour Airlines"),
+    "3L": ("ADY", "阿拉伯航空阿布扎比", "Air Arabia Abu Dhabi"),
+    "DM": ("DWI", "多米尼加 Arajet", "Arajet"),
+    "NO": ("NOS", "意大利 Neos 航空", "Neos"),
+    "OB": ("BOV", "玻利维亚航空", "Boliviana de Aviación"),
+    "Z2": ("APG", "菲律宾亚洲航空", "Philippines AirAsia"),
+    "FS": ("AYN", "哈萨克斯坦 FlyArystan", "FlyArystan"),
+    "HH": ("QNT", "乌兹别克斯坦 Qanot Sharq", "Qanot Sharq"),
+    "RW": ("RYL", "菲律宾皇家航空", "Royal Air Philippines"),
+    "RK": ("RUK", "英国瑞安航空", "Ryanair UK"),
+    "IP": ("PAS", "佩利塔航空", "Pelita Air"),
+    "EC": ("EJU", "易捷航空欧洲", "easyJet Europe"),
+    "MY": ("BNE", "婆罗洲航空 AirBorneo", "AirBorneo"),
     "5X": ("UPS", "UPS 联合包裹货航", "UPS Airlines"),
     "FX": ("FDX", "联邦快递货航", "FedEx Express"),
     "5Y": ("GTI", "阿特拉斯货航", "Atlas Air"),
@@ -209,8 +231,12 @@ LEGACY_NUMBERS = {"LAM": "LM", "GDC": "GDC", "SNG": "V7", "TTW": "TTW",
                   "CQH": "9S", "CUA": "HR", "CBG": "UQ", "CGN": "2Z", "CYZ": "8Y", "ABQ": "ED"}
 LEGACY_NUMBERS.update({code: code for code in (
     "AKJ GOA SDG IOA UBG FJL MMA MYP KBZ KME VAG SJV EOK "
-    "ASV PTA APZ TZP MML QAZ GFA RXI ITY BEL OCN"
+    "ASV PTA APZ TZP MML QAZ GFA RXI ITY BEL OCN "
+    "WMT NOZ NSZ LNK SFR CVA AKT VTE ADY DWI NOS BOV APG AYN QNT RYL RUK PAS EJU BNE"
 ).split()})
+# A subset of earlier snapshots labelled the same operators with obsolete
+# two-character aliases. In every case the operating callsign must agree.
+LEGACY_ALIASES = {"PAS": "6D", "APG": "3D", "RYL": "V5"}
 # An old entry such as TCF → S5 cannot identify today's Star Air.
 REASSIGNED_IATA = {ICAO_TO_IATA_AIRLINE[code] for code in LEGACY_NUMBERS
                    if code not in SHARED_OPERATORS}
@@ -223,6 +249,18 @@ ICAO_OPERATORS = {
     "ROU": "Air Canada Rouge", "RVP": "Sevenair", "WST": "Western Air",
     "DVR": "Divi Divi Air", "LYM": "Key Lime Air / Denver Air Connection",
     "BHA": "Buddha Air", "SZN": "Air Senegal",
+    "JTE": "National Jet Express",
+    "HOP": "Air France Hop",
+    "NAY": "Naysa",
+    "SHT": "British Airways Shuttle",
+    "TAI": "TACA International Airlines",
+    "TVP": "Smartwings Poland",
+    "MBU": "Marabu Airlines",
+    "VOS": "Vuela El Salvador",
+    "HLJ": "Hello Jets",
+    "NMA": "Nesma Airlines",
+    "PBD": "Pobeda",
+    "MNS": "Medsky Airways",
 }
 
 # Standardized ICAO aircraft code -> metadata
@@ -623,6 +661,8 @@ def legacy_radar_number(number: str, callsign: str, source: str, registration: s
         return ""
     prefix = callsign[:3]
     old = LEGACY_NUMBERS.get(prefix)
+    if prefix in LEGACY_ALIASES and number.startswith(LEGACY_ALIASES[prefix]):
+        old = LEGACY_ALIASES[prefix]
     if (not old or not number.startswith(old)
             or source not in ("adsb_lol", "adsb_fi", "airplanes_live", "opensky", "adsb_trace", "adsbdb")):
         return ""
@@ -644,7 +684,7 @@ def legacy_operator_label(number, callsign, source, airline_name):
     prefix = callsign[:3]
     if (source in {"adsb_lol", "adsb_fi", "opensky", "airplanes_live", "adsb_trace"}
             and prefix in LEGACY_NUMBERS and prefix not in SHARED_OPERATORS
-            and re.fullmatch(r"\d{1,4}[A-Z]?", callsign[3:])):
+            and re.fullmatch(r"\d{1,4}[A-Z]{0,2}", callsign[3:])):
         code = ICAO_TO_IATA_AIRLINE[prefix]
         if number == code + callsign[3:] and airline_name and airline_name != AIRLINES[code][1]:
             return callsign, AIRLINES[code][1]

@@ -146,6 +146,69 @@ def evaluate(points, path=TURN, extra=None):
     return list(verified_segments(points, idx, TerminalIndex(idx.positions), "E170"))
 
 
+def observed_flight():
+    points = approach()
+    points[-1][2:4] = [1.98, 1300]
+    for p in points:
+        p[0] += 120
+
+    def taxi(time, lon):
+        return [time, 0., lon, "ground", 18, 90., 0, 0, dict(flight="KAP305", type="adsb_icao", nic=8)]
+
+    return [taxi(20, 0), taxi(80, .002), *points, taxi(2060, 2.), taxi(2090, 2.002)]
+
+
+def test_airport_pair_can_prove_a_reused_direct_number():
+    points = observed_flight()
+    assert evaluate(points, ("AAA", "CCC")) == [("KAP305", "AAA", "BBB", 120, 2020)]
+    rolling = deepcopy(points[1])
+    rolling[0], rolling[4] = 100, 125
+    points.insert(2, rolling)
+    idx = VrsBulkRouteIndex()
+    idx.positions = {"AAA": (0., 0., 100), "BBB": (0., 2., 100), "CCC": (1., 2., 100)}
+    idx.routes = {"KAP305": ("AAA", "CCC")}
+    data = dict(icao="A123AB", r="N123AB", t="E170", timestamp=AT.timestamp(), trace=points)
+    row, = ar.trace_rows(data, idx, {"CTU"}, {"A123AB": ("N123AB", "E170")}, TerminalIndex(idx.positions))
+    assert row["origin"] == "AAA" and row["destination"] == "BBB"
+    assert row["route_evidence"] == "observed_ground_pair" and row["standing_route"] == ["AAA", "CCC"]
+    assert "archive_path" not in row and "arr_time_actual" not in row
+    assert ar.append_verified([], [row], DAY) == [row]
+    for old in (dict(row, destination="CCC"), dict(row, origin="CCC"), dict(row, registration="N124AB")):
+        assert ar.append_verified([old], [row], DAY) == [old]
+
+
+@pytest.mark.parametrize("issue", [
+    "one_side", "one_fix", "age", "clock", "alias", "stale", "gap", "far", "bad_nic",
+    "fast", "impossible", "mlat", "nearby_airport", "no_arrival", "incomplete", "via", "conflict",
+])
+def test_direct_route_conflict_must_have_independent_ground_proof(issue):
+    points = observed_flight()
+    changes = {"age": (0, 0, -500), "clock": (1, 0, 21), "stale": (0, 6, 1),
+               "gap": (-2, 6, 2), "far": (-1, 2, 2.12), "fast": (-2, 4, 150),
+               "no_arrival": (-3, 3, 5100), "incomplete": (9, 3, "ground"), "impossible": (-1, 4, 330)}
+    path, extra = ("AAA", "CCC"), None
+    if issue in changes:
+        pos, field, value = changes[issue]
+        points[pos][field] = value
+    elif issue == "one_side":
+        points = points[2:]
+    elif issue == "one_fix":
+        points.pop()
+    elif issue == "alias":
+        points[1][8]["flight"] = "KAP305A"
+    elif issue == "bad_nic":
+        points[-1][8]["nic"] = 4
+    elif issue == "mlat":
+        points[1][8]["type"] = "mlat"
+    elif issue == "nearby_airport":
+        extra = {"DDD": (0., 2.01, 100)}
+    elif issue == "via":
+        path = ("AAA", "CCC", "BBB")
+    elif issue == "conflict":
+        path = ()
+    assert not evaluate(points, path, extra)
+
+
 def test_verified_climb_and_approach_in_both_directions():
     assert evaluate(approach()) == [("KAP305", "AAA", "BBB", 0, 1900)]
     assert evaluate(approach(True)) == [("KAP305", "BBB", "AAA", 0, 1900)]

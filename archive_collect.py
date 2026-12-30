@@ -524,6 +524,7 @@ def main():
     stats["leg_version"] = VERSION if tar.aircraft else 3
     stats["net_legs"] = net_legs(baseline, after, airports)
     stats["observed_terminals"] = sum(r.get("route_evidence") == "observed_terminals" for r in after)
+    stats["observed_ground_pairs"] = sum(r.get("route_evidence") == "observed_ground_pair" for r in after)
     stats["resolved_unassigned"] = sum(bool(r.get("resolved_unassigned")) for r in after)
     for method in archive_regional.METHODS:
         stats[method] = sum(r.get("capture_method") == method for r in after)

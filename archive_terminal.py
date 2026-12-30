@@ -37,7 +37,7 @@ class TerminalIndex:
                 for code, point in self.cells.get((i, j % 360), ()):
                     km = distance((lat, lon), point)
                     if km <= radius + separation:
-                        nearby.append((km, code, alt - point[2]))
+                        nearby.append((km, code, 0 if alt == "ground" else alt - point[2]))
         if not nearby:
             return None
         nearby.sort()
@@ -186,6 +186,46 @@ def _confirmed(points, start, end, model):
     return middle
 
 
+def _surface(trace, airborne, direction, cs, code, grid):
+    """Require two separate ground fixes next to the same named climb or descent."""
+    previous = None
+    for p in (reversed(trace) if direction > 0 else trace):
+        if len(p) < 9 or not _number(p[0]):
+            return False
+        elapsed = direction * (airborne[0] - p[0])
+        if elapsed <= 0:
+            continue
+        if elapsed > 300 or type(p[6]) is not int or p[6] & 2:
+            return False
+        info = p[8]
+        if info is None:
+            continue
+        if not isinstance(info, dict):
+            return False
+        label = (info.get("flight") or "").strip().upper()
+        if label and label != cs:
+            return False
+        if (p[3] != "ground" or label != cs or p[6] & 1 or info.get("type") != "adsb_icao"
+                or type(info.get("nic")) is not int or info["nic"] < 6):
+            continue
+        if (not all(_number(v) for v in (p[1], p[2], p[4])) or not 0 <= p[4] <= 190
+                or not -90 <= p[1] <= 90 or not -180 <= p[2] <= 180
+                or grid.near(p, radius=5, separation=6) != code
+                or distance(p[1:3], airborne[1:3]) > .4 + .19 * elapsed):
+            return False
+        # A fast runway roll must be at the right airport but cannot
+        # substitute for either of the two slower surface observations.
+        if p[4] > 80:
+            continue
+        if previous is None:
+            previous = p
+        else:
+            delta = direction * (previous[0] - p[0])
+            if delta >= 5:
+                return distance(p[1:3], previous[1:3]) <= .25 + .05 * delta
+    return False
+
+
 def verified_segments(trace, index, grid, model):
     """Prove each direction independently, including short commuter sectors."""
     for cs, points in _stretches(trace, index):
@@ -212,10 +252,16 @@ def verified_segments(trace, index, grid, model):
         b, last = arrival
         if a == b or first[0] >= last[0]:
             continue
-        if path and (a, b) not in zip(path, path[1:]):
-            continue
         segment = [p for p in points if first[0] <= p[0] <= last[0]]
         if extended and len(segment) < 8:
             continue
+        if path and (a, b) not in zip(path, path[1:]):
+            # A reused number can still have last season's direct route in
+            # VRS. Require both terminals on the ground AND in the air.
+            # Never shortcut a listed stop or rely on the wider profile.
+            if (len(path) != 2 or path[0] == path[1] or extended or len(segment) < 10
+                    or not _surface(trace, first, 1, cs, a, grid)
+                    or not _surface(trace, last, -1, cs, b, grid)):
+                continue
         if _confirmed(segment, grid.positions[a], grid.positions[b], model):
             yield cs, a, b, first[0], last[0]
