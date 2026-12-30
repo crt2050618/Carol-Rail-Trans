@@ -11,7 +11,7 @@ from backend.aviation_ref import (REGIONAL_TYPES, extract_airline_iata, flight_i
 RADAR = {"adsb_lol", "adsb_fi", "airplanes_live", "opensky"}
 WESTERN_AIRLINES = {"airline_3u", "airline_cz", "airline_tv"}
 EVIDENCE = WESTERN_AIRLINES | {"airline_hna", "airport_hyn", "airport_ctu", "airport_syx",
-                               "airport_hak", "adsb_trace", "verified_history"}
+                               "airport_hak", "airport_xmn", "adsb_trace", "verified_history"}
 PENDING = "route_pending"
 
 
@@ -207,7 +207,7 @@ def apply_evidence(rows, events):
             old = result[key]
             if old.get("source") not in RADAR | EVIDENCE | {"demo", "airport_tpe"}:
                 continue
-            if source in {"airport_syx", "airport_hak"} and not _airport_update(old, row):
+            if source in {"airport_syx", "airport_hak", "airport_xmn"} and not _airport_update(old, row):
                 continue
             upgrade = (source in WESTERN_AIRLINES and source == old.get("source")
                        and row.get("registration") and not old.get("registration")

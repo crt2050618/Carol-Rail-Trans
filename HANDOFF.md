@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Xiamen Gaoqi actual movement board
+
+- The existing collector rotates one page of [departures](https://www.xiamenairport.com.cn/hbxx/hbxx.aspx) or [arrivals](https://www.xiamenairport.com.cn/hbxx/hbxx-lkdd.aspx) after 07:00 BJT. Bounded same-day retry queue for radar delays. Existing per-host backoff, including 403/429, isolates the board from the rest of the sweep.
+- Require a fresh board, an actual clock, the operating airline, a specific leg, radar inside that leg and unambiguous registration, model and Mode S agreement. Through services require an exact ordered itinerary. Never apply the outer airport's clock to an adjacent sector. No estimated time becomes an observation.
+- Replay of the 26 public pages for Dec 30 against 5591630 yielded 231 independently matched observations and 24 added legs. Repeated application yielded identical data, with no previously visible leg or registration lost. This was an isolated replay pending live publication. Verified 381 pytest, 34 Node and stdlib Pages.
+- Verified e383cd6 in the live website and local API. All 201 airport names and 276 priority codes agreed. Confirmed the four legs of 3U8243 and 3U8244 from batch H in both desktop and mobile-sized browser lookups.
+
 ## 2026-12-30 — Dated airline reconciliation and 3U8243/44 via Zhengzhou, batch H
 
 - Dec 20–29 comparison by date, operating flight number and directed sector. Added 73 mainland sectors (28 Sichuan, 45 HNA group) with 73 registrations. Mainland 69488 → 69555 records, 3582 → 3585 directed pairs. Western pairs 452 → 452 and 0 newly identified western records before corrections. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
