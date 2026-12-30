@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-30 — Dated airline reconciliation and 3U8243/44 via Zhengzhou, batch H
+
+- Dec 20–29 comparison by date, operating flight number and directed sector. Added 73 mainland sectors (28 Sichuan, 45 HNA group) with 73 registrations. Mainland 69488 → 69555 records, 3582 → 3585 directed pairs. Western pairs 452 → 452 and 0 newly identified western records before corrections. Regional aircraft gained 0 records. All 32 reference samples retained their matching registrations.
+- On Dec 25, 27 and 28, 3U8243/44 had six obsolete KMG ⇄ JHG route guesses. Sichuan's dated movements and the same registration and Mode S identity during the second leg establish KMG ⇄ CGO ⇄ HRB instead. Six false directions left the visible results, with the original observations preserved. Net mainland growth was 67 legs and net western growth -6. No other previous keys disappeared. Both clients rejected all six false results. All 687809 local row IDs survived on a SQLite backup, integrity passed and the second sync performed no writes to flight records. 2970 comparison records matched both the generated site and the backup. 565 movements with no verified aircraft were listed separately on both. Counts reflect available evidence, not the published timetable.
+
 ## 2026-12-30 — Regional airport names and domestic route ranking
 
 - Added 201 short Chinese airport names with IATA and ICAO pairs. Corrected the stale ACF fallback to 阿拉尔塔里木 (ZWAL). Share priority codes across the collector, local analytics and Pages. All 134 airports in the western monitoring set are included. See backend/regional_airports.py for the reference sources.
