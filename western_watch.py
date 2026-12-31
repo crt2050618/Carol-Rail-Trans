@@ -218,6 +218,59 @@ def record_gap(watch, query, day, legs):
         review["returned"] += len(legs)
 
 
+def _spare_today(watch):
+    # Leave room for all pending checks, unused delay retries, unfinished
+    # yesterday reviews and at least four ordinary historical lookups.
+    review = watch.get("gap_review", {})
+    remaining = set(review.get("selected", ())) - set(review.get("checked", ()))
+    retries = max(0, 8 - len(watch.get("revisits", ())))
+    return max(0, LIMIT - watch["used"] - len(watch["pending"]) - retries - len(remaining) - 4)
+
+
+def afternoon(source, directory, now, watch):
+    """Plan a few earlier checks for recurring, as yet unconfirmed arrivals."""
+    minute = now.hour * 60 + now.minute
+    if (source not in ("airline_cz", "airline_tv") or watch.get("day") != str(now.date())
+            or not 960 <= minute <= 1250 or "afternoon" in watch):
+        return
+    budget = min(4, _spare_today(watch))
+    if not budget:
+        return
+    next_visit = {}
+    for at, pair in watch["pending"]:
+        next_visit.setdefault(pair, at)
+    # A missed first check or a soon-due poll already has priority.
+    eligible = {p for p in watch["checked"] if next_visit.get(p, 0) >= minute + 160}
+    earlier = defaultdict(set)
+    carrier = source[-2:].upper()
+    landed = set()
+    for age in range(8):
+        day = str(now.date() - timedelta(days=age))
+        try:
+            _, saved = history.read_day(directory.parent / "movements", day)
+        except (ValueError, OSError):
+            if not age:
+                return
+            continue
+        for fn, a, b, _, _, arr in history.unambiguous(saved):
+            if fn[:2] != carrier or a + b not in eligible:
+                continue
+            if not age:
+                landed.add((fn, a + b))
+            elif arr[:10] == day and (fn, a + b) not in landed:
+                t = datetime.fromisoformat(arr)
+                if t.hour * 60 + t.minute + 10 <= minute:
+                    earlier[fn, a + b].add(age)
+    # A matching weekday and a long wait increase priority. Never copy a
+    # historical time or type into today's departures or arrivals.
+    scores = defaultdict(int)
+    for (_, pair), days in earlier.items():
+        if len(days) >= 2:
+            scores[pair] += (len(days) + 3 * (7 in days)) * min(360, next_visit[pair] - minute)
+    selected = sorted(scores, key=lambda p: (-scores[p], p))[:budget]
+    watch["afternoon"] = dict(selected=selected, checked=[])
+
+
 def due(watch, now):
     """One check per pair per sweep, including after a late start or a long outage."""
     minute = now.hour * 60 + now.minute
@@ -230,7 +283,20 @@ def due(watch, now):
     # Under pressure, visit new directions first. Late repeats can still be
     # carried to tomorrow. Both sequential lookups count against the cap.
     ready.sort(key=lambda p: p in watch["checked"])
-    return ready[:max(0, min(2, _limit(watch) - watch["used"]))]
+    limit = max(0, min(2, _limit(watch) - watch["used"]))
+    extra = watch.get("afternoon")
+    if extra and len(ready) < limit and 960 <= minute <= 1250:
+        # Only fill spare capacity. A delayed sweep can shrink the gap
+        # enough to make an extra visit unnecessary.
+        room = min(limit - len(ready), _spare_today(watch))
+        for pair in extra["selected"]:
+            if not room:
+                break
+            at = next((t for t, p in watch["pending"] if p == pair), 0)
+            if pair not in extra["checked"] and at >= minute + 90:
+                ready.append(pair)
+                room -= 1
+    return ready[:limit]
 
 
 def update_overview(status, directory, day, rows):
@@ -345,6 +411,10 @@ def follow_delays(watch, now, pair, clocks):
 def record(watch, now, pair, count, incomplete=False):
     """An empty result only proves that the lookup completed. Never infer a cancellation."""
     minute = now.hour * 60 + now.minute
+    extra = watch.get("afternoon")
+    if (extra and pair in extra["selected"] and pair not in extra["checked"]
+            and not any(t <= minute and p == pair for t, p in watch["pending"])):
+        extra["checked"].append(pair)
     pending = watch["pending"]
     pending[:] = [[t, p] for t, p in pending if p != pair or t > minute]
     if count is None:

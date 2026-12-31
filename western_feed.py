@@ -943,6 +943,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                     state["jobs"] = reserve_night_slots(jobs, over)
         if source != "airline_3u":
             western_watch.review_gaps(source, today, directory, airports, state)
+            western_watch.afternoon(source, directory, now, watch)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
     state["untyped"] = [_waiting(v) for v in pending.values()]
     queue = night if early else state
