@@ -757,18 +757,21 @@ window.AeroLibrary = (() => {
   function westernBrief(summary) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(summary?.day)) return "";
     const {CZ, TV} = summary;
-    for (const row of [CZ, TV]) {
-      if (!row || ![row.checked,row.directions,row.failed,row.arrivals,row.identified]
-          .every(v => Number.isSafeInteger(v) && v >= 0) || !row.directions
-          || row.checked > row.directions || row.failed > row.directions || row.identified > row.arrivals) return "";
-    }
+    const valid = row => row && [row.checked,row.directions,row.failed,row.arrivals,row.identified]
+      .every(v => Number.isSafeInteger(v) && v >= 0) && row.directions > 0
+      && row.checked <= row.directions && row.failed <= row.directions && row.identified <= row.arrivals;
+    if (!valid(CZ) || !valid(TV)) return "";
+    const sc = summary["3U"];
+    const sichuan = valid(sc) ? "川航另查 " + sc.checked + "/" + sc.directions + " 个方向"
+      + (sc.failed ? "，" + sc.failed + " 个方向待重试" : "")
+      + "，确认到达 " + sc.arrivals + " 个航段，机型已核实 " + sc.identified + " 个。" : "";
     const total = CZ.arrivals + TV.arrivals, known = CZ.identified + TV.identified;
     const failed = CZ.failed + TV.failed;
     return summary.day.slice(5) + " 西部跟踪 · 已查南航 " + CZ.checked + "/" + CZ.directions
       + "、藏航 " + TV.checked + "/" + TV.directions + " 个方向"
       + (failed ? "，" + failed + " 个方向待重试" : "") + "。"
       + (total ? "航司已确认到达 " + total + " 个航段，机型已核实 " + known + " 个，待核 " + (total-known) + " 个。"
-        : "暂未收到实际到达记录。");
+        : "暂未收到实际到达记录。") + sichuan;
   }
 
   return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, variant, renderToday, todayRecord, westernBrief,

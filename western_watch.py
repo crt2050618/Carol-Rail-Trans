@@ -1,7 +1,8 @@
-"""Same-day airline board lookups within the existing CZ/TV daily limits.
+"""Same-day airline board lookups within the existing per-carrier daily limits.
 
 These are query hints, never flight schedules. The initial BJT polling times
-come from the 83 directed pairs with untyped arrivals on 20–29 Dec 2026.
+come from the 83 CZ/TV directions with untyped arrivals on 20–29 Dec 2026
+and a separate set of western Sichuan Airlines routes with actual arrivals.
 A second time covers busy routes. '+' reserves a next-day check for late legs.
 """
 from collections import defaultdict
@@ -12,6 +13,12 @@ from backend import movement_history as history
 
 
 PAIRS = {
+    "airline_3u": """
+CTULXA/1110/2020+ LXACTU/1410/2300+ CTULZY/1010/1300 LZYCTU/1200/1450
+CKGLXA/1400 LXACKG/2010 XIYAKU/1630 AKUXIY/2120 TFULXA/1120/1910 LXATFU/1440/2200
+TFULZY/1010 LZYTFU/1300 TFUXNN/1820 XNNTFU/1750 XIYLXA/2030 LXAXIY/2250+
+TFUYIN/1530 YINTFU/2000
+""",
     "airline_cz": """
 AATURC/1020/1750 AKUURC/0930/1900+ CIFHET/0900 CKGURC/1520/2100 CTUURC/2050 HETURC/1640+
 HTNURC/1010/1910+ KCAURC/1820/2240 KHGURC/1000/2100+ KMGURC/1240+ KRLTFU/1310 KRLURC/1530
@@ -33,6 +40,14 @@ YUSXNN/1130/1600 ZATSYM/1810
 """,
 }
 LIMIT = 144
+
+
+def capacity(source):
+    return 2 * LIMIT if source == "airline_3u" else LIMIT
+
+
+def _limit(watch):
+    return capacity(watch.get("source"))  # older CZ/TV checkpoints have no source
 
 
 def _windows(source, airports):
@@ -113,7 +128,7 @@ def start(source, today, directory, airports, previous, used):
         if overnight:
             late.append(pair)
         pending.extend([minute, pair] for minute in slots)
-    result = dict(day=str(today), pending=sorted(pending), total=len({p for _, p in pending}),
+    result = dict(source=source, day=str(today), pending=sorted(pending), total=len({p for _, p in pending}),
                   checked=[], late=late, failed=[], received=0, used=used)
     yesterday = str(today - timedelta(days=1))
     if previous.get("day") == yesterday:
@@ -122,7 +137,7 @@ def start(source, today, directory, airports, previous, used):
     # Keep the first ten history jobs, overnight work, sixteen gap queries,
     # eight regular searches and all eight delay retries ahead of extra polls.
     reserved = 10 + len(result.get("follow", ())) + 16 + 8 + 8
-    budget = min(8, LIMIT - used - len(pending) - reserved)
+    budget = min(8, capacity(source) - used - len(pending) - reserved)
     if budget > 0:
         extra = _checkpoints(recent, pending, budget)
         if extra:
@@ -135,7 +150,7 @@ def promote(jobs, watch):
     """Keep previous-day catch-up work in the original queue, never request it twice."""
     follow = [[q, 1] for q in watch.get("follow", [])]
     others = [job for job in jobs if job not in follow]
-    return (others[:10] + follow + others[10:])[:LIMIT]
+    return (others[:10] + follow + others[10:])[:_limit(watch)]
 
 
 def review_gaps(source, today, directory, airports, state):
@@ -213,9 +228,9 @@ def due(watch, now):
         if pair not in ready:
             ready.append(pair)
     # Under pressure, visit new directions first. Late repeats can still be
-    # carried to tomorrow. Both sequential lookups count against LIMIT.
+    # carried to tomorrow. Both sequential lookups count against the cap.
     ready.sort(key=lambda p: p in watch["checked"])
-    return ready[:max(0, min(2, LIMIT - watch["used"]))]
+    return ready[:max(0, min(2, _limit(watch) - watch["used"]))]
 
 
 def update_overview(status, directory, day, rows):
@@ -234,7 +249,7 @@ def update_overview(status, directory, day, rows):
         _, saved = history.read_day(directory.parent / "movements", day)
         arrivals = history.unambiguous(saved)
         candidates = [r for r in rows if r.get("flight_date", day) == day and
-                      (r.get("flight_no") or "").startswith(("CZ", "TV", "CSN", "TBA"))]
+                      (r.get("flight_no") or "").startswith(("CZ", "TV", "CSN", "TBA", "3U", "CSC"))]
         typed = {(flight_identity(r["flight_no"]), r.get("origin"), r.get("destination"))
                  for r in visible_rows(client_records(candidates, day), day)
                  if r.get("source") != "demo" and r.get("actual_aircraft") in AIRCRAFT_TYPES}
@@ -257,6 +272,20 @@ def update_overview(status, directory, day, rows):
 def pending_times(source, payload, pair, day):
     """Expected or scheduled clocks are polling hints only, never proof of flight."""
     clocks = []
+    if source == "airline_3u":
+        for r in payload:
+            if (not isinstance(r, dict) or r.get("airlineCode") != "3U"
+                    or r.get("deptCityCode") != pair[:3] or r.get("destCityCode") != pair[3:]
+                    or r.get("deptFlightDate") != day or r.get("flightStatus") not in ("起飞", "计划", "延误")
+                    or r.get("ata") or str(r.get("stopCode")) != "0" or r.get("stopairport")
+                    or r.get("alternateFlightDetails")):
+                continue
+            # Do not attach an ETA to the scheduled day after a midnight delay.
+            date, time = r.get("estimateDestDate"), r.get("eta")
+            if not date or not time:
+                date, time = r.get("destFlightDate"), r.get("sta")
+            clocks.append(f"{date} {time}")
+        return clocks
     if source == "airline_cz":
         for r in payload:
             if (isinstance(r, dict) and r.get("depArp") == pair[:3] and r.get("arvArp") == pair[3:]
@@ -287,7 +316,7 @@ def follow_delays(watch, now, pair, clocks):
     pending = watch["pending"]
     revisits = watch.get("revisits", [])
     if (not clocks or revisits.count(pair) >= 2 or len(revisits) >= 8
-            or watch["used"] + len(pending) >= LIMIT):
+            or watch["used"] + len(pending) >= _limit(watch)):
         return
     minute = now.hour * 60 + now.minute
     next_visit = min((t for t, p in pending if p == pair), default=None)
@@ -321,7 +350,7 @@ def record(watch, now, pair, count, incomplete=False):
     if count is None:
         if pair not in watch["failed"]:
             watch["failed"].append(pair)
-            if (minute + 30 <= 1439 and watch["used"] + len(pending) < LIMIT
+            if (minute + 30 <= 1439 and watch["used"] + len(pending) < _limit(watch)
                     and not any(p == pair for _, p in pending)):
                 pending.append([minute + 30, pair])
                 pending.sort()

@@ -197,7 +197,7 @@ def departures(status, now, completed):
     day = str(now.date())
     grouped = defaultdict(set)
     by_number = defaultdict(list)
-    for op in ("CZ", "TV"):
+    for op in BOARDS:
         try:
             watch = status["movement_feed"]["airline_" + op.lower()]["today_watch"]
             if watch.get("day") != day or not isinstance(watch.get("departures"), dict):
@@ -230,7 +230,7 @@ def departures(status, now, completed):
 
 def local_departures(roots, fn, now, arrivals):
     """A new empty board must not bring a departure back from an older mirror."""
-    if fn[:2] not in ("CZ", "TV"):
+    if fn[:2] not in BOARDS:
         return []
     snapshots = []
     for root in roots:

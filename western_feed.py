@@ -44,7 +44,7 @@ TV = "https://www.tibetairlines.com.cn"
 # a flight number, useful after the actual radar callsign has been observed.
 PRIORITY = {
     "airline_3u": "CTULXA LXACTU CTULZY LZYCTU CKGLXA LXACKG XIYAKU AKUXIY TFULXA LXATFU "
-                  "TFULZY LZYTFU CTUXNN XNNCTU TFUXNN XNNTFU XIYLXA LXAXIY",
+                  "TFULZY LZYTFU CTUXNN XNNCTU TFUXNN XNNTFU XIYLXA LXAXIY TFUYIN YINTFU",
     "airline_cz": "URCKHG KHGURC URCHTN HTNURC URCYIN YINURC URCTWC TWCURC URCAKU AKUURC "
                   "URCKRL KRLURC URCKCA KCAURC URCAAT AATURC URCQSZ QSZURC URCTCG TCGURC",
     "airline_tv": "TV9874 TV9867 TV9882 TV9730 TV9844 TV6083 TV9884 TV9957",
@@ -183,6 +183,15 @@ def note_departures(watch, source, payload, pair, now):
                 scheduled, off = row["schDepDt"], row.get("actDepDt")
                 valid = (row.get("fltSts") == "AIR" and not row.get("actArvDt")
                          and row.get("actDepArp") == a and row.get("actArvArp") in (None, "", b))
+            elif source == "airline_3u":
+                fn, a, b = row["flightNo"], row["deptCityCode"], row["destCityCode"]
+                if (row.get("airlineCode") != "3U" or str(row.get("stopCode")) != "0"
+                        or row.get("stopairport") or row.get("alternateFlightDetails")):
+                    continue
+                scheduled = row["deptFlightDate"] + " " + row["std"]
+                valid = (row.get("flightStatus") == "起飞" and not row.get("ata")
+                         and not row.get("actualDestDate") and row.get("actualDeptDate") and row.get("atd"))
+                off = row["actualDeptDate"] + " " + row["atd"] if valid else None
             else:
                 fn = row["FlightNumber"]
                 a, b = row["DepartureAirport"]["LocationCode"], row["ArrivalAirport"]["LocationCode"]
@@ -914,7 +923,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
     if not early and state.get("day") != str(today):
         jobs = plan(source, today, directory, index, airports)
         jobs = monitor_plan(jobs, source, today, directory)
-        cap = 288 if source == "airline_3u" else 144
+        cap = western_watch.capacity(source)
         jobs = reserve_night_slots(jobs, len(jobs) + night.get("cursor", 0) - cap)
         state.update(day=str(today), jobs=jobs, cursor=0, attempts=0)
     watch = None
@@ -926,21 +935,28 @@ async def collect(client, source, state, now, directory, index, airports, tails,
             state["today_watch"] = watch
             if not state["cursor"]:
                 state["jobs"] = western_watch.promote(state["jobs"], watch)
-        western_watch.review_gaps(source, today, directory, airports, state)
+                if source == "airline_3u":
+                    # Keep timed, numbered and core queries ahead of rotating
+                    # discovery when sharing two calls per sweep with live work.
+                    jobs = state["jobs"]
+                    over = len(jobs) + used + len(watch["pending"]) + 8 - western_watch.capacity(source)
+                    state["jobs"] = reserve_night_slots(jobs, over)
+        if source != "airline_3u":
+            western_watch.review_gaps(source, today, directory, airports, state)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
     state["untyped"] = [_waiting(v) for v in pending.values()]
     queue = night if early else state
     start = queue["cursor"]
     limit = 2 if source == "airline_3u" else 1
     # The same cap applies even if pushes trigger extra daytime sweeps.
-    remaining = 144 * limit - (0 if early else night.get("cursor", 0))
-    jobs = queue["jobs"][start:min(start + limit, remaining)]
+    jobs = queue["jobs"][start:start + limit]
     if watch is not None:
         due = western_watch.due(watch, now)
-        if due:
-            jobs = [(query, 0) for query in due]
-        elif watch["used"] + len(watch["pending"]) >= western_watch.LIMIT:
-            jobs = []  # reserve all remaining live slots even on extra push-triggered runs
+        # A live lookup replaces one historical slot, never both on a
+        # two-query board. Reserve later polls even on push-triggered runs.
+        spare = western_watch.capacity(source) - watch["used"] - len(watch["pending"])
+        keep = max(0, min(limit - len(due), spare))
+        jobs = [(query, 0) for query in due] + jobs[:keep]
     for query, age in jobs:
         if state["checked"]:
             await asyncio.sleep(2)

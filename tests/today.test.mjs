@@ -20,6 +20,10 @@ test("western status uses dated arrival evidence and hides missing or invalid co
                       {...summary, TV:{...TV, checked:45}}, {...summary, TV:{...TV, checked:"16"}}]) {
     assert.equal(westernBrief(bad), "");
   }
+  const sc = {directions:18, checked:10, failed:1, arrivals:12, identified:11};
+  assert.equal(westernBrief({...summary, "3U":sc}), line +
+    "川航另查 10/18 个方向，1 个方向待重试，确认到达 12 个航段，机型已核实 11 个。");
+  assert.equal(westernBrief({...summary, "3U":{...sc,identified:13}}), line);
   const empty = {...CZ, arrivals:0, identified:0};
   assert.match(westernBrief({...summary, CZ:empty, TV:empty}), /暂未收到实际到达记录/);
 });
