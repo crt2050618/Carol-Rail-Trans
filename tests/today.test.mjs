@@ -8,6 +8,13 @@ const context = {window: {}, URL, document: {currentScript: {src: "https://examp
 vm.runInNewContext(readFileSync(new URL("../frontend/js/library.js", import.meta.url), "utf8"), context);
 const {todayRecord} = context.window.AeroLibrary;
 
+test("equipment evidence identifies the carrier by IATA or ICAO flight number", () => {
+  const {equipmentLabel} = context.window.AeroLibrary;
+  for (const n of ["CZ6811", "csn6811"]) assert.equal(equipmentLabel(n), "南航 + Trip.com");
+  for (const n of ["TV9824", " TBA9824 "]) assert.equal(equipmentLabel(n), "藏航 + Trip.com");
+  for (const n of [null, "3U6352", "TBA", "CZ1?"]) assert.equal(equipmentLabel(n), "航司 + Trip.com");
+});
+
 test("western status uses dated arrival evidence and hides missing or invalid counts", () => {
   const {westernBrief} = context.window.AeroLibrary;
   const CZ = {directions:39, checked:17, failed:0, arrivals:17, identified:4};

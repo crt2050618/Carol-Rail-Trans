@@ -1,4 +1,4 @@
-"""Fill-only, type-only checks for independently timed CZ arrivals."""
+"""Fill-only, type-only checks for independently timed CZ / TV arrivals."""
 import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -22,7 +22,7 @@ LEG = west.Leg("airline_cz", FN, "URC", "YIN", START - timedelta(minutes=80),
 DAY = LEG.day
 AIRPORTS = {"URC", "YIN"}
 ITEM = ("URC", "YIN", "7M8", "23:00", "00:01")
-SAMPLE = ["736", "B38M", 25, 9]
+SAMPLE = frozenset({"B38M"})
 BODY = """<tr><td>Thu, Dec 31</td><td>Urumqi <span>(URC)</span></td><td>Yining (YIN)</td>
 <td>7M8</td><td>23:00</td><td>00:01</td><td><b>Arrived</b></td></tr>"""
 HTML = f"""<title>China Southern Airlines {FN} Flight Status</title>
@@ -90,7 +90,7 @@ def test_non_arrival_or_ambiguous_row_cannot_supply_an_aircraft(old, new):
 def test_airline_clocks_and_control_are_both_required():
     for code in ("738", "73H"):
         item = (*ITEM[:2], code, *ITEM[3:])
-        assert eq.confirm(LEG, item, ["732", "B738", 50, 17], NOW)["actual_aircraft"] == "B738"
+        assert eq.confirm(LEG, item, frozenset({"B738"}), NOW)["actual_aircraft"] == "B738"
         assert not eq.confirm(LEG, item, SAMPLE, NOW)
     assert not eq.confirm(LEG, ITEM, None, NOW)
     assert not eq.confirm(LEG, None, SAMPLE, NOW)
@@ -148,7 +148,7 @@ def test_public_lookup_checks_rules_and_uses_only_approved_host():
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            for value in ("TV9823", "CZ6823/other", "CZ99999", "CZ７８９"):
+            for value in ("CA9823", "CZ6823/other", "CZ99999", "CZ７８９"):
                 with pytest.raises(ValueError):
                     await eq.fetch(client, value, NOW.date())
             return await eq.fetch(client, FN, NOW.date())
@@ -214,3 +214,117 @@ def test_no_retries_after_refusal_and_no_fallback_to_schedules(tmp_path, monkeyp
     assert eq._retry(NOW, "Sun, 03 Jan 2027 00:00:00 GMT") == NOW.replace(day=3, hour=8, minute=0)
     asyncio.run(eq.review(NOW + timedelta(days=1), state, directory, [], AIRPORTS, events))
     assert track["last_try"] == NOW.isoformat() and len(events) == 1
+
+
+TV = replace(LEG, source="airline_tv", number="TV9820", origin="LXA", destination="CTU")
+TV_HTML = HTML.replace("China Southern Airlines", "Tibet Airlines").replace(FN, TV.number).replace(
+    "(URC)", "(LXA)").replace("(YIN)", "(CTU)").replace("7M8", "31N")
+TV_FACT = ("LXA", "CTU", "31N", "23:00", "00:01")
+
+
+@pytest.mark.parametrize("code,expected", [("31N", "A19N"), ("31B", "A319"), ("332", "A332")])
+def test_tibet_uses_only_the_reported_code_for_that_date(code, expected):
+    page = TV_HTML.replace("31N", code)
+    facts = eq.parse(page, TV.number, NOW.date())
+    assert facts == eq.parse(page.replace("Tibet", "Xizang"), TV.number, NOW.date())
+    allowed = frozenset({"A19N", "A319", "A332"})
+    event = eq.confirm(TV, facts[DAY], allowed, NOW)
+    assert event["actual_aircraft"] == expected and event["equipment_code"] == code
+    assert event["movement_source"] == "airline_tv"
+    assert not event["registration"] and not event["icao_hex"]
+    assert not eq.confirm(TV, facts[DAY], allowed - {expected}, NOW)
+    assert not eq.confirm(replace(TV, source="airline_cz"), facts[DAY], allowed, NOW)
+    assert not eq.confirm(TV, ("SHA", "CTU", *TV_FACT[2:]), allowed, NOW)
+    assert not eq.confirm(TV, ("LXA", "SHA", *TV_FACT[2:]), allowed, NOW)
+    assert not eq.confirm(TV, ("LXA", "CTU", "7M8", *TV_FACT[3:]), allowed, NOW)
+
+
+def test_generic_codes_connecting_flights_and_wrong_operators_are_unsafe():
+    for code in ("JET", "319", "320", "19N", "7M8", "73H", "31A"):
+        assert not eq.parse(TV_HTML.replace("31N", code), TV.number, NOW.date())
+    for name in ("China Southern Airlines", "Other", "Tibet Airlines Express"):
+        with pytest.raises(ValueError):
+            eq.parse(TV_HTML.replace("Tibet Airlines", name), TV.number, NOW.date())
+    ref = {(DAY, TV.number): (tuple(west.receipt(TV)[:6]), "A319")}
+    gaps = {TV.number: [(TV, {"A19N", "A319"})]}
+    assert not eq.matches(TV.number, {DAY: TV_FACT}, gaps, ref, NOW)
+    assert not eq.matches("TV9824", {DAY: TV_FACT}, gaps, {}, NOW)
+
+
+@pytest.mark.parametrize("alias", [("B-1231", "780001"), ("B-1231", "780009"), ("B-1239", "780001")])
+def test_tibet_control_cannot_change_identity_across_types(alias):
+    day = NOW.date()
+    rows = {"A19N": {(day - timedelta(days=i), f"TV{9810+i}", f"B-123{i}", f"78000{i}")
+                     for i in range(3)}}
+    assert eq._tv_fleet(rows, day) == {"A19N"}
+    rows["A319"] = {(day - timedelta(days=8), "TV9823", *alias)}
+    assert eq._tv_fleet(rows, day) == {"A19N"}
+    rows["A319"] = {(day - timedelta(days=7), "TV9823", *alias)}
+    assert not eq._tv_fleet(rows, day)
+
+
+def tv_seed(root):
+    directory = root / "flights"
+    movements = root / "movements"
+    directory.mkdir()
+    save_rows(directory / (DAY + ".json"), [])
+    history.store(movements, [(TV.source, DAY, "LXACTU", [west.receipt(TV)])], NOW)
+    for i in range(3):
+        shift = timedelta(days=i+1)
+        leg = replace(TV, number=f"TV{9800+i}", scheduled=TV.scheduled-shift,
+                      departed=TV.departed-shift, landed=TV.landed-shift)
+        event = observed(leg.number, leg.day, "LXA", "CTU", "A19N", TV.source, NOW, f"B-123{i}",
+                         f"78000{i}", status="landed", dep_date_actual=leg.day, dep_time_actual="23:00",
+                         arr_date_actual=str(leg.landed.date()), arr_time_actual="00:01")
+        save_rows(directory / (leg.day + ".json"), [event])
+        history.store(movements, [(TV.source, leg.day, "LXACTU", [west.receipt(leg)])], NOW)
+    return directory
+
+
+def test_tibet_refresh_is_fill_only_requires_an_independent_fleet_and_preserves_queues(tmp_path, monkeypatch):
+    directory = tv_seed(tmp_path)
+    events, state = [], {}
+    airports = {"CTU", "LXA"}
+
+    async def fetch(client, number, today):
+        assert number == TV.number
+        return eq.parse(TV_HTML, number, today)
+
+    monkeypatch.setattr(eq, "fetch", fetch)
+    asyncio.run(eq.review(NOW, state, directory, [], airports, events))
+    assert len(events) == 1 and events[0]["actual_aircraft"] == "A19N"
+    assert state["equipment_history"]["matched"] == 1
+    assert not eq.eligible(directory, [DAY], NOW, airports, [], [])[0]
+    days = [str(NOW.date() - timedelta(days=x)) for x in range(1, 5)]
+    assert not eq.eligible(directory, days, NOW, airports, [], events)[0]
+    assert not eq.eligible(directory, days, NOW, airports, [], [dict(events[0], flight_no="TBA9820")])[0]
+    save_rows(directory / (DAY + ".json"), events)
+    assert not eq.eligible(directory, days, NOW, airports, [], [])[0]
+
+
+@pytest.mark.parametrize("problem", ["ambiguous_route", "wrong_clock", "circulation", "no_tail",
+                                     "wrong_status", "short_reference", "unknown_tail"])
+def test_weak_tibet_references_are_not_a_basis_for_confirmation(tmp_path, problem):
+    import json
+
+    directory = tv_seed(tmp_path)
+    days = [str(NOW.date() - timedelta(days=x)) for x in range(1, 5)]
+    path = directory / (days[-1] + ".json")
+    row, = json.loads(path.read_bytes())
+    if problem == "ambiguous_route":
+        other = replace(TV, origin="CTU", destination="SHA")
+        history.store(tmp_path / "movements", [(TV.source, DAY, "CTUSHA", [west.receipt(other)])], NOW)
+    elif problem == "wrong_clock":
+        row["dep_time_actual"] = "23:15"
+    elif problem == "circulation":
+        row["source"] = "trip_history"
+    elif problem == "no_tail":
+        row["registration"] = ""
+    elif problem == "wrong_status":
+        row["status"] = "scheduled"
+    elif problem == "short_reference":
+        row["icao_hex"] = "780001"
+    elif problem == "unknown_tail":
+        row["registration"] = "B-1230"
+    save_rows(path, [row])
+    assert not eq.eligible(directory, days, NOW, {"LXA", "CTU", "SHA"}, [], [])[0]

@@ -757,7 +757,7 @@
                     <td class="text-sm">
                       ${r.is_special_livery ? `<span class="badge badge-gold"><ap-icon name="paint"></ap-icon> ${esc(r.livery_name)}</span>` : esc(r.cabin_layout || "-")}
                     </td>
-                    <td>${sourceBadge(r.source)}</td>
+                    <td>${sourceBadge(r.source, r.flight_no || d.flight_no)}</td>
                   </tr>`;
                   })
                   .join("")}
@@ -1181,7 +1181,7 @@
                           <td><button class="link-btn mono" data-origin="${esc(r.origin)}" data-dest="${esc(r.destination)}" data-jump-flight="${esc(r.flight_no)}">${esc(r.flight_no)}</button></td>
                           <td class="mono">${esc(r.origin || "-")} → ${esc(r.destination || "-")}</td>
                           <td class="mono">${esc(AeroLibrary.model(r.actual_aircraft, d.registration, r.flight_date))}</td>
-                          <td>${sourceBadge(r.source)}</td>
+                          <td>${sourceBadge(r.source, r.flight_no)}</td>
                         </tr>`
                         )
                         .join("")}

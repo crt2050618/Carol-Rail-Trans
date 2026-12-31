@@ -774,6 +774,13 @@ window.AeroLibrary = (() => {
         : "暂未收到实际到达记录。") + sichuan;
   }
 
-  return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, variant, renderToday, todayRecord, westernBrief,
+  function equipmentLabel(flight) {
+    const key = String(flight || "").trim().toUpperCase();
+    const airline = /^(?:CZ|CSN)\d{3,4}$/.test(key) ? "南航"
+      : /^(?:TV|TBA)\d{3,4}$/.test(key) ? "藏航" : "航司";
+    return airline + " + Trip.com";
+  }
+
+  return {init, remember, open, favoriteButton, latest: () => recent[0], setModels, model, variant, renderToday, todayRecord, westernBrief, equipmentLabel,
     registration, mountPhoto, matchedPhoto, commonsPhoto, addFlightLogo, addFlightLogos};
 })();

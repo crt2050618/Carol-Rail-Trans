@@ -1,4 +1,4 @@
-"""Corroborate a completed western CZ leg with an explicit historical type.
+"""Corroborate a completed western CZ or TV leg with an explicit historical type.
 
 Use one public status lookup per hour at most, for this non-commercial project.
 Trip.com / VariFlight supply an independent check, never an airline movement
@@ -7,7 +7,7 @@ or an aircraft identity. Keep no page, timetable, cookie or personal data.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 import re
@@ -25,7 +25,11 @@ import western_tracks
 HOME = "https://www.trip.com/"
 AGENT = "AeroPattern"
 # Only explicit equipment. In particular 732, 736 and 73P are not evidence.
-MODELS = {"7M8": "B38M", "738": "B738", "73H": "B738"}
+MODELS = {
+    "CZ": {"7M8": "B38M", "738": "B738", "73H": "B738"},
+    "TV": {"31B": "A319", "31N": "A19N", "332": "A332"},
+}
+CARRIERS = {"CZ": ("China Southern Airlines",), "TV": ("Tibet Airlines", "Xizang Airlines")}
 WEEK = "Mon Tue Wed Thu Fri Sat Sun".split()
 MONTH = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 DAYS = 6
@@ -107,7 +111,8 @@ def parse(page, number, today):
     p.feed(page)
     p.close()
     text = " ".join(p.text)
-    if (not (p.title or "").startswith(f"China Southern Airlines {number} Flight Status")
+    titles = tuple(f"{name} {number} Flight Status" for name in CARRIERS.get(number[:2], ()))
+    if (not (p.title or "").startswith(titles)
             or "VariFlight" not in text or not _recent(text, today)
             or p.headings != 1 or p.tables != 1 or p.in_table
             or p.rows[:2] != [["Date", "Airport", "Aircraft Type", "Departure", "Arrival", "Status"],
@@ -125,7 +130,7 @@ def parse(page, number, today):
         day = labels[row[0]]
         duplicate = day in found
         found[day] = None
-        if (duplicate or len(row) != 7 or row[-1] != "Arrived" or row[3] not in MODELS
+        if (duplicate or len(row) != 7 or row[-1] != "Arrived" or row[3] not in MODELS[number[:2]]
                 or not all(CLOCK.fullmatch(t) for t in row[4:6])):
             continue
         pair = [re.search(r"\(([A-Z]{3})\)$", v) for v in row[1:3]]
@@ -141,31 +146,73 @@ def _within(clock, actual):
     return min(abs(delta), 1440 - abs(delta)) <= 1
 
 
-def confirm(leg, item, context, now, *, edition="www", provider="Trip.com / VariFlight"):
-    """Use the airline's clocks. The nearby fleet sample can only veto a match."""
-    if not item or not context:
+def _region(leg):
+    pair = {leg.origin, leg.destination}
+    near = west.XINJIANG if leg.number.startswith("CZ") else west.PLATEAU
+    return pair <= west.WEST and bool(pair & near)
+
+
+def confirm(leg, item, allowed, now):
+    """Use only the page's explicit code. Fleet context may veto it."""
+    if not item or not allowed:
         return None
     a, b, code, off, on = item
-    model = MODELS.get(code)
-    if (not model or leg.source != "airline_cz" or not re.fullmatch(r"CZ[0-9]{3,4}", leg.number)
+    carrier = leg.number[:2]
+    model = MODELS.get(carrier, {}).get(code)
+    if (not model or model not in allowed or leg.source != "airline_" + carrier.lower()
+            or not re.fullmatch(r"(CZ|TV)[0-9]{3,4}", leg.number)
             or leg.registration or leg.model or (leg.origin, leg.destination) != (a, b)
-            or not {a, b} <= west.WEST or not {a, b} & west.XINJIANG
-            or not history.valid(leg.day, west.receipt(leg))
+            or not _region(leg) or not history.valid(leg.day, west.receipt(leg))
             or leg.landed > now - timedelta(minutes=5)
-            or not _within(off, leg.departed) or not _within(on, leg.landed)
-            or context[1] != model):
+            or not _within(off, leg.departed) or not _within(on, leg.landed)):
         return None
     return observed(
         leg.number, leg.day, a, b, model, "trip_history", now, status="landed",
         movement_source=leg.source, model_source="trip_history", equipment_code=code,
-        equipment_provider=provider, equipment_edition=edition, evidence_url=HOME,
+        equipment_provider="Trip.com / VariFlight", equipment_edition="www", evidence_url=HOME,
         dep_time_sched=leg.scheduled.strftime("%H:%M"),
         dep_time_actual=leg.departed.strftime("%H:%M"), arr_time_actual=leg.landed.strftime("%H:%M"),
         dep_date_actual=str(leg.departed.date()), arr_date_actual=str(leg.landed.date()))
 
 
+def _tv_reference(row, leg):
+    """Only a dated, identified aircraft can be a control. Never use our own output."""
+    if (row.get("source") not in {"airline_tv", "verified_history"}
+            or row.get("movement_source", "airline_tv") != "airline_tv"
+            or row.get("status") != "landed"
+            or (leg.model and leg.model != row.get("actual_aircraft"))
+            or not re.fullmatch(r"B-[0-9][0-9A-Z]{3}", row.get("registration") or "")
+            or not re.fullmatch(r"[0-9A-F]{6}", row.get("icao_hex") or "")):
+        return False
+    return (row.get("origin") == leg.origin and row.get("destination") == leg.destination
+            and row.get("dep_date_actual") == str(leg.departed.date())
+            and row.get("arr_date_actual") == str(leg.landed.date())
+            and row.get("dep_time_actual") == leg.departed.strftime("%H:%M")
+            and row.get("arr_time_actual") == leg.landed.strftime("%H:%M"))
+
+
+def _tv_fleet(samples, day):
+    """Reject types absent from recent, independently identified TV movements."""
+    nearby = defaultdict(list)
+    by_tail, by_hex = defaultdict(set), defaultdict(set)
+    for model, values in samples.items():
+        for d, fn, tail, hx in values:
+            if abs((d - day).days) <= 7:
+                nearby[model].append((d, fn, tail, hx))
+                by_tail[tail].add((hx, model))
+                by_hex[hx].add((tail, model))
+    allowed = set()
+    for model, values in nearby.items():
+        if (model in MODELS["TV"].values()
+                and len({v[2] for v in values}) >= 3
+                and len({v[0] for v in values}) >= 2 and len({v[1] for v in values}) >= 2
+                and all(len(by_tail[t]) == len(by_hex[h]) == 1 for _, _, t, h in values)):
+            allowed.add(model)
+    return frozenset(allowed)
+
+
 def eligible(directory, days, now, airports, current, events):
-    """Return layout-checked gaps and independent controls, without modifying any file."""
+    """Return corroborated gaps and independent controls, without modifying any file."""
     targets, pending, controls = {}, defaultdict(list), {}
     days = sorted(days)
     if not days:
@@ -180,36 +227,54 @@ def eligible(directory, days, now, airports, current, events):
         else:
             layouts.add(row[:6])
     queued = {(e["flight_date"], flight_identity(e["flight_no"])) for e in events}
+    tv_samples, tv_routes = defaultdict(set), defaultdict(set)
     for day in days:
         path = directory / (day + ".json")
         today = day == str(now.date())
         if not today and not path.is_file():
             continue
         legs = western_tracks.receipts(directory, day, airports, now)
-        counts = Counter(l.number for l in legs)
+        if not legs:
+            continue
+        counts = Counter(leg.number for leg in legs)
+        tv = {(leg.number, leg.origin): leg for leg in legs if leg.source == "airline_tv"}
+        for leg in tv.values():
+            tv_routes[leg.number].add((leg.origin, leg.destination))
+        # Even an unassigned aircraft, a pending route or an ICAO alias
+        # blocks a type-only addition for this number and day.
+        rows = current if today else read_rows(path.read_bytes(), day)
+        known = set()
+        for r in rows:
+            fn = flight_identity(r["flight_no"])
+            known.add(fn)
+            leg = tv.get((fn, r.get("origin")))
+            if leg and _tv_reference(r, leg):
+                model = r.get("actual_aircraft")
+                tv_samples[model].add((leg.scheduled.date(), fn, r["registration"], r["icao_hex"]))
+                if counts[fn] == 1:
+                    controls[day, fn] = tuple(west.receipt(leg)[:6]), model
         for leg in legs:
-            fn, a, b = leg.number, leg.origin, leg.destination
-            receipt = tuple(west.receipt(leg)[:6])
-            if (counts[fn] != 1 or (day, fn) in queued or receipt not in layouts or leg.model
-                    or not {a, b} <= west.WEST or not {a, b} & west.XINJIANG):
+            fn = leg.number
+            if (counts[fn] != 1 or fn in known or (day, fn) in queued or leg.model or not _region(leg)):
                 continue
+            if leg.source == "airline_cz":
+                receipt = tuple(west.receipt(leg)[:6])
+                if receipt not in layouts:
+                    continue
+                pending[fn].append(history.compact(day, receipt))
             targets[day, fn] = leg
-            pending[fn].append(history.compact(day, receipt))
     ctx = cz_context.context([root], pending, str(now.date()))
-    grouped = defaultdict(list)
-    for (day, fn), leg in targets.items():
-        sample = ctx.get("/".join((fn, day, leg.origin, leg.destination)))
-        if sample and sample[1] in MODELS.values():
-            grouped[day].append((leg, sample))
     gaps = defaultdict(list)
-    for day, items in grouped.items():
-        rows = current if day == str(now.date()) else read_rows((directory / (day + ".json")).read_bytes(), day)
-        # This source is fill-only. Preserve even a route-less or pending
-        # observation and block all aliases and possible connecting sectors.
-        known = {flight_identity(r["flight_no"]) for r in rows}
-        for leg, sample in items:
-            if leg.number not in known:
-                gaps[leg.number].append((leg, sample))
+    fleet = {day: _tv_fleet(tv_samples, date.fromisoformat(day)) for day in days}
+    for (day, fn), leg in targets.items():
+        if leg.source == "airline_tv":
+            # TV's status page can join several legs into a single row.
+            if len(tv_routes[fn]) == 1 and fleet[day]:
+                gaps[fn].append((leg, fleet[day]))
+        else:
+            sample = ctx.get("/".join((fn, day, leg.origin, leg.destination)))
+            if sample and sample[1] in MODELS["CZ"].values():
+                gaps[fn].append((leg, frozenset({sample[1]})))
     return dict(gaps), controls
 
 
@@ -220,7 +285,7 @@ def matches(number, facts, gaps, controls, now):
         if ref:
             row, model = ref
             if (row[1:3] == (a, b) and _within(off, datetime.fromisoformat(row[4]))
-                    and _within(on, datetime.fromisoformat(row[5])) and MODELS.get(code) != model):
+                    and _within(on, datetime.fromisoformat(row[5])) and MODELS[number[:2]].get(code) != model):
                 return []
     return [event for leg, sample in gaps.get(number, ())
             if leg.number == number and (event := confirm(leg, facts.get(leg.day), sample, now))]
@@ -249,7 +314,7 @@ async def _read(client, url, media, limit):
 
 
 async def fetch(client, number, today):
-    if not re.fullmatch(r"CZ[0-9]{3,4}", number):
+    if not re.fullmatch(r"(CZ|TV)[0-9]{3,4}", number):
         raise ValueError("Invalid carrier")
     url = HOME + "flights/status-" + number.lower() + "/"
     directives = await _read(client, HOME + "robots.txt", "text/plain", 100000)

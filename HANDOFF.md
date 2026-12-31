@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Tibet Airlines equipment cross-checks for direct segments
+
+- Published d47cfad and verified the live Pages build at 17:19:39 BJT and desktop sync at 17:20:29. Both matched all 305 additions (171/353 CZ, 134/330 TV), all 1,037 earlier aircraft and 378 remaining arrival records. Fixed-cohort coverage rose from 60.29% to 78.02% (1,342/1,720). The 70 type-only observations do not supply a registration or picture. The [17:15 collector](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52937883117) also filled the Dec 31 CZ6811 URC–HTN arrival automatically (07:40–09:21 BJT, B38M). Overlapping observations on Dec 27–29 did not create duplicates.
+- Reuse the optional hourly lookup for direct TV services, inside the existing HTTP, timeout and backoff budget. Require an explicit completed equipment code (31N, 31B or 332), exact scheduled service day, unique sector and both actual local clocks within one minute of the airline. See [slot code table, p. 4](https://slotcoordination.nl/wp-content/uploads/2025/09/Capacity-declaration-summer26v1.0.pdf#page=4) and [ICAO map](https://ifset.icao.int/Home/GetAircraftMap). Match no end-to-end timetable or generic family to a connecting segment. Keep the aircraft blank when a service was operated by different aircraft at an intermediate airport and the segment itself lacks confirmation.
+- For each TV type require independently identified aircraft on at least two dates and two flight numbers with three distinct one-to-one registration and Mode S pairs within seven days. Reject conflicting controls and never learn from trip_history. Existing, queued and route-pending observations take precedence. Both clients now display the corresponding airline with Trip.com. Public status page checks are limited to the existing noncommercial use.
+- 684 Python and 57 JavaScript tests passed with the existing Starlette deprecation warning. The pure-stdlib build and browser checks at 1366, 390 and 320 px passed. The next batch is tracked separately from these production figures.
+
 ## 2026-12-31 — Type-only verification for completed western CZ flights
 
 - 6fbd072 verified CZ8604 KHG–URC on Dec 22 (B-7997, B738). Confirmed both client views at 235 of the original 683 gaps, 101 CZ and 134 TV. The original and delayed gate times remain separate from actual airborne times.

@@ -22,7 +22,7 @@ window.AeroUI = (() => {
     }, duration);
   }
 
-  function sourceBadge(source) {
+  function sourceBadge(source, flight) {
     const map = {
       demo: ["示例演示", "badge-demo"],
       adsb_lol: ["实时雷达", "badge-real"],
@@ -31,7 +31,7 @@ window.AeroUI = (() => {
       airline_tv: ["藏航联合核验", "badge-real"],
       airline_cz: ["南航实况", "badge-real"],
       verified_history: ["历史实飞核验", "badge-real"],
-      trip_history: ["南航 + Trip.com", "badge-real"],
+      trip_history: [source === "trip_history" ? AeroLibrary.equipmentLabel(flight) : "", "badge-real"],
       airport_ctu: ["双流机场与雷达", "badge-real"],
       airport_syx: ["三亚凤凰机场", "badge-real"],
       airport_hak: ["海口美兰机场与雷达", "badge-real"],
@@ -48,7 +48,7 @@ window.AeroUI = (() => {
       fr24: ["FR24", "badge-real"],
     };
     const [label, cls] = map[source] || [source || "未知", ""];
-    const note = source === "trip_history" ? ' title="起降以南航为准，机型核对采用 Trip.com 已到达记录，部分数据由 VariFlight 提供。"' : "";
+    const note = source === "trip_history" ? ' title="起降以实际承运航司为准，机型核对采用 Trip.com 已到达记录，部分数据由 VariFlight 提供。"' : "";
     return `<span class="badge ${cls}"${note}>${esc(label)}</span>`;
   }
 
