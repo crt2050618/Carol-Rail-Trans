@@ -40,6 +40,9 @@ YUSXNN/1130/1600 ZATSYM/1810
 """,
 }
 LIMIT = 144
+EVENING_RETRIES = 2
+LAST_RECHECK = 23 * 60 + 30
+RECHECK_INTERVAL = 40
 
 
 def capacity(source):
@@ -377,15 +380,44 @@ def pending_times(source, payload, pair, day):
     return clocks
 
 
-def follow_delays(watch, now, pair, clocks):
+def _evening_room(watch, now):
+    if (watch.get("source") not in ("airline_cz", "airline_tv")
+            or watch.get("day") != str(now.date())
+            or now.hour * 60 + now.minute > LAST_RECHECK - RECHECK_INTERVAL):
+        return 0
+    return max(0, EVENING_RETRIES - len(watch.get("evening_revisits", ())))
+
+
+def history_room(watch, now):
+    """Protect final same-day checks from ordinary rotating historical jobs."""
+    spare = _limit(watch) - watch["used"] - len(watch["pending"])
+    room = _evening_room(watch, now)
+    if room and now.hour >= 16:
+        last = {pair: at for at, pair in watch["pending"]}
+        eligible = sum(at <= LAST_RECHECK - RECHECK_INTERVAL
+                       and pair not in watch.get("evening_revisits", ())
+                       and watch.get("revisits", []).count(pair) < 2
+                       for pair, at in last.items())
+        spare -= min(room, eligible)
+    return max(0, spare)
+
+
+def follow_delays(watch, now, pair, clocks, *, airborne=()):
     """Collect a late arrival today or fill a gap between two busy-route sweeps."""
     pending = watch["pending"]
     revisits = watch.get("revisits", [])
-    if (not clocks or revisits.count(pair) >= 2 or len(revisits) >= 8
+    if (not clocks or revisits.count(pair) >= 2 or pair in watch.get("evening_revisits", ())
             or watch["used"] + len(pending) >= _limit(watch)):
         return
     minute = now.hour * 60 + now.minute
     next_visit = min((t for t, p in pending if p == pair), default=None)
+    evening = len(revisits) >= 8
+    if evening:
+        # Within the same daily limit, allow only a confirmed departure on
+        # this poll with no further visit scheduled for the direction.
+        if now.hour < 18 or not _evening_room(watch, now) or next_visit is not None:
+            return
+        clocks = airborne
     # Reserve two retries for a final delayed service. A busy pair that
     # received a midday check can still have a late arrival after its last slot.
     if next_visit is not None and (pair in revisits or len(revisits) >= 6):
@@ -398,14 +430,14 @@ def follow_delays(watch, now, pair, clocks):
             continue
         if arrival.date() != now.date() or arrival.tzinfo is not None:
             continue
-        at = max(minute + 40, arrival.hour*60 + arrival.minute + 20)
-        if at <= 1410 and (next_visit is None or at + 180 <= next_visit):
+        at = max(minute + RECHECK_INTERVAL, arrival.hour*60 + arrival.minute + 20)
+        if at <= LAST_RECHECK and (next_visit is None or at + 180 <= next_visit):
             choices.append(at)
     if choices:
         # Aim for the last arrival in the gap. Do not delay an existing visit.
         pending.append([max(choices), pair])
         pending.sort()
-        watch.setdefault("revisits", []).append(pair)
+        watch.setdefault("evening_revisits" if evening else "revisits", []).append(pair)
 
 
 def record(watch, now, pair, count, incomplete=False):

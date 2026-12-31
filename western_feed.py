@@ -162,11 +162,12 @@ def parse(source, payload, query, day, airports, now):
 
 
 def note_departures(watch, source, payload, pair, now):
-    """Transient board evidence only. Never save a departure as a completed leg."""
+    """Track current departures and return ETA hints from those same rows only."""
     day = now.date().isoformat()
     if watch.get("day") != day or source not in western_watch.PAIRS:
-        return
+        return []
     active = {}
+    estimates = {}
     rejected = set()
     if source == "airline_tv":
         payload = [r for group in payload if isinstance(group, dict)
@@ -215,15 +216,37 @@ def note_departures(watch, source, payload, pair, now):
                 rejected.add(fn)
                 continue
             active[fn] = at
+            if source == "airline_cz":
+                eta = row.get("latestArvDt")
+            elif source == "airline_tv":
+                eta = row["ArrivalDateTime"].get("Estimated")
+            else:
+                continue
+            # An invalid or disputed estimate must not erase an observed departure.
+            if fn in estimates and estimates[fn] != eta:
+                estimates[fn] = None
+            else:
+                estimates[fn] = eta
         except (AttributeError, TypeError, KeyError, ValueError, OverflowError):
             continue
     if not isinstance(watch.get("departures"), dict):
         watch["departures"] = {}
     by_pair = watch["departures"]
     by_pair.pop(pair, None)  # a successful refresh supersedes only this direction
-    if active.keys() - rejected:
+    numbers = sorted(active.keys() - rejected)
+    if numbers:
         by_pair[pair] = [[fn, active[fn].isoformat(timespec="seconds"), now.isoformat(timespec="seconds")]
-                         for fn in sorted(active.keys() - rejected)]
+                         for fn in numbers]
+    hints = []
+    for fn in numbers:
+        eta = estimates.get(fn)
+        if eta:
+            try:
+                if active[fn] < _stamp(eta) <= active[fn] + timedelta(hours=6):
+                    hints.append(eta)
+            except ValueError:
+                continue
+    return hints
 
 
 def fleet_codes(payload, legs):
@@ -942,6 +965,8 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                     over = len(jobs) + used + len(watch["pending"]) + 8 - western_watch.capacity(source)
                     state["jobs"] = reserve_night_slots(jobs, over)
         if source != "airline_3u":
+            # In-flight upgrades can inherit an older checkpoint with no carrier.
+            watch["source"] = source
             western_watch.review_gaps(source, today, directory, airports, state)
             western_watch.afternoon(source, directory, now, watch)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
@@ -955,7 +980,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         due = western_watch.due(watch, now)
         # A live lookup replaces one historical slot, never both on a
         # two-query board. Reserve later polls even on push-triggered runs.
-        spare = western_watch.capacity(source) - watch["used"] - len(watch["pending"])
+        spare = western_watch.history_room(watch, now)
         keep = max(0, min(limit - len(due), spare))
         jobs = [(query, 0) for query in due] + jobs[:keep]
     for query, age in jobs:
@@ -981,10 +1006,10 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                 queue["attempts"] = 0
             raise
         if age == 0:
-            note_departures(watch, source, payload, query, now)
+            airborne = note_departures(watch, source, payload, query, now)
             clocks = western_watch.pending_times(source, payload, query, day)
             western_watch.record(watch, now, query, len(legs), bool(clocks))
-            western_watch.follow_delays(watch, now, query, clocks)
+            western_watch.follow_delays(watch, now, query, clocks, airborne=airborne)
         else:
             queue["attempts"] = 0
         save_check(state, source, day, query, legs, age)
