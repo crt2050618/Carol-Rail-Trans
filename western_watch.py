@@ -77,7 +77,7 @@ def _recent(source, today, directory):
     return times
 
 
-def _checkpoints(recent, pending, budget):
+def _checkpoints(recent, pending, budget, *, long_gaps=False):
     """Prefer long gaps between polls with repeated arrivals in the prior week."""
     slots = defaultdict(list)
     for at, pair in pending:
@@ -95,6 +95,13 @@ def _checkpoints(recent, pending, budget):
         for at in {(m + 24) // 10 * 10 for _, m in points}:
             if at > 1400 or min(abs(at - t) for t in visits) < 90:
                 continue
+            if long_gaps:
+                # Split a busy direction's long wait. Require a later service
+                # in the history as well as a later visit still on the plan.
+                following = min((t for t in visits if t > at), default=at)
+                if (at > 19 * 60 or following - at < 180
+                        or not any(m >= at + 90 for _, m in points)):
+                    continue
             # Aim to catch arrivals within two hours and save at least
             # 90 minutes on two different days. No predicted flight rows.
             gains = [(day, lag - (at - m)) for day, m, lag in waits
@@ -106,13 +113,20 @@ def _checkpoints(recent, pending, budget):
     choices = {p: best(p) for p in slots}
     added = []
     while choices and len(added) < budget:
-        pair = max(choices, key=lambda p: (choices[p][0], p))
+        candidates = choices
+        if long_gaps and len(added) < 2:
+            # Reserve the first two opportunities for directions that
+            # would otherwise go without a check until much later.
+            initial = [p for p, (gain, at) in choices.items()
+                       if gain and at <= 16 * 60 and at < min(slots[p])]
+            candidates = initial or choices
+        pair = max(candidates, key=lambda p: (choices[p][0], p))
         score, at = choices.pop(pair)
         if not score:
             break
         slots[pair].append(at)
         added.append([at, pair])
-        if sum(p == pair for _, p in added) < 2:
+        if not long_gaps and sum(p == pair for _, p in added) < 2:
             choices[pair] = best(pair)
     return sorted(added)
 
@@ -141,9 +155,16 @@ def start(source, today, directory, airports, previous, used):
     # Keep the first ten history jobs, overnight work, sixteen gap queries,
     # eight regular searches and all eight delay retries ahead of extra polls.
     reserved = 10 + len(result.get("follow", ())) + 16 + 8 + 8
-    budget = min(8, capacity(source) - used - len(pending) - reserved)
+    budget = capacity(source) - used - len(pending) - reserved
     if budget > 0:
-        extra = _checkpoints(recent, pending, budget)
+        extra = _checkpoints(recent, pending, min(8, budget))
+        # Protect the original eight visits, four afternoon checks and
+        # separate airborne/evening retries. Reuse only remaining capacity.
+        room = budget - len(extra) - 4 - AIRBORNE_RETRIES - EVENING_RETRIES
+        if source in ("airline_cz", "airline_tv") and room > 0:
+            earlier = _checkpoints(recent, pending + extra, min(6, room), long_gaps=True)
+            if earlier:
+                result["earlier"] = earlier
         if extra:
             result["checkpoints"] = extra
             result["pending"] = sorted(pending + extra)
@@ -288,8 +309,9 @@ def due(watch, now):
     # carried to tomorrow. Both sequential lookups count against the cap.
     ready.sort(key=lambda p: p in watch["checked"])
     limit = max(0, min(2, _limit(watch) - watch["used"]))
+    scheduled = len(ready)
     extra = watch.get("afternoon")
-    if extra and len(ready) < limit and 960 <= minute <= 1250:
+    if extra and scheduled < limit and 960 <= minute <= 1250:
         # Only fill spare capacity. A delayed sweep can shrink the gap
         # enough to make an extra visit unnecessary.
         room = min(limit - len(ready), _spare_today(watch))
@@ -298,6 +320,18 @@ def due(watch, now):
                 break
             at = next((t for t, p in watch["pending"] if p == pair), 0)
             if pair not in extra["checked"] and at >= minute + 90:
+                ready.append(pair)
+                room -= 1
+    # Fill only unused slots after scheduled checks and afternoon catch-up.
+    if watch.get("earlier") and len(ready) < limit and watch.get("day") == str(now.date()):
+        room = _early_room(watch, now) - (len(ready) - scheduled)
+        for at, pair in watch["earlier"]:
+            if len(ready) >= limit or room <= 0:
+                break
+            if not at <= minute <= at + 40 or pair in ready:
+                continue
+            following = next((t for t, p in watch["pending"] if p == pair), 0)
+            if following >= minute + 90:
                 ready.append(pair)
                 room -= 1
     return ready[:limit]
@@ -394,6 +428,11 @@ def _visits_added(watch, pair):
                for name in ("revisits", "airborne_revisits", "evening_revisits"))
 
 
+def _early_room(watch, now):
+    airborne = max(0, AIRBORNE_RETRIES - len(watch.get("airborne_revisits", ())))
+    return _spare_today(watch) - _evening_room(watch, now) - airborne
+
+
 def history_room(watch, now):
     """Protect final same-day checks from ordinary rotating historical jobs."""
     spare = _limit(watch) - watch["used"] - len(watch["pending"])
@@ -405,6 +444,13 @@ def history_room(watch, now):
                        and _visits_added(watch, pair) < 2
                        for pair, at in last.items())
         spare -= min(room, eligible)
+    # Extra push-triggered sweeps can spend the day's budget by midday.
+    # Hold only unexpired slots. Release them when the lookup window ends.
+    if watch.get("earlier") and watch.get("day") == str(now.date()):
+        upcoming = sum(t + 40 >= now.hour * 60 + now.minute for t, _ in watch["earlier"])
+        review = watch.get("gap_review", {})
+        if upcoming and not set(review.get("selected", ())) - set(review.get("checked", ())):
+            spare = min(spare, _early_room(watch, now) - upcoming)
     return max(0, spare)
 
 
@@ -456,6 +502,9 @@ def follow_delays(watch, now, pair, clocks, *, airborne=()):
 def record(watch, now, pair, count, incomplete=False):
     """An empty result only proves that the lookup completed. Never infer a cancellation."""
     minute = now.hour * 60 + now.minute
+    if "earlier" in watch:
+        watch["earlier"] = [[t, p] for t, p in watch["earlier"] if t + 40 > minute
+                            and (p != pair or t > minute + 60)]
     extra = watch.get("afternoon")
     if (extra and pair in extra["selected"] and pair not in extra["checked"]
             and not any(t <= minute and p == pair for t, p in watch["pending"])):

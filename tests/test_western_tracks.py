@@ -178,6 +178,68 @@ def test_busy_arrivals_add_polls_only_from_two_prior_dates(tmp_path, monkeypatch
     assert {p: p.read_bytes() for p in store.glob("*.json")} == before
 
 
+def test_early_visit_fills_a_gap_without_removing_the_evening_visit(tmp_path, monkeypatch):
+    # Day 1 has an 11:26 arrival, day 2 a 12:48 arrival. Both have evening service.
+    recent = {"URCLHW": {"2026-12-26": [686, 1178], "2026-12-28": [768, 1185]}}
+    pending = [[1210, "URCLHW"]]
+    assert watch._checkpoints(recent, pending, 1, long_gaps=True) == [[790, "URCLHW"]]
+    assert not watch._checkpoints(recent, [[900, "URCLHW"]], 1, long_gaps=True)
+    assert not watch._checkpoints({"URCLHW": {"d1": [686], "d2": [768]}}, pending, 1, long_gaps=True)
+    assert not watch._checkpoints({"URCLHW": {"d1": [686, 768, 1178]}}, pending, 1, long_gaps=True)
+    source = "airline_cz"
+    airports = {"URC", "LHW"}
+    # Give the eight standard checkpoints higher-scoring, separate directions.
+    crowded = {p: {"d1": [650, 680], "d2": [665, 670]} for p in
+               "URCKHG KHGURC URCHTN HTNURC URCAKU AKUURC URCYIN YINURC".split()}
+    crowded.update(recent)
+    monkeypatch.setattr(watch, "_recent", lambda *_: crowded)
+    monkeypatch.setattr(watch, "_windows", lambda *_: [(p, [1210], False) for p in crowded])
+    plan = watch.start(source, NOW.date(), tmp_path, airports, {}, 0)
+    assert len(plan["checkpoints"]) == 8 and plan["earlier"] == [[790, "URCLHW"]]
+    assert plan["pending"] == sorted([[1210, p] for p in crowded] + plan["checkpoints"])
+    # Prior history and delay retries always have priority.
+    assert "earlier" not in watch.start(source, NOW.date(), tmp_path, airports, {}, 77)
+    plan = json.loads(json.dumps(plan))
+    plan["pending"] = pending.copy()
+    assert watch.due(plan, NOW.replace(hour=13, minute=9)) == []
+    assert watch.due(plan, NOW.replace(hour=13, minute=10)) == ["URCLHW"]
+    plan["used"] += 1
+    watch.record(plan, NOW.replace(hour=13, minute=10), "URCLHW", 0)
+    assert not plan["earlier"] and plan["received"] == 0 and plan["pending"] == pending
+    assert not watch.due(plan, NOW.replace(hour=13, minute=20))
+    assert watch.due(plan, NOW.replace(hour=20, minute=10)) == ["URCLHW"]
+
+
+def test_skip_optional_visit_under_pressure_or_near_another_check():
+    now = NOW.replace(hour=13, minute=20)
+    q = dict(day=DAY, source="airline_cz", earlier=[[790, "URCLHW"]], used=72,
+             pending=[[1210, "URCLHW"]], checked=[], failed=[], received=0)
+    assert watch.due(dict(q, used=143), now) == []
+    assert watch.due(q, now.replace(hour=14)) == []
+    assert watch.due(q, now + timedelta(days=1)) == []
+    assert watch.due(dict(q, pending=[[810, "URCLHW"], *q["pending"]]), now) == []
+    assert watch.due(dict(q, pending=[[770, "URCKHG"], [790, "CTUURC"], *q["pending"]]), now) == [
+        "URCKHG", "CTUURC"]
+    assert watch.due(dict(q, pending=[[770, "URCKHG"], *q["pending"]]), now) == ["URCKHG", "URCLHW"]
+    watch.record(q, now.replace(hour=12, minute=55), "URCLHW", 1)
+    assert not q["earlier"] and not watch.due(q, now)
+
+
+def test_earlier_budget_never_blocks_yesterday_and_expires():
+    # One spare check after reserving pending work, eight delayed-arrival checks,
+    # two airborne and two evening retries, plus four regular searches.
+    q = dict(day=DAY, source="airline_cz", earlier=[[790, "URCLHW"]], used=126,
+             pending=[[1210, "URCLHW"]], checked=[], failed=[])
+    assert watch.history_room(q, NOW) == 0
+    assert watch.history_room(q, NOW.replace(hour=14)) > 0
+    assert watch.history_room(q, NOW + timedelta(days=1)) > 0
+    q["gap_review"] = {"selected": ["CZ6801"], "checked": []}
+    assert watch.history_room(q, NOW) > 0
+    assert watch.due(q, NOW.replace(hour=13, minute=20)) == []
+    q["gap_review"]["checked"].append("CZ6801")
+    assert watch.due(q, NOW.replace(hour=13, minute=20)) == ["URCLHW"]
+
+
 def test_last_two_retries_are_available_after_final_poll_and_budget_errors(tmp_path):
     state = watch.start(LEG.source, NOW.date(), tmp_path, APS, {}, 0)
     state.update(pending=[[1360, "CTULXA"]],

@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Confirm 573/683 and protect long gaps between same-day checks
+
+- [ac0d1c4 published](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52973728604). Live Pages at 21:36:20 BJT and SQLite at 21:36:19 matched for all 573 (CZ 297/353 and TV 276/330, 442 with identities, 131 type only). Coverage is 1,610/1,720 (93.60%) on the fixed sample. All 1,037 prior identifications and the 110 sets of airline clocks survived. B-228T is B38M on all 15 legs across seven days on both clients. Checked both next-day flags for CZ6801 at 1366 and 390 px. SQLite retains all 14 old B77L observations.
+- From the next 02:00 BJT queue, CZ and TV can use up to six spare checks each on days with long gaps between expected arrivals and the next poll. At least two previous days and another later service are required. The first two opportunities favor directions still waiting for a first visit. Fixed visits, delay retries, yesterday reviews and afternoon work retain priority. Each opportunity expires in 40 minutes. No changes to 3U, per-sweep limits or the CZ/TV 144-request daily caps. These earlier checks may replace some rotating low-priority historical searches.
+- Offline comparison against the same Dec 24–31 arrivals, building each plan from prior days only. With ten-minute sweeps, a five-minute publication lag and simulated departure notices, 29 more arrivals could be seen earlier. Waits over three hours fell from 97 to 68. No previously reached leg or direction lost in 8/10/12/16 minute simulations. Two waits increased at 16 minutes. This is a timing simulation, not new aircraft evidence. 722 Python and 58 JS tests passed with the existing Starlette warning.
+
 ## 2026-12-31 — 572 western types live and a verified B-228T correction
 
 - [7b6b160](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52972544976) added 17 types and six registrations. At 21:28 BJT live Pages and the PC mirror agreed on all 572 newly typed legs (CZ 296/353 and TV 276/330). The 1,037 original identifications and the clocks of the 111 awaiting equipment remained intact. Checked 23 changed details at 1366 px on localhost and 390 px on Pages.
