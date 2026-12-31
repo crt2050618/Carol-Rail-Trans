@@ -91,18 +91,23 @@ def store(directory, checks, now, retention=30):
     grouped = defaultdict(list)
     cutoff = str(now.date() - timedelta(days=retention)) if retention > 0 else ""
     for source, day, query, arrivals in checks:
-        if cutoff <= day < str(now.date()):
+        # Today's board is still changing. Persist completed, dated legs,
+        # never a future departure or an empty same-day search as a final check.
+        if cutoff <= day <= str(now.date()):
             grouped[day].append((source, query, arrivals))
     for day, changes in grouped.items():
         checked, saved = read_day(directory, day)
         size = len(checked), len(saved)
         for source, query, arrivals in changes:
-            checked.update(targets(source, query))
+            if day < str(now.date()):
+                checked.update(targets(source, query))
             for item in arrivals:
                 if (valid(day, item) and source == "airline_" + item[0][:2].lower()
                         and query in (item[0], item[1]+item[2])
                         and datetime.fromisoformat(item[5]) <= now + timedelta(minutes=2)):
                     saved.add(tuple(item))
+                    if day == str(now.date()) and tuple(item[:3]) in WATCH:
+                        checked.add(item[0])
         if size == (len(checked), len(saved)):
             continue
         directory.mkdir(parents=True, exist_ok=True)

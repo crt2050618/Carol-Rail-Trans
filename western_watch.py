@@ -1,0 +1,150 @@
+"""Same-day airline board lookups within the existing CZ/TV daily limits.
+
+These are query hints, never flight schedules. The initial BJT polling times
+come from the 83 directed pairs with untyped arrivals on 20–29 Dec 2026.
+A second time covers busy routes. '+' reserves a next-day check for late legs.
+"""
+from collections import defaultdict
+from datetime import datetime, timedelta
+from statistics import median
+
+from backend import movement_history as history
+
+
+PAIRS = {
+    "airline_cz": """
+AATURC/1020/1750 AKUURC/0930/1900+ CIFHET/0900 CKGURC/1520/2100 CTUURC/2050 HETURC/1640+
+HTNURC/1010/1910+ KCAURC/1820/2240 KHGURC/1000/2100+ KMGURC/1240+ KRLTFU/1310 KRLURC/1530
+KWEURC/2300+ LHWURC/1640/2300+ QSZURC/1300+ TCGURC/1140 TFUURC/1730 TWCURC/1500
+URCAAT/0850/2300 URCAKU/1020/2140+ URCCKG/1330/1950 URCCTU/1540 URCHET/1920 URCHTN/1320/2110+
+URCKCA/1630 URCKHG/1100/2300+ URCKMG/2300 URCKRL/2300 URCKWE/1410 URCLHW/2010
+URCQSZ/2230 URCTCG/0950 URCTFU/1250 URCTWC/1250 URCYIN/1030/2110+ URCYTW/1520
+XNNKWE/1840 YINURC/0930/2300 YTWURC/1750
+""",
+    "airline_tv": """
+BPXCTU/1120 BPXKMG/1350 BPXLXA/1120 CKGLXA/1710 CKGRKZ/1000 CTUBPX/0920
+CTULXA/1020/2240 CTULZY/0930 CTURKZ/0940 CTUXNN/1420 DLUMIG/1730 DZHLXA/1700
+GOQXNN/1820 GYSLXA/1700 KMGBPX/0910 LJGLXA/1820 LJGTCZ/1320 LXABPX/1120
+LXACKG/2300 LXACTU/0920/2300 LXADZH/1820 LXAGYS/1750 LXALJG/1140 LXALZO/1320
+LXAMIG/0920 LXANAO/1450 LXAXNN/1350 LXAYBP/1750 LZOLXA/2250 LZYCTU/1140
+MIGDLU/1520 MIGLXA/1930 NAOLXA/2300+ RKZCKG/1310 RKZCTU/1210 SYMZAT/2000
+TCZLJG/1510 XNNCTU/1720/2020 XNNGOQ/1630 XNNLXA/2300+ XNNYUS/0940/1410 YBPLXA/1550
+YUSXNN/1130/1600 ZATSYM/1810
+""",
+}
+LIMIT = 144
+
+
+def _windows(source, airports):
+    for entry in PAIRS.get(source, "").split():
+        pair, *clocks = entry.rstrip("+").split("/")
+        if pair[:3] in airports and pair[3:] in airports:
+            yield pair, [int(v[:2])*60 + int(v[2:]) for v in clocks], entry.endswith("+")
+
+
+def _recent(source, today, directory):
+    """Adjust the last check from prior completed days only. Ignore broken mirrors."""
+    times = defaultdict(list)
+    for age in range(1, 8):
+        day = str(today - timedelta(days=age))
+        try:
+            _, rows = history.read_day(directory.parent / "movements", day)
+        except (ValueError, OSError):
+            continue
+        last = {}
+        for fn, a, b, _, _, arr in history.unambiguous(rows):
+            if fn[:2] == source[-2:].upper():
+                at = datetime.fromisoformat(arr)
+                minute = at.hour * 60 + at.minute + 1440 * (arr[:10] != day)
+                last[a+b] = max(last.get(a+b, 0), minute)
+        for pair, minute in last.items():
+            times[pair].append(minute)
+    return times
+
+
+def start(source, today, directory, airports, previous, used):
+    recent = _recent(source, today, directory)
+    pending, late = [], []
+    for pair, slots, overnight in _windows(source, airports):
+        times = recent[pair]
+        if len(times) >= 3:
+            final = round(median(times)) + 25
+            overnight = overnight or final >= 1380
+            if final < 1440:
+                # Revisit after later-than-usual landings. A partially observed
+                # day must not move the final pass ahead of the original slot.
+                slots[-1] = min(1380, max(slots[-1], final))
+        if overnight:
+            late.append(pair)
+        pending.extend([minute, pair] for minute in slots)
+    result = dict(day=str(today), pending=sorted(pending), total=len({p for _, p in pending}),
+                  checked=[], late=late, failed=[], received=0, used=used)
+    yesterday = str(today - timedelta(days=1))
+    if previous.get("day") == yesterday:
+        result["follow"] = sorted(set(previous["late"] + previous["failed"]
+                                      + [p for _, p in previous["pending"]]))
+    return result
+
+
+def promote(jobs, watch):
+    """Keep previous-day catch-up work in the original queue, never request it twice."""
+    follow = [[q, 1] for q in watch.get("follow", [])]
+    others = [job for job in jobs if job not in follow]
+    return (others[:10] + follow + others[10:])[:LIMIT]
+
+
+def due(watch, now):
+    """One check per pair per sweep, including after a late start or a long outage."""
+    minute = now.hour * 60 + now.minute
+    ready = []
+    for when, pair in watch["pending"]:
+        if when > minute:
+            break
+        if pair not in ready:
+            ready.append(pair)
+    # Under pressure, visit new directions first. Late repeats can still be
+    # carried to tomorrow. Both sequential lookups count against LIMIT.
+    ready.sort(key=lambda p: p in watch["checked"])
+    return ready[:max(0, min(2, LIMIT - watch["used"]))]
+
+
+def unfinished(source, payload, pair, day):
+    """A later flight or an incomplete actual time is only a reason to look again."""
+    if source == "airline_cz":
+        return any(isinstance(r, dict) and r.get("depArp") == pair[:3] and r.get("arvArp") == pair[3:]
+                   and str(r.get("schDepDt", ""))[:10] == day and r.get("fltSts") != "CNL"
+                   and not r.get("actArvDt") for r in payload)
+    for group in payload:
+        if not isinstance(group, dict):
+            continue
+        for row in group.get("FlightLegInfo") or []:
+            try:
+                if (row["DepartureAirport"]["LocationCode"] == pair[:3]
+                        and row["ArrivalAirport"]["LocationCode"] == pair[3:]
+                        and row["DepartureDateTime"]["Scheduled"][:10] == day
+                        and not row["ArrivalDateTime"].get("Actual")):
+                    return True
+            except (TypeError, KeyError, AttributeError):
+                continue
+    return False
+
+
+def record(watch, now, pair, count, incomplete=False):
+    """An empty result only proves that the lookup completed. Never infer a cancellation."""
+    minute = now.hour * 60 + now.minute
+    pending = watch["pending"]
+    pending[:] = [[t, p] for t, p in pending if p != pair or t > minute]
+    if count is None:
+        if pair not in watch["failed"]:
+            watch["failed"].append(pair)
+            if minute + 30 <= 1439 and not any(p == pair for _, p in pending):
+                pending.append([minute + 30, pair])
+                pending.sort()
+        return
+    if pair in watch["failed"]:
+        watch["failed"].remove(pair)
+    if pair not in watch["checked"]:
+        watch["checked"].append(pair)
+    if incomplete and pair not in watch["late"] and not any(p == pair for _, p in pending):
+        watch["late"].append(pair)
+    watch["received"] += count

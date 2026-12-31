@@ -369,7 +369,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     cloud_status = _load_json(STATUS_PATH, {})
     # Checkpoints and untyped movements belong to the collector only.
     for feed in (cloud_status.get("movement_feed") or {}).values():
-        for field in ("jobs", "leads", "regional_jobs", "gaps", "untyped", "deferred"):
+        for field in ("jobs", "leads", "regional_jobs", "gaps", "untyped", "deferred", "today_watch"):
             feed.pop(field, None)
     auth_cfg = _load_json(CLOUD_DIR / "auth_config.json", {})
     # Score once per distinct sample, never ship a second scoring formula.

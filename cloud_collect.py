@@ -21,6 +21,7 @@ import airport_feed
 import global_feed
 import live_segments
 import movement_feed
+import western_tracks
 from backend.flight_legs import PENDING, EVIDENCE, conflicts, global_counts, keep_radar_times, merge_radar_times, remember
 import radar_buffer
 from backend.services.cloud_git import read_rows
@@ -488,6 +489,13 @@ async def run_cloud_collection() -> dict[str, Any]:
         batch = ([], [], previous.get("movement_feed", {}))
     review = movement_feed.track_arrivals(now_bjt, previous, FLIGHTS_DIR, batch, airports,
                                           tar1090_index.aircraft, retention_days)
+    try:
+        await asyncio.wait_for(western_tracks.review(
+            now_bjt, review, FLIGHTS_DIR, list(by_key.values()), airports, vrs_index.positions,
+            movement_feed.tail_index(tar1090_index.aircraft), batch[0]), timeout=40)
+    except Exception as exc:
+        # No third-party outage may prevent a radar or airline update.
+        review.setdefault("airplanes_history", {})["error"] = type(exc).__name__
     reconciled, movements = movement_feed.reconcile(
         now_bjt, FLIGHTS_DIR, list(by_key.values()), vrs_index, batch, retention_days)
     print("[Movements]", {k: (s.get("checked"), s.get("written"), s.get("error")) for k, s in movements.items()})
@@ -584,6 +592,9 @@ async def run_cloud_collection() -> dict[str, Any]:
             status["radar_health"]["alerts"].append(f"{source} unavailable: {state.get('error')}")
     if review.get("error"):
         status["radar_health"]["alerts"].append(f"movement review unavailable: {review['error']}")
+    history_error = review.get("airplanes_history", {}).get("error")
+    if history_error:
+        status["radar_health"]["alerts"].append(f"western aircraft history unavailable: {history_error}")
     for alert in status["radar_health"]["alerts"]:
         print(f"::warning::{alert}")
     _save_json(STATUS_PATH, status)

@@ -2,6 +2,14 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Same-day western airline checks and independent aircraft evidence
+
+- Frozen Dec 20–29 cohort at the previous release had 1,037 identified out of 1,720 dated western legs. The 683 outstanding movements consist of 353 CZ and 330 TV across 83 directed airport pairs. Save a copy of the original list before studying changes. New board results outside this cohort have their own totals.
+- The existing cloud collector now checks 39 CZ and 44 TV directions on the service day. western_watch.py uses BJT check times and recent actual arrivals. These dates and pairs guide queries only. Keep each airline inside its existing 144 daily status searches. There are at most two sequential lookups per sweep, including retries. Advance the original history cursor only on history work. Carry missed, incomplete and overnight searches to the next day.
+- Allow completed same-day arrivals in the existing movement files. An empty search cannot assert cancellation. A movement without a confirmed type remains visible on both clients and has no statistical weight.
+- western_tracks.py uses one bounded read-only [ClickHouse query](https://clickhouse.com/blog/faa-outage-clickhouse-format-png) at most per hour. Airplanes.live observations via [ADSB.exposed](https://github.com/ClickHouse/adsb.exposed) require attribution and noncommercial use. Both clients credit the data. Keep the original airline arrival source, registration_source and registration_archive. Require a unique in-window identity, registry agreement and feasible positions. For missing position quality require distinct moving samples and forward progress. Do not use aircraft from another leg or turn CZ seat codes into reported types.
+- A copy of 842ae37 matched 42 of the 683 outstanding movements (13 CZ, 29 TV) before publication. The separate Dec 30 trial matched 5. At midday on Dec 31, 15 live TV pair searches returned 19 completed legs and the new track check matched 3. Check the deployed results separately. Smoke and regression runs passed all 556 Python tests and 52 JS tests, with one Starlette deprecation warning. The stdlib Pages build succeeded on 772,949 records.
+
 ## 2026-12-31 — Verified release checkpoint (BJT 04:00)
 
 - On 9064a77 the complete suite passed with 522 Python tests and 52 JavaScript tests. The test client reports a Starlette deprecation warning. The stdlib Pages build and headless Chrome checks passed. Retain the zero-build frontend.

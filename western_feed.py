@@ -13,6 +13,7 @@ import json
 import re
 
 import httpx
+import western_watch
 
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_correction,
                                   flight_identity, flight_no_to_callsign)
@@ -801,7 +802,7 @@ def retry_waiting(source, state, now, directory, airports, tails, events):
     for item in state.get("untyped", []):
         try:
             day, fn, a, b, sched, dep, arr, model = item
-            if (not earliest <= day < str(today) or {a, b} - airports or a == b
+            if (not earliest <= day <= str(today) or {a, b} - airports or a == b
                     or not re.fullmatch(source[-2:].upper() + r"\d{3,4}", fn)):
                 continue
             leg = Leg(source, fn, a, b, *map(datetime.fromisoformat, (sched, dep, arr)), model)
@@ -844,6 +845,15 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         cap = 288 if source == "airline_3u" else 144
         jobs = reserve_night_slots(jobs, len(jobs) + night.get("cursor", 0) - cap)
         state.update(day=str(today), jobs=jobs, cursor=0, attempts=0)
+    watch = None
+    if not early and source in western_watch.PAIRS:
+        watch = state.get("today_watch") or {}
+        if watch.get("day") != str(today):
+            used = state["cursor"] + state.get("attempts", 0) + night.get("requests", night.get("cursor", 0))
+            watch = western_watch.start(source, today, directory, airports, watch, used)
+            state["today_watch"] = watch
+            if not state["cursor"]:
+                state["jobs"] = western_watch.promote(state["jobs"], watch)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
     state["untyped"] = [_waiting(v) for v in pending.values()]
     queue = night if early else state
@@ -851,14 +861,28 @@ async def collect(client, source, state, now, directory, index, airports, tails,
     limit = 2 if source == "airline_3u" else 1
     # The same cap applies even if pushes trigger extra daytime sweeps.
     remaining = 144 * limit - (0 if early else night.get("cursor", 0))
-    for query, age in queue["jobs"][start:min(start + limit, remaining)]:
+    jobs = queue["jobs"][start:min(start + limit, remaining)]
+    if watch is not None:
+        due = western_watch.due(watch, now)
+        if due:
+            jobs = [(query, 0) for query in due]
+        elif watch["used"] + len(watch["pending"]) >= western_watch.LIMIT:
+            jobs = []  # reserve all remaining live slots even on extra push-triggered runs
+    for query, age in jobs:
         if state["checked"]:
             await asyncio.sleep(2)
         day = (today - timedelta(days=age)).isoformat()
+        if watch is not None:
+            watch["used"] += 1
+        elif early:
+            night["requests"] = night.get("requests", night["cursor"]) + 1
         try:
             payload = await request_status(client, source, query, day)
             legs = parse(source, payload, query, day, airports, now)
-        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, asyncio.CancelledError):
+            if age == 0:
+                western_watch.record(watch, now, query, None)
+                raise
             # One repeated failure must not pin every later airport to the
             # same broken query. The outer per-host backoff still applies.
             queue["attempts"] = queue.get("attempts", 0) + 1
@@ -866,7 +890,11 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                 queue["cursor"] += 1
                 queue["attempts"] = 0
             raise
-        queue["attempts"] = 0
+        if age == 0:
+            western_watch.record(watch, now, query, len(legs),
+                                 western_watch.unfinished(source, payload, query, day))
+        else:
+            queue["attempts"] = 0
         save_check(state, source, day, query, legs, age)
         sightings = _sightings(directory, legs) if any(not leg.registration for leg in legs) else {}
         for leg in legs:
@@ -884,4 +912,5 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         state["untyped"] = [_waiting(v) for v in pending.values()]
         state["received"] += len(legs)
         state["checked"] += 1
-        queue["cursor"] += 1
+        if age != 0:
+            queue["cursor"] += 1
