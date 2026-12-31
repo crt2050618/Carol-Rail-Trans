@@ -31,6 +31,7 @@ window.AeroUI = (() => {
       airline_tv: ["藏航联合核验", "badge-real"],
       airline_cz: ["南航实况", "badge-real"],
       verified_history: ["历史实飞核验", "badge-real"],
+      trip_history: ["南航 + Trip.com", "badge-real"],
       airport_ctu: ["双流机场与雷达", "badge-real"],
       airport_syx: ["三亚凤凰机场", "badge-real"],
       airport_hak: ["海口美兰机场与雷达", "badge-real"],
@@ -47,7 +48,8 @@ window.AeroUI = (() => {
       fr24: ["FR24", "badge-real"],
     };
     const [label, cls] = map[source] || [source || "未知", ""];
-    return `<span class="badge ${cls}">${esc(label)}</span>`;
+    const note = source === "trip_history" ? ' title="起降以南航为准，机型核对采用 Trip.com 已到达记录，部分数据由 VariFlight 提供。"' : "";
+    return `<span class="badge ${cls}"${note}>${esc(label)}</span>`;
   }
 
   function gradeBadge(grade, label) {

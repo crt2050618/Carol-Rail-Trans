@@ -11,7 +11,8 @@ from backend.aviation_ref import (REGIONAL_TYPES, extract_airline_iata, flight_i
 RADAR = {"adsb_lol", "adsb_fi", "airplanes_live", "opensky"}
 WESTERN_AIRLINES = {"airline_3u", "airline_cz", "airline_tv"}
 EVIDENCE = WESTERN_AIRLINES | {"airline_hna", "airport_hyn", "airport_ctu", "airport_syx",
-                               "airport_hak", "airport_xmn", "airport_hgh", "adsb_trace", "verified_history", "radar_segment"}
+                               "airport_hak", "airport_xmn", "airport_hgh", "adsb_trace", "verified_history",
+                               "trip_history", "radar_segment"}
 PENDING = "route_pending"
 
 
@@ -156,7 +157,7 @@ def merge_radar_times(best, other):
 
 def separate_radar_evidence(best, other):
     """Keep a pair of observed times and its identity intact across merges."""
-    if other.get("source") == "radar_segment":
+    if other.get("source") in {"radar_segment", "trip_history"}:
         # An overlapping run can independently confirm the same aircraft.
         # Don't attach its times to a different observation or duplicate an
         # identical primary just because one copy carries older history.
@@ -228,6 +229,8 @@ def apply_evidence(rows, events):
         if source not in EVIDENCE or not row.get("origin") or not row.get("destination"):
             continue
         indices = by_flight[(row["flight_date"], flight_identity(row["flight_no"]))]
+        if source == "trip_history" and indices:
+            continue  # Fill only. Don't rewrite or quarantine any existing observation.
         key = next((i for i in indices if result[i].get("origin") == row["origin"]), None)
         if key is not None:
             old = result[key]

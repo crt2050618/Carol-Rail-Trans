@@ -21,6 +21,7 @@ import airport_feed
 import global_feed
 import live_segments
 import movement_feed
+import western_equipment
 import western_tracks
 import western_watch
 from backend import cz_context
@@ -148,6 +149,7 @@ async def _parallel_lookups(calls, lookup, recheck, airport, seconds=70):
 
 
 async def run_cloud_collection() -> dict[str, Any]:
+    started = asyncio.get_running_loop().time()
     CLOUD_DIR.mkdir(parents=True, exist_ok=True)
     FLIGHTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -560,6 +562,14 @@ async def run_cloud_collection() -> dict[str, Any]:
                          now_bjt, retention_days)
     except Exception as exc:
         review["cz_context_error"] = type(exc).__name__
+    # Leave time to reconcile and publish under the 255-second CI timeout.
+    if asyncio.get_running_loop().time() - started < 202 and not review.get("cz_context_error"):
+        try:
+            await asyncio.wait_for(western_equipment.review(
+                now_bjt, review, FLIGHTS_DIR, list(by_key.values()), airports, batch[0],
+                retention_days), timeout=16)
+        except Exception as exc:
+            review.setdefault("equipment_history", {})["error"] = type(exc).__name__
     reconciled, movements = movement_feed.reconcile(
         now_bjt, FLIGHTS_DIR, list(by_key.values()), vrs_index, batch, retention_days)
     print("[Movements]", {k: (s.get("checked"), s.get("written"), s.get("error")) for k, s in movements.items()})
@@ -662,6 +672,9 @@ async def run_cloud_collection() -> dict[str, Any]:
     history_error = review.get("airplanes_history", {}).get("error")
     if history_error:
         status["radar_health"]["alerts"].append(f"western aircraft history unavailable: {history_error}")
+    equipment_error = review.get("equipment_history", {}).get("error")
+    if equipment_error:
+        status["radar_health"]["alerts"].append(f"optional equipment check unavailable: {equipment_error}")
     for alert in status["radar_health"]["alerts"]:
         print(f"::warning::{alert}")
     western_watch.update_overview(status, FLIGHTS_DIR, now_bjt.date().isoformat(), sorted_rows)

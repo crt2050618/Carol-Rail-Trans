@@ -31,6 +31,7 @@ from backend.config import DB_PATH
 # Higher number wins when upserting the same (flight_no, flight_date, origin)
 SOURCE_PRIORITY: dict[str, float] = {
     "demo": 1,
+    "trip_history": 1.9,  # completed leg, type only, no tail or Mode S address
     "opensky": 2,
     "airport_tpe": 2,
     "adsb_lol": 3,

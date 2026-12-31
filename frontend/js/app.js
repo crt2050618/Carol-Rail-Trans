@@ -751,7 +751,7 @@
                       ${
                         r.registration
                           ? `<button class="link-btn mono" data-jump-reg="${esc(r.registration)}">${esc(r.registration)}</button>`
-                          : `<span class="muted">-</span>`
+                          : `<span class="muted">${r.source === "trip_history" ? "机号待补充" : "-"}</span>`
                       }
                     </td>
                     <td class="text-sm">
