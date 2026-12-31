@@ -128,3 +128,97 @@ def test_last_two_calls_go_to_departure_then_confirmed_landing(tmp_path, monkeyp
     history.store(tmp_path / "movements", state["checks"], NOW + timedelta(minutes=75))
     assert history.local_pending([tmp_path / "movements"], "TV9819", DAY, DAY, ()) == [
         [DAY, "CTU", "LXA", "16:32", "19:13"]]
+
+
+def test_in_flight_gap_only_spends_surplus_after_ordinary_delay_and_evening_reserves():
+    now = NOW.replace(hour=16, minute=40)
+    q = dict(plan(CZ), used=132, pending=[[1380, "YINURC"]],
+             revisits=plan()["revisits"][:6],
+             gap_review=dict(selected=["CZ1", "CZ2", "CZ3"], checked=[]))
+    eta = [DAY + " 17:15"]
+    # 132 used, 1 regular poll, 3 gap checks, 2 ordinary and 2 evening retries,
+    # 4 historical queries. No spare slot until one of the gap checks is complete.
+    watch.follow_delays(q, now, "YINURC", eta, airborne=eta)
+    assert q["pending"] == [[1380, "YINURC"]]
+    q["gap_review"]["checked"].append("CZ1")
+    watch.follow_delays(q, now, "YINURC", [*eta, DAY + " 19:00"], airborne=eta)
+    assert q["pending"] == [[1055, "YINURC"], [1380, "YINURC"]]
+    assert q["airborne_revisits"] == ["YINURC"]
+    assert len(q["revisits"]) == 6 and not q.get("evening_revisits")
+    assert watch._spare_today(q) == 2
+    assert not watch.due(q, now.replace(hour=17, minute=34))
+    assert watch.due(q, now.replace(hour=17, minute=35)) == ["YINURC"]
+
+
+@pytest.mark.parametrize("source", [CZ, TV])
+def test_long_poll_gap_does_not_suppress_original_visit_or_late_retry(source):
+    now = NOW.replace(hour=14, minute=0)
+    q = dict(plan(source), used=91, pending=[[1100, pair] for pair in ("AKUURC", "KHGURC", "YINURC")])
+    eta = [DAY + " 15:00"]
+    for pair in ("AKUURC", "KHGURC", "YINURC"):
+        watch.follow_delays(q, now, pair, eta, airborne=eta)
+    assert q["airborne_revisits"] == ["AKUURC", "KHGURC"]
+    assert q["pending"][:2] == [[920, "AKUURC"], [920, "KHGURC"]]
+    mid = now.replace(hour=15, minute=20)
+    watch.record(q, mid, "AKUURC", 0, True)
+    watch.follow_delays(q, mid, "AKUURC", eta, airborne=eta)
+    assert [v for v in q["pending"] if v[1] == "AKUURC"] == [[1100, "AKUURC"]]
+    watch.record(q, NOW, "AKUURC", 0, True)
+    watch.follow_delays(q, NOW, "AKUURC", [DAY + " 19:00"], airborne=[DAY + " 19:00"])
+    assert q["evening_revisits"] == ["AKUURC"]
+    assert watch._visits_added(q, "AKUURC") == 2
+    assert q["pending"][-1] == [1160, "AKUURC"]
+
+
+@pytest.mark.parametrize("why", ["schedule", "3u", "tomorrow", "short_gap", "already_visited", "old_plan"])
+def test_no_extra_lookups_for_ineligible_busy_route(why):
+    q = dict(plan(CZ), used=100, pending=[[1380, "YINURC"]])
+    now = NOW.replace(hour=16, minute=40)
+    hints = [DAY + " 17:15"]
+    if why == "tomorrow":
+        hints = ["2027-01-02 00:01"]
+    elif why == "3u":
+        q["source"] = "airline_3u"
+    elif why == "short_gap":
+        q["pending"][0][0] = 1234
+    elif why == "already_visited":
+        q["revisits"][0] = "YINURC"
+    elif why == "old_plan":
+        q["day"] = "2026-12-31"
+    watch.follow_delays(q, now, "YINURC", [DAY + " 17:15"], airborne=[] if why == "schedule" else hints)
+    assert "airborne_revisits" not in q and len(q["pending"]) == 1
+
+
+def test_busy_route_uses_airline_landing_instead_of_hint(tmp_path, monkeypatch):
+    now = NOW.replace(hour=16, minute=40)
+    q = dict(plan(CZ), used=99, pending=[[1000, "YINURC"], [1380, "YINURC"]],
+             gap_review=dict(day="2026-12-31", selected=[], checked=[]))
+    state = dict(day=DAY, today_watch=q, jobs=[], cursor=0, checked=0, received=0)
+    airborne = dict(CZ_ROW, fltNr="CZ6824", ocFltNr="CZ6824", depArp="YIN", actDepArp="YIN",
+                    schDepDt=DAY + " 16:00", actDepDt=DAY + " 16:12", latestArvDt=DAY + " 17:15")
+    arrived = dict(airborne, fltSts="ARR", actArvArp="URC", actArvDt=DAY + " 17:18")
+    calls = []
+
+    async def query(client, source, pair, day):
+        calls.append((source, pair, day))
+        return [airborne if len(calls) == 1 else arrived]
+
+    monkeypatch.setattr(feed, "request_status", query)
+
+    def sweep(minutes):
+        state["checked"] = 0
+        events = []
+        asyncio.run(feed.collect(None, CZ, state, now + timedelta(minutes=minutes),
+                                 tmp_path / "flights", None, {"YIN", "URC"},
+                                 {"B-1234": ("B738", "780001")}, events))
+        assert not events  # A clock never supplies an aircraft.
+
+    sweep(0)
+    assert q["departures"]["YINURC"][0][0] == "CZ6824" and q["received"] == 0
+    sweep(54)
+    assert calls == [(CZ, "YINURC", DAY)]
+    sweep(55)
+    assert q["pending"] == [[1380, "YINURC"]] and q["used"] == 101 and not q["departures"]
+    history.store(tmp_path / "movements", state["checks"], now + timedelta(minutes=55))
+    assert history.local_pending([tmp_path / "movements"], "CZ6824", DAY, DAY, ()) == [
+        [DAY, "YIN", "URC", "16:12", "17:18"]]
