@@ -199,6 +199,27 @@ def test_access_and_transport_safeguards(issue):
     assert len(seen) == (1 if issue in ("disallow", "missing", "delay") else 2)
 
 
+def test_last_eligible_day_has_a_turn_without_losing_freshness_or_cooldown():
+    def entry(fn, age):
+        time = START + timedelta(minutes=5, days=-age)
+        return replace(LEG, number=fn, scheduled=time, departed=time + timedelta(minutes=4),
+                       landed=time + timedelta(minutes=55)), SAMPLE
+
+    gaps = {"CZ6823": [entry("CZ6823", 0)], "CZ6808": [entry("CZ6808", eq.DAYS)],
+            "CZ6950": [entry("CZ6950", 1), entry("CZ6950", 2)]}
+    # Jan 1 in Beijing. A Dec 26 arrival is about to expire despite a
+    # higher-yield two-day gap. An odd hour still prefers today's service.
+    assert eq._choose(gaps, {}, NOW) == "CZ6808"
+    assert eq._choose(gaps, {}, NOW.replace(hour=3)) == "CZ6823"
+    recent = {"CZ6808": (NOW - timedelta(hours=47)).isoformat()}
+    assert eq._choose(gaps, recent, NOW) == "CZ6950"
+    gaps["CZ6950"].append(entry("CZ6950", eq.DAYS))
+    assert eq._choose(gaps, {}, NOW) == "CZ6950"
+    gaps["CZ6950"].append(entry("CZ6950", 0))
+    assert eq._choose(gaps, {}, NOW.replace(hour=3)) == "CZ6950"
+    assert eq._choose({}, {}, NOW) is None
+
+
 def test_rotation_and_limits_around_midnight(tmp_path, monkeypatch):
     directory = seed(tmp_path)
     state, queries, events = {}, [], []

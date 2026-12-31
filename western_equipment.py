@@ -338,12 +338,17 @@ def _retry(now, header):
 
 
 def _choose(gaps, recent, now):
-    # Rotate over all numbers. Prefer the current day in alternate hours
-    # and flights with more gaps on the remaining passes.
+    # Keep alternating same-day priority. Give a number its last chance
+    # before its oldest eligible service day falls off the public table.
+    today = str(now.date())
+    expires = str(now.date() - timedelta(days=DAYS))
     due = [fn for fn in gaps if recent.get(fn, "") <= (now - timedelta(days=2)).isoformat()]
+
     def rank(fn):
-        current = any(leg.day == str(now.date()) for leg, _ in gaps[fn])
-        return (not current if now.hour % 2 else False, recent.get(fn, ""), -len(gaps[fn]), fn)
+        dates = {leg.day for leg, _ in gaps[fn]}
+        return (bool(now.hour % 2 and today not in dates), expires not in dates,
+                recent.get(fn, ""), -len(dates), fn)
+
     return min(due, key=rank, default=None)
 
 

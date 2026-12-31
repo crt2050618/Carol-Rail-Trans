@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Use the last eligible day for hourly equipment recovery
+
+- The 21:33 BJT mirror contained 43 eligible numbers, including four Dec 25 service dates at the edge of the seven-day public history window. Keep odd hours for current arrivals when available. Prioritize a number that is about to expire for the remaining hours, then rotate by last attempt and number of distinct untyped days. The offline 22:00 selection changed from CZ6950 to CZ6808. The 23:00 selection remained a same-day lookup. This is only prioritization, never proof of a flight or specific aircraft.
+- All checks on provider access, actual clocks, independent airframe evidence and the 48-hour per-number cooldown are unchanged. Still at most one optional equipment lookup per hour. Year boundary, cooldown and mixed-age regression added. 723 Python and 58 JS tests passed with the existing Starlette warning.
+
 ## 2026-12-31 — Confirm 573/683 and protect long gaps between same-day checks
 
 - [ac0d1c4 published](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52973728604). Live Pages at 21:36:20 BJT and SQLite at 21:36:19 matched for all 573 (CZ 297/353 and TV 276/330, 442 with identities, 131 type only). Coverage is 1,610/1,720 (93.60%) on the fixed sample. All 1,037 prior identifications and the 110 sets of airline clocks survived. B-228T is B38M on all 15 legs across seven days on both clients. Checked both next-day flags for CZ6801 at 1366 and 390 px. SQLite retains all 14 old B77L observations.
