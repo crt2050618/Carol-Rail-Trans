@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Verify 442 of the original 683 unresolved arrivals
+
+- [Pages at 20:41 BJT](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52965939238) and the PC mirror at 20:38 agreed on all 442 newly typed segments (CZ 248/353, TV 194/330). Coverage of the fixed Dec 20–29 sample rose from 1,037/1,720 to 1,479/1,720 (60.29% to 85.99%). All prior identifications survived. The 241 unresolved arrivals (CZ 105, TV 136) retain both airline clocks. The SQLite rehearsal kept all 814,435 IDs and passed integrity and repeat import checks.
+- 287 carry a registration, verified against 42 archive, 71 Flightradar24, 73 Flightera and 101 AirNav Radar records. 155 carry a type only. The [20:06 automated collection](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52961400903) independently matched CZ6868 on Dec 26 and 30. 49ebeb8 added 42 registrations including a previously typed leg, 4d0f04e added two TV flights and 9be495c added two CZ types and six missing registrations. Check prior_observations on upgrades.
+- CZ6824 YIN–URC Dec 26 is a one-off manual type check. [AirNav Radar](https://www.airnavradar.com/data/flights/CZ6824) and the [Trip.com arrival](https://www.trip.com/flights/status-cz6824/) both resolve to 737 MAX 8, as on the three adjacent control dates. The latter clocks differ by +3 and +1 minutes. Preserve CZ's 16:25–17:25, the offsets and both sources. No tail assigned. The automatic one-minute threshold remains unchanged. Do not generalize gate times to flight times.
+- A one-off check of ADSBiq Dec 19–29 UTC produced no usable matches for 288 then-open legs. No new dependency or scheduled requests. The regenerated local CSV and HTML in data/reports include separate evidence links. 716 Python and 57 JS tests passed before these data-only checks. The last eight changes also passed 1366 px PC and 390 px live Pages UI checks.
+
 ## 2026-12-31 — Verify western operating flights and shorten long waits after takeoff
 
 - [Pages at 19:17 BJT](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52954770948) and the PC mirror at 19:16 agree on 395/683 identified arrivals (CZ 233/353, TV 162/330). The same 1,720-leg sample went from 1,037 to 1,432 with aircraft types (60.29% to 83.26%). All prior identifications and all 288 untyped arrivals with their original clocks survived. 235 additions have registrations and 160 confirm the type only. The latest SQLite rehearsal preserved all 809,857 IDs, passed integrity and made no changes on replay.
