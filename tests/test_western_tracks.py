@@ -51,6 +51,9 @@ def test_today_does_not_confirm_an_empty_search_or_future_leg(tmp_path):
 def test_same_day_budget_over_restarts_and_delays(source, count, interval, tmp_path, monkeypatch):
     pairs = {v[:6] for v in watch.PAIRS[source].split()}
     airports = {code for pair in pairs for code in (pair[:3], pair[3:])}
+    # Exercise a fully populated optional plan across JSON restarts.
+    source_days = {str(NOW.date() - timedelta(days=k)): [730] for k in (1, 2)}
+    monkeypatch.setattr(watch, "_recent", lambda *_: {p: source_days for p in pairs})
     calls = []
     async def mock(client, carrier, query, service_day):
         calls.append((query, service_day))
@@ -73,6 +76,7 @@ def test_same_day_budget_over_restarts_and_delays(source, count, interval, tmp_p
         return state
     state = asyncio.run(day())
     assert len(pairs) == count
+    assert len(state["today_watch"]["checkpoints"]) == 8
     assert {q for q, d in calls if d == DAY} == pairs
     assert len(calls) + 5 == state["today_watch"]["used"] <= 144
     assert state["cursor"] == sum(d != DAY for q, d in calls)
@@ -136,6 +140,63 @@ def test_recheck_uses_no_schedule_as_aircraft_or_additional_budget(tmp_path):
     watch.follow_delays(state, NOW, "URCKHG", clocks)
     assert state["pending"] == [[13*60 + 30, "URCKHG"], *final]
     assert state["used"] + len(state["pending"]) == 144
+
+
+def test_busy_arrivals_add_polls_only_from_two_prior_dates(tmp_path, monkeypatch):
+    monkeypatch.setitem(watch.PAIRS, LEG.source, "CTULXA/1020/2240")
+    directory = tmp_path / "flights"
+    store = tmp_path / "movements"
+    store.mkdir()
+    today = datetime(2027, 1, 1, tzinfo=BJT).date()
+
+    def save(age):
+        day = str(today - timedelta(days=age))
+        rows = {(fn, "CTU", "LXA", day+"T11:20:00+08:00", day+"T11:31:00+08:00",
+                 day+"T13:45:00+08:00", "", "") for fn in ("TV9823", "TV9882")}
+        # Flights from a different operator, or landing after midnight,
+        # must not turn into an extra daytime check.
+        rows.add(("CZ1234", "CTU", "LXA", day+"T15:00:00+08:00", day+"T15:10:00+08:00",
+                  day+"T17:09:00+08:00", "", ""))
+        rows.add(("TV9878", "CTU", "LXA", day+"T22:04:00+08:00", day+"T22:20:00+08:00",
+                  str(today - timedelta(days=age-1))+"T00:12:00+08:00", "", ""))
+        history.write_day(store, day, set(), rows)
+
+    def start(used=0):
+        return watch.start(LEG.source, today, directory, APS, {}, used)
+    save(0)
+    save(1)
+    save(8)
+    initial = [[620, "CTULXA"], [1360, "CTULXA"]]
+    assert start()["pending"] == initial
+    save(2)
+    before = {p: p.read_bytes() for p in store.glob("*.json")}
+    live = start()
+    assert live["checkpoints"] == [[840, "CTULXA"]]
+    assert live["pending"] == sorted(initial + live["checkpoints"])
+    assert live["total"] == 1 and not live["checked"] and not live["received"]
+    assert start(100)["pending"] == initial  # leave room for priority history and delays
+    assert {p: p.read_bytes() for p in store.glob("*.json")} == before
+
+
+def test_last_two_retries_are_available_after_final_poll_and_budget_errors(tmp_path):
+    state = watch.start(LEG.source, NOW.date(), tmp_path, APS, {}, 0)
+    state.update(pending=[[1360, "CTULXA"]],
+                 revisits=["XNNCTU", "MIGLXA", "LZOLXA", "XNNLXA", "LXACTU", "BPXCTU"])
+    watch.follow_delays(state, NOW, "CTULXA", [DAY+" 13:00"])
+    assert state["pending"] == [[1360, "CTULXA"]]
+    state["revisits"][0] = "CTULXA"
+    late = NOW.replace(hour=22, minute=45)
+    watch.record(state, late, "CTULXA", 1, True)
+    watch.follow_delays(state, late, "CTULXA", [DAY+" 23:01"])
+    assert state["pending"] == [[1405, "CTULXA"]]  # allow at least 40 minutes
+    watch.record(state, late.replace(hour=23, minute=26), "CTULXA", 1, True)
+    watch.follow_delays(state, late.replace(hour=23, minute=26), "CTULXA", [DAY+" 23:36"])
+    assert not state["pending"]
+    state.update(used=143, pending=[[1350, "CTULXA"], [1380, "LXACTU"]])
+    watch.record(state, late, "CTULXA", None)
+    assert state["pending"] == [[1380, "LXACTU"]] and "CTULXA" in state["failed"]
+    tomorrow = watch.start(LEG.source, NOW.date()+timedelta(days=1), tmp_path, APS, state, 0)
+    assert set(tomorrow["follow"]) == {"CTULXA", "LXACTU"}
 
 
 def test_yesterday_review_rotates_gaps_without_displacing_late_checks(tmp_path, monkeypatch):

@@ -43,30 +43,66 @@ def _windows(source, airports):
 
 
 def _recent(source, today, directory):
-    """Adjust the last check from prior completed days only. Ignore broken mirrors."""
-    times = defaultdict(list)
+    """Group completed arrivals by direction and service day. Ignore broken mirrors."""
+    times = defaultdict(lambda: defaultdict(list))
     for age in range(1, 8):
         day = str(today - timedelta(days=age))
         try:
             _, rows = history.read_day(directory.parent / "movements", day)
         except (ValueError, OSError):
             continue
-        last = {}
         for fn, a, b, _, _, arr in history.unambiguous(rows):
             if fn[:2] == source[-2:].upper():
                 at = datetime.fromisoformat(arr)
-                minute = at.hour * 60 + at.minute + 1440 * (arr[:10] != day)
-                last[a+b] = max(last.get(a+b, 0), minute)
-        for pair, minute in last.items():
-            times[pair].append(minute)
+                times[a+b][day].append(at.hour * 60 + at.minute + 1440 * (arr[:10] != day))
     return times
+
+
+def _checkpoints(recent, pending, budget):
+    """Prefer long gaps between polls with repeated arrivals in the prior week."""
+    slots = defaultdict(list)
+    for at, pair in pending:
+        slots[pair].append(at)
+
+    def best(pair):
+        visits = slots[pair]
+        points = [(day, minute) for day, values in recent[pair].items()
+                  for minute in values if minute <= 1390]
+        # Allow five minutes to post an arrival. Cap the benefit per flight
+        # at six hours so one unusually late flight cannot drive the plan.
+        waits = [(day, m, min([360] + [t - m for t in visits if t >= m + 5]))
+                 for day, m in points]
+        options = []
+        for at in {(m + 24) // 10 * 10 for _, m in points}:
+            if at > 1400 or min(abs(at - t) for t in visits) < 90:
+                continue
+            # Aim to catch arrivals within two hours and save at least
+            # 90 minutes on two different days. No predicted flight rows.
+            gains = [(day, lag - (at - m)) for day, m, lag in waits
+                     if 10 <= at - m <= 120 and lag - (at - m) >= 90]
+            if len({day for day, _ in gains}) >= 2:
+                options.append((sum(minutes for _, minutes in gains), at))
+        return max(options, default=(0, 0))
+
+    choices = {p: best(p) for p in slots}
+    added = []
+    while choices and len(added) < budget:
+        pair = max(choices, key=lambda p: (choices[p][0], p))
+        score, at = choices.pop(pair)
+        if not score:
+            break
+        slots[pair].append(at)
+        added.append([at, pair])
+        if sum(p == pair for _, p in added) < 2:
+            choices[pair] = best(pair)
+    return sorted(added)
 
 
 def start(source, today, directory, airports, previous, used):
     recent = _recent(source, today, directory)
     pending, late = [], []
     for pair, slots, overnight in _windows(source, airports):
-        times = recent[pair]
+        times = [max(values) for values in recent[pair].values()]
         if len(times) >= 3:
             final = round(median(times)) + 25
             overnight = overnight or final >= 1380
@@ -83,6 +119,15 @@ def start(source, today, directory, airports, previous, used):
     if previous.get("day") == yesterday:
         result["follow"] = sorted(set(previous["late"] + previous["failed"]
                                       + [p for _, p in previous["pending"]]))
+    # Keep the first ten history jobs, overnight work, sixteen gap queries,
+    # eight regular searches and all eight delay retries ahead of extra polls.
+    reserved = 10 + len(result.get("follow", ())) + 16 + 8 + 8
+    budget = min(8, LIMIT - used - len(pending) - reserved)
+    if budget > 0:
+        extra = _checkpoints(recent, pending, budget)
+        if extra:
+            result["checkpoints"] = extra
+            result["pending"] = sorted(pending + extra)
     return result
 
 
@@ -241,11 +286,15 @@ def follow_delays(watch, now, pair, clocks):
     """Collect a late arrival today or fill a gap between two busy-route sweeps."""
     pending = watch["pending"]
     revisits = watch.get("revisits", [])
-    if (not clocks or pair in revisits or len(revisits) >= 8
+    if (not clocks or revisits.count(pair) >= 2 or len(revisits) >= 8
             or watch["used"] + len(pending) >= LIMIT):
         return
     minute = now.hour * 60 + now.minute
     next_visit = min((t for t, p in pending if p == pair), default=None)
+    # Reserve two retries for a final delayed service. A busy pair that
+    # received a midday check can still have a late arrival after its last slot.
+    if next_visit is not None and (pair in revisits or len(revisits) >= 6):
+        return
     choices = []
     for value in clocks:
         try:
@@ -272,7 +321,8 @@ def record(watch, now, pair, count, incomplete=False):
     if count is None:
         if pair not in watch["failed"]:
             watch["failed"].append(pair)
-            if minute + 30 <= 1439 and not any(p == pair for _, p in pending):
+            if (minute + 30 <= 1439 and watch["used"] + len(pending) < LIMIT
+                    and not any(p == pair for _, p in pending)):
                 pending.append([minute + 30, pair])
                 pending.sort()
         return
