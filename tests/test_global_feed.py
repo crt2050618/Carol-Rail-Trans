@@ -270,6 +270,163 @@ def test_cloud_point_connection_is_scoped_and_keeps_pacing_and_timeout(monkeypat
     assert waits[0] == 4 and 0 < waits[1] <= 1.15
 
 
+@pytest.mark.parametrize("status,delay,seconds", [
+    (429, "1200", 1200), (403, "", 1800), (503, "date", 1900),
+])
+def test_fi_backoff_spans_extra_western_points_and_the_next_run(monkeypatch, status, delay, seconds):
+    from email.utils import formatdate
+    import cloud_collect
+    import radar_buffer
+
+    now = NOW.timestamp()
+    calls = []
+    if delay == "date":
+        delay = formatdate(now + seconds, usegmt=True)
+
+    async def get(self, url, timeout):
+        calls.append(url)
+        if len(calls) == 2:
+            return httpx.Response(status, headers={"Retry-After": delay})
+        return httpx.Response(200, json={"now": now, "ac": [{"flight": "CSN6823"}]})
+
+    async def wait(duration):
+        assert 0 <= duration <= 1.15
+
+    async def run():
+        nonlocal now
+        state, stats = {}, {}
+        zones = ["cn_north", "cn_central"]
+        rows = await cloud_collect._point_sweep(zones, state)
+        assert rows[0][2][0]["callsign"] == "CSN6823"
+        assert state == {"adsb_fi_retry_at": now + seconds, "adsb_fi_grid_skipped": 1,
+                         "adsb_fi_requests": 2}
+        async with AdsbLolProvider.cloud_points(state) as provider:
+            assert not await radar_buffer.regional_recheck(provider, None, zones, stats=stats)
+            assert not await provider.lookup_by_point_fi_only(35, 98)
+            assert not provider.retry_at  # adsb.lol is still available
+        assert len(calls) == 2 and stats["western_points_attempted"] == 0
+        now += seconds - 1
+        future = {"adsb_fi_retry_at": state["adsb_fi_retry_at"]}
+        assert not await cloud_collect._point_sweep(zones, future)
+        assert future["adsb_fi_grid_skipped"] == 3 and len(calls) == 2
+        now += 1
+        assert len(await cloud_collect._point_sweep(zones, future)) == 3
+        assert len(calls) == 5 and not future["adsb_fi_retry_at"]
+        assert future["adsb_fi_grid_skipped"] == 0
+
+    monkeypatch.setattr(AdsbLolProvider, "_fi_last_ts", 0.)
+    monkeypatch.setattr(AdsbLolProvider, "_fi_lock", None)
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    monkeypatch.setattr("backend.services.providers.time.time", lambda: now)
+    monkeypatch.setattr("backend.services.providers.asyncio.sleep", wait)
+    asyncio.run(run())
+
+
+def test_fi_repeated_throttle_without_usable_header_and_no_busy_retry(monkeypatch):
+    calls, waits, state = [], [], {}
+
+    async def get(self, url, timeout):
+        calls.append(url)
+        return httpx.Response(429, headers={"Retry-After": "nan" if len(calls) == 1 else "invalid"})
+
+    async def wait(duration):
+        waits.append(duration)
+
+    async def run():
+        async with AdsbLolProvider.cloud_points(state) as provider:
+            assert not await provider.lookup_by_point_fi_only(35, 98)
+            assert not await provider.lookup_by_point_fi_only(32, 108)
+        assert len(calls) == 2 and waits == [2.5]
+        assert state["adsb_fi_retry_at"] == NOW.timestamp() + 60
+
+    monkeypatch.setattr(AdsbLolProvider, "_fi_last_ts", 0.)
+    monkeypatch.setattr(AdsbLolProvider, "_fi_lock", None)
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    monkeypatch.setattr("backend.services.providers.time.time", lambda: NOW.timestamp())
+    monkeypatch.setattr("backend.services.providers.asyncio.sleep", wait)
+    asyncio.run(run())
+
+
+def test_primary_deadline_keeps_collected_points_and_closes_active_client(monkeypatch):
+    from cloud_collect import _point_sweep
+
+    calls, state = [], {}
+
+    async def get(self, url, timeout):
+        calls.append(self)
+        if len(calls) == 2:
+            await asyncio.Event().wait()
+        return httpx.Response(200, json={"ac": [{"flight": "TBA9917"}]})
+
+    async def wait(duration):
+        pass
+
+    monkeypatch.setattr(AdsbLolProvider, "_fi_last_ts", 0.)
+    monkeypatch.setattr(AdsbLolProvider, "_fi_lock", None)
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    monkeypatch.setattr("backend.services.providers.asyncio.sleep", wait)
+    rows = asyncio.run(_point_sweep(["cn_north", "cn_central"], state, seconds=0.5))
+    assert len(rows) == 1 and rows[0][2][0]["callsign"] == "TBA9917"
+    assert len(calls) == 2 and calls[0].is_closed
+    assert state["adsb_fi_grid_skipped"] == 2 and state["adsb_fi_requests"] == 2
+
+
+def test_optional_lookup_timeout_keeps_other_sources_and_does_not_cache_failed_routes():
+    from cloud_collect import _parallel_lookups
+
+    stopped = []
+    active = set()
+
+    async def source(name):
+        active.add(name)
+        if name == "slow":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.append(name)
+        if name == "failed":
+            raise httpx.ReadTimeout("offline")
+        if name == "TBA9917":
+            await asyncio.sleep(0)
+            return name, {"found": True}
+        return [name]
+
+    async def run():
+        checks, arrivals, routes = await _parallel_lookups(
+            ["slow", "TBA9917", "failed"], source, source("west"), source("TPE"), seconds=0.1)
+        assert checks == ["west"] and arrivals == ["TPE"]
+        assert routes == [("TBA9917", {"found": True})]
+        assert stopped == ["slow"] and len(active) == 5
+        assert await _parallel_lookups([], source, source("failed"), source("TPE")) == ([], ["TPE"], [])
+
+    asyncio.run(run())
+
+
+def test_collector_cancel_stops_all_optional_jobs():
+    from cloud_collect import _parallel_lookups
+
+    async def run():
+        started, stopped, all_started = [], [], asyncio.Event()
+
+        async def blocked(name):
+            started.append(name)
+            if len(started) == 3:
+                all_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.append(name)
+
+        sweep = asyncio.create_task(_parallel_lookups(["route"], blocked, blocked("fi"), blocked("TPE")))
+        await asyncio.wait_for(all_started.wait(), timeout=1)
+        sweep.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sweep
+        assert sorted(stopped) == ["TPE", "fi", "route"]
+
+    asyncio.run(run())
+
+
 def test_old_payload_cannot_look_like_a_live_fix(monkeypatch):
     stamp = NOW.timestamp()
     async def get(self, url):

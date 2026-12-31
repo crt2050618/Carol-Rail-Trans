@@ -100,6 +100,53 @@ def _prune_old_daily_files(retention_days: int, today_bjt: datetime) -> list[str
     return removed
 
 
+async def _point_sweep(zone_ids, state, seconds=90):
+    """Keep completed points if a slow radar grid would starve the airline jobs."""
+    out = []
+    planned = sum(len(RADAR_ZONES[z]["points"]) for z in zone_ids)
+
+    async def visit():
+        async with AdsbLolProvider.cloud_points(state) as radar:
+            for zid in zone_ids:
+                zone = RADAR_ZONES[zid]
+                for lat, lon, dist in zone["points"]:
+                    if radar.fi_paused:
+                        return
+                    batch = await radar.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
+                    out.append((zid, bool(zone.get("keep_all", True)), batch))
+
+    try:
+        await asyncio.wait_for(visit(), timeout=seconds)
+    except (TimeoutError, asyncio.TimeoutError):
+        pass
+    state["adsb_fi_grid_skipped"] = planned - len(out)
+    return out
+
+
+async def _parallel_lookups(calls, lookup, recheck, airport, seconds=70):
+    """Run independent sources together, keeping all successes at the deadline.
+
+    The FI grid has its own per-source quota and 60 s recheck deadline. TPE
+    can take two 30 s attempts. Slow route hints must not block either one
+    or prevent the airline arrivals and registrations from being saved.
+    """
+    jobs = [asyncio.create_task(recheck), asyncio.create_task(airport)]
+    jobs.extend(asyncio.create_task(lookup(cs)) for cs in calls)
+    try:
+        _, pending = await asyncio.wait(jobs, timeout=seconds)
+    finally:
+        for job in jobs:
+            if not job.done():
+                job.cancel()
+        points, arrivals, *routes = await asyncio.gather(*jobs, return_exceptions=True)
+    if pending:
+        print(f"::warning::{len(pending)} optional lookups exceeded the time budget")
+    # Cancelled and failed route requests are not negative cache entries.
+    return (points if isinstance(points, list) else [],
+            arrivals if isinstance(arrivals, list) else [],
+            [r for r in routes if isinstance(r, tuple)])
+
+
 async def run_cloud_collection() -> dict[str, Any]:
     CLOUD_DIR.mkdir(parents=True, exist_ok=True)
     FLIGHTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -234,22 +281,13 @@ async def run_cloud_collection() -> dict[str, Any]:
     opensky = OpenSkyChinaProvider()
     airplanes_live = AirplanesLiveProvider()
 
-    async def _run_fi_and_hub_sweeps() -> list[tuple[str, bool, list[dict[str, Any]]]]:
-        out: list[tuple[str, bool, list[dict[str, Any]]]] = []
-        async with AdsbLolProvider.cloud_points() as points:
-            for zid in zone_ids:
-                zcfg = RADAR_ZONES[zid]
-                keep_all = bool(zcfg.get("keep_all", True))
-                for lat, lon, dist in zcfg["points"]:
-                    batch = await points.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
-                    out.append((zid, keep_all, batch))
-        return out
+    fi_state = {"adsb_fi_retry_at": previous.get("adsb_fi_retry_at", 0)}
 
     lol_fleet, opensky_list, al_list, fi_hub_results = await asyncio.gather(
         adsb_lol.lookup_china_fleet_by_types(timeout=14.0),
         opensky.fetch_china_states(timeout=8.0),
         airplanes_live.sweep_china_hubs(timeout=6.0),
-        _run_fi_and_hub_sweeps(),
+        _point_sweep(zone_ids, fi_state),
         return_exceptions=True,
     )
     if isinstance(lol_fleet, Exception):
@@ -425,13 +463,18 @@ async def run_cloud_collection() -> dict[str, Any]:
                 }
             return cs, {"flight_no": normalize_flight_no(cs), "found": False, "updated_at": today_str}
 
-    if to_lookup:
-        rt_results = await asyncio.gather(*[_lookup_rt(cs) for cs in to_lookup], return_exceptions=True)
-        for item in rt_results:
-            if isinstance(item, tuple):
-                cs, val = item
-                route_cache[cs] = val
-                resolved_routes[cs] = val
+    async def _recheck():
+        if not airports or not vrs_loaded_count:
+            return []
+        async with AdsbLolProvider.cloud_points(fi_state) as points:
+            return await radar_buffer.regional_recheck(points, tar1090_index, zone_ids,
+                                                        on_fix=_record_fix, stats=fi_state)
+
+    checks, airport_rows, rt_results = await _parallel_lookups(
+        to_lookup, _lookup_rt, _recheck(), airport_feed.fetch(now_bjt, airports))
+    for cs, val in rt_results:
+        route_cache[cs] = val
+        resolved_routes[cs] = val
 
     # 5. Merge kept flights (100% of China + Asia + all China-connected & widebody global flights)
     inserted = 0
@@ -485,9 +528,6 @@ async def run_cloud_collection() -> dict[str, Any]:
     else:
         buffer_stats.update(radar_buffer.replay(samples, FLIGHTS_DIR, today_str, by_key,
                                                 vrs_index, airports, route_cache))
-        async with AdsbLolProvider.cloud_points() as points:
-            checks = await radar_buffer.regional_recheck(points, tar1090_index, zone_ids,
-                                                         on_fix=_record_fix, stats=buffer_stats)
         # The next day's collector handles observations crossing the BJT date boundary.
         checks = [s for s in checks if datetime.fromtimestamp(s[0], BJT).date() == now_bjt.date()]
         extra = radar_buffer.replay(checks, FLIGHTS_DIR, today_str, by_key, vrs_index, airports, route_cache)
@@ -496,7 +536,6 @@ async def run_cloud_collection() -> dict[str, Any]:
     buffer_stats["western_timed_updates"] = live_segments.preserve_western_samples(by_key, western_samples)
     print(f"[Radar buffer] samples={len(samples)}, added={buffer_stats.get('buffer_added')}, "
           f"failed_hours={buffer_stats['buffer_failed_hours']}")
-    airport_rows = await airport_feed.fetch(now_bjt, airports)
     airport_added = airport_feed.fill(by_key, airport_rows)
     buffer_stats.update(tpe_completed=len(airport_rows), tpe_added=airport_added)
     try:
@@ -576,6 +615,7 @@ async def run_cloud_collection() -> dict[str, Any]:
 
     status = {
         **buffer_stats,
+        **fi_state,
         **radar_buffer.automatic_counts(sorted_rows, airports),
         "movement_feed": movements,
         "movement_review": review,
@@ -612,6 +652,8 @@ async def run_cloud_collection() -> dict[str, Any]:
     received.update(airport_tpe=len(airport_rows), buffer=len(samples))
     status["radar_health"] = health(now_bjt, previous, received, sorted_rows, buffer_stats,
                                     _load_json(CLOUD_DIR / "coverage.json", {}))
+    if fi_state.get("adsb_fi_grid_skipped"):
+        status["radar_health"]["alerts"].append(f"adsb_fi: {fi_state['adsb_fi_grid_skipped']} points skipped")
     for source, state in movements.items():
         if state.get("failures", 0) >= 3:
             status["radar_health"]["alerts"].append(f"{source} unavailable: {state.get('error')}")

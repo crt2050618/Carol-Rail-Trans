@@ -8,6 +8,7 @@ import time
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from datetime import date
+from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from typing import Any
 
@@ -183,6 +184,26 @@ class AdsbDbProvider:
             return None
 
 
+_LAST_HTTP_DATE = 253402300799  # 9999-12-31 23:59:59 UTC
+
+
+def _retry_delay(value: str) -> float:
+    """Retry-After can be a duration or an absolute HTTP date."""
+    if not value:
+        return 0.0
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        try:
+            until = parsedate_to_datetime(value)
+            if until.tzinfo is None:
+                return 0.0
+            seconds = until.timestamp() - time.time()
+        except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+            return 0.0
+    return seconds if 0 < seconds <= _LAST_HTTP_DATE - time.time() else 0.0
+
+
 class AdsbLolProvider:
     """Free community live ADS-B radar via api.adsb.lol + opendata.adsb.fi (v3) with dual-source merging."""
 
@@ -199,6 +220,12 @@ class AdsbLolProvider:
         self._point_client: httpx.AsyncClient | None = None
         self.lol_requests = 0
         self.retry_at = 0
+        self.fi_retry_at = 0
+        self.fi_requests = 0
+
+    @property
+    def fi_paused(self) -> bool:
+        return self.fi_retry_at > time.time()
 
     @classmethod
     def _get_lol_lock(cls) -> asyncio.Lock:
@@ -241,15 +268,22 @@ class AdsbLolProvider:
 
     @classmethod
     @asynccontextmanager
-    async def cloud_points(cls):
-        """Reuse one connection for a single sweep, including paced retries."""
+    async def cloud_points(cls, state=None):
+        """Share only the point-source backoff across passes and collector runs."""
         provider = cls(cloud=True)
+        if state is not None:
+            until = state.get("adsb_fi_retry_at")
+            if type(until) in (int, float) and time.time() < until <= _LAST_HTTP_DATE:
+                provider.fi_retry_at = until
         async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}) as client:
             provider._point_client = client
             try:
                 yield provider
             finally:
                 provider._point_client = None
+                if state is not None:
+                    state["adsb_fi_retry_at"] = provider.fi_retry_at if provider.fi_paused else 0
+                    state["adsb_fi_requests"] = state.get("adsb_fi_requests", 0) + provider.fi_requests
 
     async def _fetch_json_list(
         self, url: str, timeout: float, source_name: str
@@ -261,13 +295,7 @@ class AdsbLolProvider:
                 async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
                     resp = await client.get(url)
             if resp.status_code != 200:
-                retry_after = 0.0
-                ra_raw = resp.headers.get("Retry-After") or resp.headers.get("retry-after") or ""
-                try:
-                    retry_after = float(ra_raw)
-                except (TypeError, ValueError):
-                    retry_after = 0.0
-                return resp.status_code, [], retry_after
+                return resp.status_code, [], _retry_delay(resp.headers.get("Retry-After", ""))
             payload = resp.json()
             items = payload.get("ac") or payload.get("aircraft") or []
             batch = [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)]
@@ -318,20 +346,30 @@ class AdsbLolProvider:
 
         target_base = (base_url or self.FALLBACK_BASE_URL).rstrip("/")
         async with self._get_fi_lock():
+            if self.fi_paused:
+                return 429, []
             elapsed = time.monotonic() - self.__class__._fi_last_ts
             if elapsed < 1.15:
                 await asyncio.sleep(1.15 - elapsed)
-            self.__class__._fi_last_ts = time.monotonic()
-            status, items, retry_after = await self._fetch_json_list(
-                f"{target_base}/{fi_endpoint}", timeout=timeout, source_name="adsb_fi"
-            )
-            if status == 429:
-                await asyncio.sleep(min(max(retry_after, 2.5), 10.0))
+            for attempt in range(2):
                 self.__class__._fi_last_ts = time.monotonic()
-                status, items, _ = await self._fetch_json_list(
+                self.fi_requests += 1
+                status, items, retry_after = await self._fetch_json_list(
                     f"{target_base}/{fi_endpoint}", timeout=timeout, source_name="adsb_fi"
                 )
-            return status, items
+                if status in (401, 403):
+                    delay = max(1800, retry_after)
+                elif status == 429 or (status == 503 and retry_after):
+                    delay = max(2.5 if not attempt else 60, retry_after)
+                else:
+                    return status, items
+                # A long pause must not outlive the collector's whole budget.
+                # Keep the pause even if a short sleep is cancelled at the deadline.
+                self.fi_retry_at = math.ceil(time.time() + delay)
+                if delay > 10 or attempt:
+                    return status, []
+                await asyncio.sleep(delay)
+                self.fi_retry_at = 0
 
     async def _get_list(
         self,

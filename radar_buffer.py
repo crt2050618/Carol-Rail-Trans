@@ -196,7 +196,7 @@ async def regional_recheck(provider, aircraft, zones, *, on_fix=None, stats=None
         stats.update(western_points_attempted=0, western_points_with_fixes=0)
     for lat, lon in dict.fromkeys(EXTRA_POINTS + points + WESTERN_POINTS):
         left = deadline - asyncio.get_running_loop().time()
-        if left <= 0:
+        if left <= 0 or getattr(provider, "fi_paused", False):
             break
         western = (lat, lon) in supplemental
         if western and stats is not None:
