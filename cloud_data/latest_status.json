@@ -10,78 +10,64 @@
   "buffer_probe": true,
   "buffer_routes_filled": 0,
   "buffer_samples_read": 0,
-  "china_flights_today": 7662,
+  "china_flights_today": 7767,
   "days_stored": 12,
-  "domestic_auto_today": 3751,
+  "domestic_auto_today": 3809,
   "global_feed": {
-    "added": 338,
-    "checked": 5812,
-    "matched": 2620,
+    "added": 170,
+    "checked": 5762,
+    "matched": 2587,
     "overnight": 0,
-    "regional": 56,
-    "regional_today": 5838,
-    "routes_today": 13741,
-    "today": 27714
+    "regional": 29,
+    "regional_today": 5867,
+    "routes_today": 13783,
+    "today": 27884
   },
-  "last_run_bjt": "2026-12-31T14:51:07+08:00",
+  "last_run_bjt": "2026-12-31T14:57:37+08:00",
   "live_segments": {
-    "added": 1,
+    "added": 2,
     "checkpoints": [
       [
-        "TBA9955",
-        "780BE0",
-        "B-8951",
-        "A332",
+        "CHH7745",
+        "780373",
+        "B-5338",
+        "B738",
         "adsb_fi",
-        1798699940,
-        "CTU",
-        "PEK",
-        371,
-        1200,
-        597,
-        "BPX-CTU-PEK"
+        1798700322,
+        "SZX",
+        "XUZ",
+        995,
+        339,
+        444,
+        "SZX-XUZ-HET"
       ],
       [
-        "CDC8212",
-        "7813AB",
-        "B-1077",
-        "A20N",
-        "adsb_fi",
-        1798699933,
-        "HRB",
-        "HZA",
-        1098,
-        416,
-        358,
-        "HRB-HZA-HGH"
+        "HBH8016",
+        "78057D",
+        "B-5459",
+        "B738",
+        "adsb_lol",
+        1798700276,
+        "INC",
+        "PKX",
+        749,
+        169,
+        430,
+        "GYU-INC-PKX"
       ],
       [
-        "CES2154",
-        "782029",
-        "B-919D",
-        "C919",
+        "CDG4800",
+        "78127B",
+        "B-1337",
+        "B738",
         "adsb_fi",
-        1798699933,
-        "SHA",
-        "XIY",
-        1099,
-        134,
-        325,
-        "SHA-XIY-JGN"
-      ],
-      [
-        "CES5439",
-        "78093A",
-        "B-6432",
-        "A319",
-        "adsb_fi",
-        1798699883,
-        "PVG",
-        "XAI",
-        432,
-        314,
-        368,
-        "PVG-XAI-CKG"
+        1798700272,
+        "KWE",
+        "CZX",
+        1209,
+        190,
+        476,
+        "KWE-CZX-TAO"
       ],
       [
         "CHB6372",
@@ -113,7 +99,7 @@
       ]
     ]
   },
-  "mainland_auto_today": 5555,
+  "mainland_auto_today": 5628,
   "movement_feed": {
     "airline_3u": {
       "attempts": 1,
@@ -1339,7 +1325,7 @@
       "attempts": 0,
       "awaiting": 2,
       "checked": 1,
-      "cursor": 66,
+      "cursor": 67,
       "day": "2026-12-31",
       "failures": 0,
       "jobs": [
@@ -1920,7 +1906,7 @@
           1
         ]
       ],
-      "last_ok": "2026-12-31T14:51:07+08:00",
+      "last_ok": "2026-12-31T14:57:37+08:00",
       "matched": 0,
       "received": 2,
       "review_day": "2026-12-31",
@@ -1959,10 +1945,11 @@
             "CZ6394",
             "CZ3182",
             "CZ6182",
-            "KMGURC"
+            "KMGURC",
+            "URCKMG"
           ],
           "day": "2026-12-30",
-          "returned": 23,
+          "returned": 25,
           "selected": [
             "KWEURC",
             "LHWURC",
@@ -2161,7 +2148,7 @@
           "URCCKG"
         ],
         "total": 39,
-        "used": 86
+        "used": 87
       },
       "untyped": [
         [
@@ -4573,6 +4560,26 @@
           "2026-12-30T21:17:00+08:00",
           "2026-12-31T01:13:00+08:00",
           ""
+        ],
+        [
+          "2026-12-30",
+          "CZ5727",
+          "URC",
+          "KMG",
+          "2026-12-30T15:40:00+08:00",
+          "2026-12-30T15:55:00+08:00",
+          "2026-12-30T19:41:00+08:00",
+          ""
+        ],
+        [
+          "2026-12-30",
+          "CZ5467",
+          "URC",
+          "KMG",
+          "2026-12-30T19:00:00+08:00",
+          "2026-12-30T19:16:00+08:00",
+          "2026-12-30T22:59:00+08:00",
+          ""
         ]
       ],
       "written": 0
@@ -4584,22 +4591,22 @@
         "board": 29,
         "day": "2026-12-31",
         "focus": 234,
-        "gap": 90,
+        "gap": 91,
         "older": 9,
         "pos": [
-          41,
-          531,
-          277,
-          320
+          42,
+          535,
+          278,
+          321
         ],
-        "regional": 90,
-        "today": 14,
-        "turn": 2991,
+        "regional": 91,
+        "today": 15,
+        "turn": 2998,
         "visited": [
-          53,
-          314,
-          21,
-          46
+          54,
+          318,
+          22,
+          47
         ]
       },
       "deferred": {},
@@ -5182,7 +5189,7 @@
           5
         ]
       ],
-      "last_ok": "2026-12-31T14:51:07+08:00",
+      "last_ok": "2026-12-31T14:57:37+08:00",
       "leads": [
         "8L9675",
         "JD5639",
@@ -5457,7 +5464,7 @@
           ]
         ]
       },
-      "received": 0,
+      "received": 1,
       "regional_jobs": [
         [
           "GS6423",
@@ -6037,13 +6044,13 @@
         ]
       ],
       "regional_version": 3,
-      "written": 0
+      "written": 1
     },
     "airline_tv": {
       "attempts": 0,
-      "awaiting": 0,
+      "awaiting": 1,
       "checked": 1,
-      "cursor": 62,
+      "cursor": 63,
       "day": "2026-12-31",
       "failures": 0,
       "jobs": [
@@ -6624,8 +6631,8 @@
           1
         ]
       ],
-      "last_ok": "2026-12-31T14:51:07+08:00",
-      "matched": 0,
+      "last_ok": "2026-12-31T14:57:37+08:00",
+      "matched": 1,
       "overnight": {
         "attempts": 0,
         "cursor": 4,
@@ -6649,7 +6656,7 @@
           ]
         ]
       },
-      "received": 0,
+      "received": 2,
       "review_day": "2026-12-31",
       "review_hour": "2026-12-31T14",
       "today_watch": {
@@ -6686,10 +6693,11 @@
             "TV9917",
             "TV9918",
             "TV9955",
-            "TV9956"
+            "TV9956",
+            "TV9873"
           ],
           "day": "2026-12-30",
-          "returned": 10,
+          "returned": 12,
           "selected": [
             "XNNCTU",
             "TV9917",
@@ -6836,7 +6844,7 @@
           "LXALZO"
         ],
         "total": 44,
-        "used": 91
+        "used": 92
       },
       "untyped": [
         [
@@ -8508,21 +8516,31 @@
           "2026-12-30T08:13:00+08:00",
           "2026-12-30T09:33:00+08:00",
           ""
+        ],
+        [
+          "2026-12-30",
+          "TV9873",
+          "LXA",
+          "XNN",
+          "2026-12-30T08:00:00+08:00",
+          "2026-12-30T07:58:00+08:00",
+          "2026-12-30T09:33:00+08:00",
+          ""
         ]
       ],
-      "written": 0
+      "written": 1
     },
     "airport_ctu": {
-      "A": 89,
-      "D": 89,
+      "A": 90,
+      "D": 90,
       "checked": 2,
       "day": "2026-12-31",
       "deferred": {},
       "failures": 0,
-      "last_ok": "2026-12-31T14:51:07+08:00",
-      "matched": 1,
-      "received": 14,
-      "written": 1
+      "last_ok": "2026-12-31T14:57:37+08:00",
+      "matched": 3,
+      "received": 18,
+      "written": 3
     },
     "airport_hak": {
       "cf": 0,
@@ -8620,7 +8638,7 @@
       "written": 0
     },
     "airport_hgh": {
-      "checked": 1,
+      "checked": 0,
       "day": "2026-12-31",
       "failures": 0,
       "last_ok": "2026-12-31T14:51:07+08:00",
@@ -8638,7 +8656,7 @@
     "airport_hyn": {
       "checked": 2,
       "failures": 0,
-      "last_ok": "2026-12-31T14:51:07+08:00",
+      "last_ok": "2026-12-31T14:57:37+08:00",
       "page": 1,
       "received": 1,
       "written": 0
@@ -8678,13 +8696,13 @@
     },
     "airport_xmn": {
       "arr": 8,
-      "checked": 1,
+      "checked": 0,
       "day": "2026-12-31",
       "dep": 8,
       "direction": "dep",
       "failures": 0,
       "last_ok": "2026-12-31T14:51:07+08:00",
-      "matched": 2,
+      "matched": 0,
       "next_read": "2026-12-31T14:59:07+08:00",
       "pending": [
         [
@@ -8753,7 +8771,7 @@
         ]
       ],
       "received": 0,
-      "written": 2
+      "written": 0
     }
   },
   "movement_review": {
@@ -8775,11 +8793,11 @@
     "hour": "2026-12-31T14",
     "matched": 0
   },
-  "pending_route_observations": 1268,
+  "pending_route_observations": 1283,
   "radar_health": {
     "alerts": [
-      "airplanes_live: no qualifying data for 1017 runs",
-      "buffer: no qualifying data for 1017 runs"
+      "airplanes_live: no qualifying data for 1018 runs",
+      "buffer: no qualifying data for 1018 runs"
     ],
     "archive_added": 4634,
     "archive_day": "2026-12-29",
@@ -8792,8 +8810,8 @@
       2,
       2,
       2,
-      2,
       25,
+      2,
       2,
       2,
       2
@@ -8802,68 +8820,68 @@
     "sources": {
       "adsb_fi": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-31T14:51:07+08:00",
-        "received": 3521,
-        "stored_today": 8247
+        "last_seen_bjt": "2026-12-31T14:57:37+08:00",
+        "received": 3474,
+        "stored_today": 8335
       },
       "adsb_lol": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-31T14:51:07+08:00",
-        "received": 5812,
-        "stored_today": 33243
+        "last_seen_bjt": "2026-12-31T14:57:37+08:00",
+        "received": 5762,
+        "stored_today": 33490
       },
       "airplanes_live": {
-        "empty_runs": 1017,
+        "empty_runs": 1018,
         "last_seen_bjt": null,
         "received": 0,
         "stored_today": 0
       },
       "airport_tpe": {
-        "empty_runs": 1,
+        "empty_runs": 2,
         "last_seen_bjt": "2026-12-31T14:37:50+08:00",
         "received": 0,
         "stored_today": 0
       },
       "buffer": {
-        "empty_runs": 1017,
+        "empty_runs": 1018,
         "last_seen_bjt": null,
         "received": 0
       },
       "opensky": {
         "empty_runs": 0,
-        "last_seen_bjt": "2026-12-31T14:51:07+08:00",
-        "received": 764,
-        "stored_today": 2195
+        "last_seen_bjt": "2026-12-31T14:57:37+08:00",
+        "received": 752,
+        "stored_today": 2205
       }
     }
   },
-  "regional_recheck_added": 5,
+  "regional_recheck_added": 6,
   "regional_recheck_hits": 20,
   "removed_old_files": [],
   "retention_days": 30,
-  "route_cache_size": 6175,
+  "route_cache_size": 6179,
   "source_counts": {
-    "adsb_fi": 1903,
-    "adsb_lol": 851,
-    "opensky": 432
+    "adsb_fi": 1880,
+    "adsb_lol": 689,
+    "opensky": 412
   },
   "tar1090_loaded": 601816,
-  "this_run_inserted": 641,
-  "this_run_routes_matched": 1725,
-  "this_run_spotted": 1939,
-  "this_run_updated": 1138,
+  "this_run_inserted": 341,
+  "this_run_routes_matched": 1528,
+  "this_run_spotted": 1750,
+  "this_run_updated": 1264,
   "this_run_watchlist_hits": 0,
   "today_date": "2026-12-31",
   "today_route_pct": 94.7,
-  "today_total_flights": 43947,
-  "today_with_route": 41638,
+  "today_total_flights": 44294,
+  "today_with_route": 41956,
   "tpe_added": 0,
   "tpe_completed": 0,
   "trigger": "push",
   "vrs_routes_loaded": 633118,
   "western_points_attempted": 4,
   "western_points_with_fixes": 0,
-  "western_timed_updates": 98,
+  "western_timed_updates": 83,
   "western_today": {
     "CZ": {
       "arrivals": 20,
@@ -8882,24 +8900,24 @@
     "day": "2026-12-31"
   },
   "zone_counts": {
-    "americas_oceania": 415,
-    "asia_hubs": 346,
-    "cn_central": 4,
-    "cn_east": 2,
-    "cn_farwest": 2,
-    "cn_fujian": 17,
-    "cn_global_fleet": 513,
-    "cn_hainan": 12,
-    "cn_north": 0,
+    "americas_oceania": 405,
+    "asia_hubs": 356,
+    "cn_central": 2,
+    "cn_east": 0,
+    "cn_farwest": 1,
+    "cn_fujian": 15,
+    "cn_global_fleet": 519,
+    "cn_hainan": 18,
+    "cn_north": 1,
     "cn_northeast": 0,
     "cn_northwest": 0,
-    "cn_opensky": 432,
-    "cn_shandong": 1,
-    "cn_south": 30,
-    "cn_taiwan": 4,
-    "cn_west": 2,
-    "europe_hubs": 848,
-    "global": 338,
-    "mideast_hubs": 220
+    "cn_opensky": 412,
+    "cn_shandong": 0,
+    "cn_south": 35,
+    "cn_taiwan": 0,
+    "cn_west": 0,
+    "europe_hubs": 841,
+    "global": 170,
+    "mideast_hubs": 206
   }
 }
