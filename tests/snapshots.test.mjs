@@ -166,6 +166,57 @@ test("do not automatically retry denied, missing or throttled lookups or obsolet
   }
 });
 
+test("cold history loads ahead of bulk transfers even when fetch priority is ignored", async () => {
+  for (const failed of [false, true]) {
+    const {respond} = startFixture();
+    const bulk = [];
+    let release, lookup;
+    const gate = new Promise(resolve => { release = resolve; });
+    const {api} = modernClient(async url => {
+      if (/\/days\/|\/ratings\.json/.test(url)) bulk.push(url);
+      if (url.includes("/flights/")) {
+        await gate;
+        if (failed) return new Response("", {status:404});
+      }
+      return respond(url);
+    });
+    const full = api.latest(null, false, undefined, index => {
+      lookup = api.byFlight(index, "CA1519");
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    try {
+      assert.ok(lookup);
+      assert.deepEqual(bulk, []);
+    } finally { release(); }
+    if (failed) await assert.rejects(lookup, /HTTP 404/);
+    else assert.equal((await lookup).records.length, 2);
+    assert.equal((await full).records.length, 2);
+    assert.equal(bulk.length, 3);
+  }
+});
+
+test("a stalled single-number lookup cannot stop whole-day verification", async () => {
+  const {respond} = startFixture();
+  let lookup, release, waits = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const {api} = modernClient(async url => {
+    if (url.includes("/flights/")) await gate;
+    return respond(url);
+  }, new Map(), false, (fn, ms) => {
+    if (ms !== 8000) return setTimeout(fn, ms);
+    waits++;
+    return setTimeout(fn, 0);
+  });
+  try {
+    const full = await api.latest(null, false, undefined, index => {
+      lookup = api.byFlight(index, "CA1519");
+    });
+    assert.equal(full.records.length, 2);
+    assert.equal(waits, 3);
+  } finally { release(); }
+  assert.equal((await lookup).number, "CA1519");
+});
+
 test("a cold query receives only its scores before the complete ratings are cached", async () => {
   const {all, group, respond} = startFixture();
   let resume, ready;
@@ -256,7 +307,7 @@ test("A historical correction is fetched even when row counts stay unchanged", a
 });
 
 const storeCode = readFileSync(new URL("../pages_src/js/flight-store.js", import.meta.url), "utf8");
-function modernClient(fetch, space = new Map(), refuse = false) {
+function modernClient(fetch, space = new Map(), refuse = false, timer = setTimeout) {
   const cache = {
     match: async url => space.get(String(url))?.clone(),
     keys: async () => [...space.keys()].map(url => ({url})),
@@ -268,7 +319,7 @@ function modernClient(fetch, space = new Map(), refuse = false) {
   };
   const window = {crypto:webcrypto};
   const env = {window, DecompressionStream, TextEncoder, location:{href:"https://unit.example/air/?flight=CA1519"}, URL,
-    caches:{open:async()=>cache}, Response, AbortController, setTimeout, clearTimeout, fetch};
+    caches:{open:async()=>cache}, Response, AbortController, setTimeout:timer, clearTimeout, fetch};
   vm.runInNewContext(storeCode + "\n" + source, env);
   return {api:window.AeroSnapshots, Store:window.AeroFlightStore, space};
 }

@@ -31,7 +31,20 @@ window.AeroSnapshots = (() => {
     return Boolean(validHeader(data, current) && data.records?.length === data.stats.total_records
       && (packed(data) || (Array.isArray(data.records) && data.records.every(validRow))));
   }
+  // Some WebViews and proxies ignore fetch priority. Give the active small
+  // lookup a head start before starting another whole-day download. Never
+  // interrupt a transfer, and never let a stalled lookup block a full sync.
+  let foreground;
+  async function waitForLookup(lookup) {
+    let timer;
+    try {
+      await Promise.race([lookup, new Promise(resolve => { timer = setTimeout(resolve, 8000); })]);
+    } catch { /* A failed lookup needs the full snapshot as fallback. */ }
+    finally { clearTimeout(timer); }
+  }
+
   async function request(url, ms, bytes = false, priority = "auto", signal) {
+    if (priority === "low" && foreground) await waitForLookup(foreground);
     const controller = new AbortController();
     const cancel = () => controller.abort();
     if (signal?.aborted) throw new Error("查询已取消");
@@ -164,12 +177,14 @@ window.AeroSnapshots = (() => {
         || !/^[a-f0-9]{64}$/.test(hash)) return null;
     const scoreHash = index.rating_groups?.[group];
     if (index.rating_groups && !/^[a-f0-9]{64}$/.test(scoreHash)) return null;
-    const [payload, ratings] = await Promise.all([
+    const lookup = foreground = Promise.all([
       quick("./data/flights/" + group + ".json.gz?v=" + hash, true, signal),
       scoreHash && quick("./data/ratings/" + group + ".json?v=" + scoreHash, true, signal)
         .then(raw => readRatings(raw, scoreHash))
     ]);
-    let bytes = payload;
+    let bytes, ratings;
+    try { [bytes, ratings] = await lookup; }
+    finally { if (foreground === lookup) foreground = null; }
     // Some static hosts set Content-Encoding and fetch already decoded it.
     const header = new Uint8Array(bytes);
     if (header[0] === 31 && header[1] === 139) {
@@ -284,7 +299,7 @@ window.AeroSnapshots = (() => {
     // A slow day should not stall the next pair. Limit parallel transfers,
     // preserve chronological order and only expose a fully verified set.
     const parts = new Array(days.length);
-    const parallel = canPack && !offline && !(window.navigator?.deviceMemory <= 2) ? 3 : 2;
+    const parallel = canPack && !offline && !foreground && !(window.navigator?.deviceMemory <= 2) ? 3 : 2;
     let next = 0, complete = 0, failed = false;
     async function worker() {
       while (!failed && next < days.length) {
