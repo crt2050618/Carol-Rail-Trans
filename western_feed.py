@@ -161,6 +161,62 @@ def parse(source, payload, query, day, airports, now):
     return [next(iter(group)) for group in legs.values() if len(group) == 1]
 
 
+def note_departures(watch, source, payload, pair, now):
+    """Transient board evidence only. Never save a departure as a completed leg."""
+    day = now.date().isoformat()
+    if watch.get("day") != day or source not in western_watch.PAIRS:
+        return
+    active = {}
+    rejected = set()
+    if source == "airline_tv":
+        payload = [r for group in payload if isinstance(group, dict)
+                   for r in (group.get("FlightLegInfo") or []) if isinstance(r, dict)]
+    for row in payload:
+        if not isinstance(row, dict):
+            continue
+        try:
+            if source == "airline_cz":
+                fn, a, b = row["fltNr"], row["depArp"], row["arvArp"]
+                if (fn != row["ocFltNr"] or row.get("transArp")
+                        or "_" in str(row.get("soflSeqNr", ""))):
+                    continue
+                scheduled, off = row["schDepDt"], row.get("actDepDt")
+                valid = (row.get("fltSts") == "AIR" and not row.get("actArvDt")
+                         and row.get("actDepArp") == a and row.get("actArvArp") in (None, "", b))
+            else:
+                fn = row["FlightNumber"]
+                a, b = row["DepartureAirport"]["LocationCode"], row["ArrivalAirport"]["LocationCode"]
+                if ((row.get("OperatingAirline") or {}).get("Code") not in (None, "", "TV")
+                        or row.get("StopQuantity") not in (None, "", 0, "0") or row.get("StopAirport")):
+                    continue
+                scheduled = row["DepartureDateTime"]["Scheduled"]
+                off = row["DepartureDateTime"].get("Actual")
+                valid = (not row["ArrivalDateTime"].get("Actual")
+                         and row.get("FlightStatus") not in ("取消", "CNL", "CANCELLED", "备降", "DIVERTED", "到达", "ARR"))
+            if (a + b != pair or a == b or not re.fullmatch(source[-2:].upper() + r"\d{3,4}", fn)
+                    or scheduled[:10] != day):
+                continue
+            if not valid or not off:
+                rejected.add(fn)
+                continue
+            at = _stamp(off)
+            if (at.date() != now.date() or not at <= now < at + timedelta(hours=6)
+                    or not -timedelta(hours=2) <= at - _stamp(scheduled) < timedelta(days=1)
+                    or (fn in active and active[fn] != at)):
+                rejected.add(fn)
+                continue
+            active[fn] = at
+        except (AttributeError, TypeError, KeyError, ValueError, OverflowError):
+            continue
+    if not isinstance(watch.get("departures"), dict):
+        watch["departures"] = {}
+    by_pair = watch["departures"]
+    by_pair.pop(pair, None)  # a successful refresh supersedes only this direction
+    if active.keys() - rejected:
+        by_pair[pair] = [[fn, active[fn].isoformat(timespec="seconds"), now.isoformat(timespec="seconds")]
+                         for fn in sorted(active.keys() - rejected)]
+
+
 def fleet_codes(payload, legs):
     """Preserve CZ layout codes only on the exact accepted, landed segments."""
     accepted = set(legs)
@@ -908,6 +964,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                 queue["attempts"] = 0
             raise
         if age == 0:
+            note_departures(watch, source, payload, query, now)
             clocks = western_watch.pending_times(source, payload, query, day)
             western_watch.record(watch, now, query, len(legs), bool(clocks))
             western_watch.follow_delays(watch, now, query, clocks)

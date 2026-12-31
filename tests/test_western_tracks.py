@@ -286,6 +286,60 @@ def test_live_poll_failure_preserves_cursor_and_retries(tmp_path, monkeypatch):
     assert state["untyped"][0][:4] == [DAY, LEG.number, LEG.origin, LEG.destination]
 
 
+def test_only_real_departures_are_transient_and_expire_before_rollover(tmp_path):
+    raw = dict(depArp="URC", arvArp="KHG", actDepArp="URC", actArvArp="KHG",
+               schDepDt=DAY+" 10:00", actDepDt=DAY+" 10:04", fltSts="AIR",
+               fltNr="CZ6805", ocFltNr="CZ6805")
+    live = {"day": DAY}
+    f = {"movement_feed": {"airline_cz": {"today_watch": live}}, "last_run_bjt": NOW.isoformat()}
+    expected = {"CZ6805": [[DAY, "URC", "KHG", "10:04", "11:12"]]}
+    poll = lambda rows: west.note_departures(live, "airline_cz", rows, "URCKHG", NOW)
+    poll([raw, raw])
+    assert history.departures(f, NOW, set()) == expected
+    assert not history.departures(f, NOW, {("CZ6805","URC")})
+    assert not history.departures(f, NOW.replace(hour=16, minute=4), set())
+    assert not history.departures(f, NOW+timedelta(days=1), set())
+    assert not history.departures(f, NOW-timedelta(minutes=1), set())
+    roots = [tmp_path / "movements", tmp_path / "mirror" / "movements"]
+    (tmp_path / "latest_status.json").write_text(json.dumps(f))
+    assert history.local_departures(roots, "CZ6805", NOW, []) == expected["CZ6805"]
+    assert not history.local_departures(roots, "CZ6805", NOW, [[DAY, "URC", "KHG", "10:04", "11:09"]])
+    (tmp_path / "mirror").mkdir()
+    (tmp_path / "mirror" / "latest_status.json").write_text(json.dumps({
+        "last_run_bjt": (NOW+timedelta(minutes=1)).isoformat(), "movement_feed": {}}))
+    assert not history.local_departures(roots, "CZ6805", NOW+timedelta(minutes=3), [])
+    for bad in (dict(fltSts="CNL"), dict(actDepDt=""), dict(actArvDt=DAY+" 11:08"),
+                dict(transArp="AKU"), dict(ocFltNr="SC6805"), dict(actArvArp="AKU"),
+                dict(actDepDt=DAY+" 11:13"), dict(actDepArp="HET"), dict(fltSts="ONN")):
+        poll([raw])
+        poll([dict(raw, **bad)])
+        assert not history.departures(f, NOW, set())
+    poll([raw, dict(raw, actDepDt=DAY+" 10:18")])
+    assert not history.departures(f, NOW, set())
+    assert not (tmp_path / "movements").exists()
+
+
+def test_tv_poll_reports_actual_takeoff_without_creating_a_landing(tmp_path, monkeypatch):
+    monkeypatch.setitem(watch.PAIRS, LEG.source, "CTULXA/1020/2240")
+    state = dict(day=DAY, cursor=0, jobs=[["TV9867", 1]], received=0, checked=0)
+    moving = dict(ITEM, ArrivalDateTime={"Estimated": DAY+" 12:05", "Actual": ""})
+    async def lookup(*args):
+        return [{"FlightLegInfo": [moving]}]
+    monkeypatch.setattr(west, "request_status", lookup)
+    events = []
+    asyncio.run(west.collect(None, LEG.source, state, NOW, tmp_path, None, APS, TAILS, events))
+    feed = {"movement_feed": {LEG.source: state}}
+    assert not events and not state["received"] and not state["untyped"]
+    assert all(not check[-1] for check in state.get("checks", []))
+    assert history.departures(feed, NOW, set()) == {LEG.number: [[DAY,"CTU","LXA","07:42","11:12"]]}
+    for bad in (dict(OperatingAirline={"Code":"CZ"}), dict(FlightStatus="取消"),
+                dict(StopAirport="BPX"), dict(DepartureDateTime={"Scheduled": DAY+" 07:30"}),
+                dict(ArrivalDateTime={"Actual": DAY+" 11:09"})):
+        west.note_departures(state["today_watch"], LEG.source,
+                             [{"FlightLegInfo": [dict(moving, **bad)]}], "CTULXA", NOW)
+        assert not history.departures(feed, NOW, set())
+
+
 def test_only_public_flight_ids_and_exact_utc_window():
     query = tracks.flight_query([LEG, LEG])
     assert "IN ('TBA9823')" in query

@@ -85,7 +85,8 @@ def api_flight_pattern(
                                     origin=origin, destination=destination)
     fn = result["flight_no"]
     if fn[:2] in history.BOARDS:
-        today = datetime.now(history.BJT).date()
+        now = datetime.now(history.BJT)
+        today = now.date()
         cutoff = str(today - timedelta(days=days - 1))
         with get_conn(DB_PATH) as conn:
             rows = conn.execute("""
@@ -94,12 +95,15 @@ def api_flight_pattern(
             """, (fn, cutoff))
             typed = {(r[0], r[1], r[2]) for r in rows if r[3] in AIRCRAFT_TYPES}
         roots = [BASE_DIR / "cloud_data/movements", BASE_DIR / "data/auto_sync/repo/cloud_data/movements"]
-        result["awaiting_aircraft"] = history.local_pending(roots, fn, cutoff, str(today), typed)
+        pending, landed = history.local_times(roots, fn, cutoff, str(today), typed)
+        result["awaiting_aircraft"] = pending
+        result["landing_times"] = landed
+        result["board_departures"] = history.local_departures(roots, fn, now, pending + landed)
         result["cz_context"] = cz_context.context(
             [root.parent for root in roots], {fn: result["awaiting_aircraft"]}, str(today))
-        if not result["found"] and result["awaiting_aircraft"]:
+        if not result["found"] and (pending or result["board_departures"]):
             result["airline"] = get_airline_info(fn[:2])
-            result["message"] = "已查到实际起降记录，机型待核实。"
+            result["message"] = "已查到实际起降记录，机型待核实。" if pending else "航司已报起飞，到达待确认。"
     return result
 
 

@@ -465,7 +465,7 @@ window.AeroLibrary = (() => {
     photoObservers.set(slot,view);
     view.observe(photo);
   }
-  function renderToday(box, rows, origin, destination, base = "", selected, arrival) {
+  function renderToday(box, rows, origin, destination, base = "", selected, arrival, departure) {
     photoObservers.get("flight")?.disconnect();
     const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
     const {day, row, message, code} = todayRecord(rows, origin, destination,
@@ -473,9 +473,17 @@ window.AeroLibrary = (() => {
     const details = el("div", "today-info");
     details.append(el("small", "", (day === today ? "今日执飞" : "历史执飞") + " · " + day.slice(5).replace("-", "/") + " 北京时间"));
     box.replaceChildren(details);
-    if (arrival && !row && !code && arrival[0] === day && arrival[1] === origin && arrival[2] === destination) {
-      details.append(el("strong", "", "已落地 · 机型待核"),
-        el("span", "", "实际起飞 " + arrival[3] + " · 到达 " + arrival[4]));
+    const same = item => item && item[0] === day && item[1] === origin && item[2] === destination;
+    const landed = same(arrival);
+    const tookOff = !landed && day === today && same(departure);
+    function clocks() {
+      if (landed) details.append(el("span", "today-clock", "实际起飞 " + arrival[3] + " · 到达 " + arrival[4]));
+      if (tookOff) details.append(el("span", "today-clock", "实际起飞 " + departure[3] + " · " + departure[4] + " 核查"),
+        el("small", "", "航司尚未确认到达"));
+    }
+    if ((landed || tookOff) && !row && !code) {
+      details.append(el("strong", "", landed ? "已落地 · 机型待核" : "已起飞 · 机型待核"));
+      clocks();
       return;
     }
     if (!row) {
@@ -483,6 +491,7 @@ window.AeroLibrary = (() => {
       radar.setAttribute("name", "radar");
       box.append(radar);
       if (code) details.append(el("strong", "", model(code)));
+      clocks();
       details.append(el("span", "", day === today ? message : message.replace("今日暂未","当日未")));
       return;
     }
@@ -493,6 +502,7 @@ window.AeroLibrary = (() => {
     aircraft.title = code;
     details.append(jump, aircraft);
     if (code) details.append(el("small", "today-type", [aircraftRef[code]?.series, code].filter(Boolean).join(" · ")));
+    clocks();
     details.append(el("small", "", "同机照片，拍摄日期可能不同"));
     return mountPhoto(box, reg, base, "flight", code);
   }

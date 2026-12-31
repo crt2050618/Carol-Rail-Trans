@@ -106,6 +106,11 @@ test("a confirmed arrival without a model can be searched during initial sync", 
     assert(!api.valid(result));
   }
   assert.equal(await api.byFlight({...index, awaiting_aircraft:{TV1519:[]}},"TV1519"),null);
+  const departed = {...index, awaiting_aircraft:{},
+    board_departures:{TV1519:[["2026-12-25","LXA","MIG","07:05","07:40"]]}};
+  const result = await api.byFlight(departed, "TBA1519");
+  assert.equal(result.number, "TV1519");
+  assert.equal(result.records.length, 0);
   assert.equal(await api.byFlight({...index, flight_groups:{}},"TV1519"),null);
   assert.equal(await api.byFlight(index,"CZ1519"),null);
   assert.equal(space.size,0);

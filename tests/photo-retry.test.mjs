@@ -6,6 +6,7 @@ import {readFileSync} from "node:fs";
 const code = readFileSync(new URL("../frontend/js/library.js", import.meta.url), "utf8");
 function element(tag) {
   return {tag, isConnected:true, dataset:{}, children:[],
+    setAttribute(k,v) { this[k] = v; },
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; }};
 }
@@ -20,6 +21,28 @@ function app(fetch) {
     return box.children[0];
   };
 }
+
+test("a verified landing stays next to the right photo and never follows another leg", () => {
+  const document = {currentScript:{src:"https://example.org/js/library.js"}, createElement:element};
+  const context = {document, window:{}, URL, IntersectionObserver: class { observe() {} disconnect() {} }};
+  vm.runInNewContext(code, context);
+  const lib = context.window.AeroLibrary;
+  const frame = element("aside"), day = "2026-12-24";
+  const row = {flight_date:day, origin:"URC", destination:"AKU", registration:"B-229H", actual_aircraft:"B38M"};
+  const clocks = [day, "URC", "AKU", "23:48", "00:53(+1)"];
+  const render = (r, times) => {
+    lib.renderToday(frame, [r], "URC","AKU","",day,times);
+    return frame.children[0].children.map(item => item.textContent).join(" ");
+  };
+  for (const r of [row, {...row,registration:""}]) {
+    assert.match(render(r, clocks), /实际起飞 23:48 · 到达 00:53\(\+1\)/);
+    assert.doesNotMatch(render(r, [day,"AKU","URC","07:10","09:20"]), /实际起飞/);
+    assert.doesNotMatch(render(r, ["2026-12-23",...clocks.slice(1)]), /实际起飞/);
+  }
+  assert.match(render(row, clocks), /B-229H/);
+  assert.equal(frame.children[1].dataset.reg, "B-229H");
+  assert.match(render({...row,actual_aircraft:"UNKNOWN",registration:""},clocks), /已落地 · 机型待核/);
+});
 
 test("the flight link carries the selected day's model into an early registration lookup", () => {
   const document = {

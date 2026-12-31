@@ -178,10 +178,74 @@ def _local_arrivals(roots, cutoff, today, fn=None):
             yield day, item
 
 
+def local_times(roots, fn, cutoff, today, typed):
+    """Split verified clocks once, on exactly the same dated leg as the type."""
+    pending, landed = [], []
+    for day, item in _local_arrivals(roots, cutoff, today, fn):
+        group = landed if (day, item[1], item[2]) in typed else pending
+        group.append(compact(day, item))
+    return sorted(pending), sorted(landed)
+
+
 def local_pending(roots, fn, cutoff, today, typed):
-    """Union the checkout and the desktop sync mirror. Do not write to SQLite."""
-    return sorted(compact(day, item) for day, item in _local_arrivals(roots, cutoff, today, fn)
-                  if (day, item[1], item[2]) not in typed)
+    return local_times(roots, fn, cutoff, today, typed)[0]
+
+
+def departures(status, now, completed):
+    """Display-only takeoffs. A landed, contradictory or stale report wins over a hint."""
+    now = now.astimezone(BJT)
+    day = str(now.date())
+    grouped = defaultdict(set)
+    by_number = defaultdict(list)
+    for op in ("CZ", "TV"):
+        try:
+            watch = status["movement_feed"]["airline_" + op.lower()]["today_watch"]
+            if watch.get("day") != day or not isinstance(watch.get("departures"), dict):
+                continue
+            pairs = watch["departures"]
+        except (AttributeError, KeyError, TypeError):
+            continue
+        for pair, reports in pairs.items():
+            if (not isinstance(pair, str) or not re.fullmatch("[A-Z]{6}", pair)
+                    or pair[:3] == pair[3:] or not isinstance(reports, list)):
+                continue
+            for sample in reports:
+                try:
+                    fn, off, stamp = sample
+                    takeoff, checked = map(datetime.fromisoformat, (off, stamp))
+                    if (not re.fullmatch(op + r"\d{3,4}", fn) or (fn, pair[:3]) in completed
+                            or any(t.utcoffset() != timedelta(hours=8) or t.date() != now.date()
+                                   for t in (takeoff, checked))
+                            or not takeoff <= checked <= now < takeoff + timedelta(hours=6)):
+                        continue
+                    grouped[fn, pair[:3]].add((pair[3:], takeoff, checked))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+    for (fn, a), observations in sorted(grouped.items()):
+        if len(observations) == 1:
+            b, off, checked = next(iter(observations))
+            by_number[fn].append([day, a, b, off.strftime("%H:%M"), checked.strftime("%H:%M")])
+    return dict(by_number)
+
+
+def local_departures(roots, fn, now, arrivals):
+    """A new empty board must not bring a departure back from an older mirror."""
+    if fn[:2] not in ("CZ", "TV"):
+        return []
+    snapshots = []
+    for root in roots:
+        try:
+            status = json.loads((root.parent / "latest_status.json").read_bytes())
+            stamp = datetime.fromisoformat(status["last_run_bjt"])
+            if stamp.tzinfo and stamp <= now:
+                snapshots.append((stamp, status))
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+    if not snapshots:
+        return []
+    completed = {(fn, row[1]) for row in arrivals if row[0] == str(now.date())}
+    latest = max(snapshots, key=lambda item: item[0])[1]
+    return departures(latest, now, completed).get(fn, [])
 
 
 def route_pending(roots, pairs, cutoff, today, typed):

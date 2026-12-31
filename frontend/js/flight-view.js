@@ -70,6 +70,28 @@ window.AeroView = (() => {
       (!selected || (item[1] === selected.origin && item[2] === selected.destination)) &&
       item[0] >= earliest && item[0] <= last).sort((a,b) => b[0].localeCompare(a[0]) || a[3].localeCompare(b[3]));
   }
+  function departures(items, selected = null, now = Date.now()) {
+    const bjt = new Date(now + 28800000);
+    const day = bjt.toISOString().slice(0,10);
+    const minute = bjt.getUTCHours()*60 + bjt.getUTCMinutes();
+    const clock = value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+      ? Number(value.slice(0,2))*60 + Number(value.slice(3)) : NaN;
+    return (Array.isArray(items) ? items : []).filter(row => {
+      if (!Array.isArray(row) || row.length !== 5 || !row.every(v => typeof v === "string")) return false;
+      const [date, a, b, off, checked] = row;
+      return date === day && a !== b && /^[A-Z]{3}$/.test(a) && /^[A-Z]{3}$/.test(b)
+        && (!selected || (a === selected.origin && b === selected.destination))
+        && clock(off) <= clock(checked) && clock(checked) <= minute && minute - clock(off) < 360;
+    });
+  }
+  function departureList(rows) {
+    const panel = el("div", "av-takeaway av-departures");
+    panel.append(el("strong", "", "航司已报起飞 · 到达待确认"));
+    for (const [, a, b, off, checked] of rows) {
+      panel.append(el("span", "", a+" → "+b+"　"+off+" 起飞 · "+checked+" 核查（北京时间）"));
+    }
+    return panel;
+  }
   function routeMovements(mapping, days, matches) {
     const rows = [];
     for (const [fn, items] of Object.entries(mapping || {})) {
@@ -137,13 +159,15 @@ window.AeroView = (() => {
     panel.append(list, el("p","av-note",fn+" · 航司公布的实际起降时间（北京时间）。机型核实前不计入统计和评分。"));
     return panel;
   }
-  function arrivalsOnly(root, fn, items, name, icao, context) {
+  function arrivalsOnly(root, fn, items, name, icao, context, takeoffs = []) {
     const hero = el("section","card av-hero");
     const head = el("div","av-head");
     const number = el("span","flight-code-big flight-big mono",fn);
     AeroLibrary.addFlightLogo(number, fn.slice(0,2), icao);
     head.append(number,el("strong","av-airline",name || ""));
-    hero.append(head,arrivalList(fn,items,true,context));
+    hero.append(head);
+    if (takeoffs.length) hero.append(departureList(takeoffs));
+    if (items.length) hero.append(arrivalList(fn,items,true,context));
     root.replaceChildren(hero);
   }
   // Keep only the visible calendar's navigation, never its aircraft data.
@@ -222,11 +246,14 @@ window.AeroView = (() => {
     title.append(el("b","","执飞日历"),period,prev,today,next);
     const box = hero.querySelector(".today-plane");
     const arrivals = movements(d.awaiting, d.days);
-    const timed = new Map(arrivals.filter(item => item[1]===d.origin && item[2]===d.destination)
+    const timed = new Map([...arrivals, ...movements(d.landingTimes, d.days)]
+      .filter(item => item[1]===d.origin && item[2]===d.destination)
       .map(item => [item[0],item]));
+    const takeoffs = departures(d.departures);
+    const current = takeoffs.find(item => item[1] === d.origin && item[2] === d.destination);
     function photo() {
       cursor.selected = selected;
-      AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected,timed.get(selected));
+      AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected,timed.get(selected),current);
     }
     const records = new Map(d.rows.map(r=>[r.flight_date,r]));
     function draw() {
@@ -239,19 +266,20 @@ window.AeroView = (() => {
       for (let i=start;i>=offset;i--) {
         const date = dayAt(-i), r = records.get(date);
         const arrived = !r && timed.has(date);
-        const type = r ? AeroLibrary.model(r.actual_aircraft) : arrived ? "机型待核" : "未采集";
+        const departed = !r && !arrived && current?.[0] === date;
+        const type = r ? AeroLibrary.model(r.actual_aircraft) : arrived ? "机型待核" : departed ? "到达待确认" : "未采集";
         const b = control("", date+" · "+type+(r?.registration ? " · "+r.registration : ""), ()=>{
           selected=date;
           strip.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed","false");
           b.setAttribute("aria-pressed","true");
           photo();
         });
-        b.className = arrived ? "unknown" : !r ? "absent" : r.source === "demo" ? "demo" : r.actual_aircraft === "UNKNOWN" ? "unknown" : r.is_widebody ? "wide" : "narrow";
+        b.className = arrived || departed ? "unknown" : !r ? "absent" : r.source === "demo" ? "demo" : r.actual_aircraft === "UNKNOWN" ? "unknown" : r.is_widebody ? "wide" : "narrow";
         b.dataset.day = date;
         b.setAttribute("aria-pressed", String(date===selected));
         const weekday = "日一二三四五六"[new Date(date).getUTCDay()];
         b.append(el("span","",i ? date.slice(8)+" 周"+weekday : "今天"),el("i",""),
-          el("strong","mono",r ? r.actual_aircraft === "UNKNOWN" ? "待核" : r.actual_aircraft : arrived ? "落地" : "—"),
+          el("strong","mono",r ? r.actual_aircraft === "UNKNOWN" ? "待核" : r.actual_aircraft : arrived ? "落地" : departed ? "起飞" : "—"),
           el("small","",r?.source==="demo" ? "示例" : type));
         strip.append(b);
       }
@@ -266,9 +294,11 @@ window.AeroView = (() => {
       ? "已识别执飞飞机，起降机场尚未核实。这些观测不计入航线对比和稳定度评分。"
       : "空白表示未采集，不代表停飞。"+(d.sample<7 ? "至少 7 个有效日期才评分。" : "稳定度描述已记录的机型一致性。"));
     hero.append(calendar,takeaway,note);
+    const others = takeoffs.filter(item => item !== current);
+    if (others.length) hero.append(departureList(others));
     if (arrivals.length) hero.append(arrivalList(d.fn,arrivals,false,d.czContext));
     draw();
     photo();
   }
-  return {mount,choose,dayAt,leg,legKey,movements,arrivalsOnly,routeMovements,routeArrivals,calendarState};
+  return {mount,choose,dayAt,leg,legKey,movements,departures,arrivalsOnly,routeMovements,routeArrivals,calendarState};
 })();

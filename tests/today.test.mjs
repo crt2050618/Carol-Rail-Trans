@@ -198,6 +198,21 @@ test("CZ comparison appears only on the corresponding untyped arrival and route,
   assert.match(notes(root)[0], /本班机型待核/);
 });
 
+test("the temporary takeoff display rejects stale, future and different-leg reports", () => {
+  const view = {window:{}, HTMLElement:class {}, customElements:{define(){}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {departures} = view.window.AeroView;
+  const leg = {origin:"CTU",destination:"LXA"};
+  const sample = ["2027-01-01","CTU","LXA","07:20","09:24"];
+  const now = Date.parse("2027-01-01T09:38:00+08:00");
+  const inputs = [sample, ["2026-12-31", ...sample.slice(1)], ["2027-01-01","LXA","CTU","07:20","09:24"],
+    [...sample.slice(0,3),"08:00","07:00"], [...sample.slice(0,4),"09:39"], [sample[0],"CTU","LXA","03:20","04:10"],
+    [...sample.slice(0,4),"9a:09"], null, [], "CZ6805"];
+  assert.equal(departures(inputs, leg, now).length, 1);
+  assert.equal(departures([sample], leg, now)[0], sample);
+  assert.equal(departures([sample], leg, now + 86400000).length, 0);
+});
+
 test("untyped arrivals stay on the selected leg and out of reverse routes", () => {
   const view = {window: {}, HTMLElement:class {}, customElements:{define(){}}};
   vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);

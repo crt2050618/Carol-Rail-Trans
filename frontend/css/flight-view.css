@@ -70,6 +70,8 @@ h3 ap-icon { margin-right:3px; color:var(--av-blue); }
 .av-hero .today-plane { border:0; background:color-mix(in srgb,var(--av-fill) 75%,transparent); padding:12px; gap:14px; }
 .today-plane:not(:has(.today-photo)) { min-height:102px; background:radial-gradient(circle at 92% 50%, var(--av-wash), transparent 38%),var(--av-fill); }
 .av-hero .today-photo { max-width:222px; }
+.av-hero .today-clock { color:var(--av-blue); font-variant-numeric:tabular-nums; font-size:13px; line-height:1.5; text-wrap:balance; word-break:keep-all; }
+.av-hero .av-departures { display:grid; gap:5px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .today-plane > ap-icon { font-size:36px; color:var(--av-blue); opacity:.55; margin-right:10px; }
 .av-calendar { padding:14px 0; border-block:1px dashed var(--border-strong); }
 .av-calendar-head { gap:7px; margin-bottom:12px; }

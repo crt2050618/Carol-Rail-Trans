@@ -163,6 +163,44 @@ def test_failed_form_does_not_count_as_checked_and_retry_queue_stays_bounded(mon
     assert "checks" not in state
 
 
+def test_pages_takeoff_is_temporary_even_when_type_is_unknown(tmp_path, monkeypatch):
+    import build_pages as pages
+
+    class SnapshotTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+    monkeypatch.setattr(pages, "datetime", SnapshotTime)
+    status_path = tmp_path / "latest_status.json"
+    monkeypatch.setattr(pages, "STATUS_PATH", status_path)
+    day = str(NOW.date())
+    marker = [LEG.number, NOW.replace(hour=8).isoformat(), NOW.isoformat()]
+    watch = {"day": day, "departures": {"URCKHG": [marker]}}
+    state = {"movement_feed": {"airline_cz": {"today_watch": watch}}}
+    status_path.write_text(json.dumps(state))
+    directory = tmp_path / "flights"
+    save_rows(directory / (day + ".json"), [dict(
+        flight_date=day, flight_no="CZ1111", origin="URC", destination="CTU",
+        actual_aircraft="B738", source="adsb_lol")])
+
+    def view():
+        pages.build_pages(tmp_path / "site", directory)
+        result = json.loads((tmp_path / "site/data/index.json").read_bytes())
+        assert result["stats"]["total_records"] == 1
+        assert "today_watch" not in result["cloud_status"]["movement_feed"]["airline_cz"]
+        return result
+    before = view()
+    assert before["board_departures"] == {LEG.number:[[day,"URC","KHG","08:00","09:00"]]}
+    assert not before["awaiting_aircraft"] and not before["landing_times"]
+    receipt = [*TYPED, day+"T07:45:00+08:00", day+"T08:00:00+08:00",
+               day+"T08:59:00+08:00", "", ""]
+    h.store(tmp_path/"movements", [(LEG.source, day, LEG.number, [receipt])], NOW)
+    after = view()
+    assert not after["board_departures"]
+    assert after["awaiting_aircraft"] == {LEG.number:[[day,"URC","KHG","08:00","08:59"]]}
+    assert not after["landing_times"]
+
+
 def test_pages_evidence_only_never_enters_stats_and_disappears_after_recovery(tmp_path):
     now = datetime.now(h.BJT)
     day = str(now.date() - timedelta(days=1))
@@ -182,3 +220,9 @@ def test_pages_evidence_only_never_enters_stats_and_disappears_after_recovery(tm
         assert bundle["awaiting_aircraft"] == ({} if typed else {
             LEG.number: [[day, "URC", "KHG", "20:50", "22:32"]]})
         assert "scheduled" not in bundle["awaiting_aircraft"]
+        assert bundle["landing_times"] == ({
+            LEG.number: [[day, "URC", "KHG", "20:50", "22:32"]]} if typed else {})
+        pending, landed = h.local_times([tmp_path/"movements"], LEG.number, day, day,
+                                        {(day,"URC","KHG")} if typed else set())
+        assert pending == bundle["awaiting_aircraft"].get(LEG.number, [])
+        assert landed == bundle["landing_times"].get(LEG.number, [])
