@@ -487,7 +487,8 @@
     if (!d.found) {
       if (arrivals.length) {
         const carrier = fn.slice(0,2);
-        return AeroView.arrivalsOnly(area, fn, arrivals, airlineName(carrier), flightMeta().airline_icao?.[carrier]);
+        return AeroView.arrivalsOnly(area, fn, arrivals, airlineName(carrier), flightMeta().airline_icao?.[carrier],
+          flightMeta().cz_context);
       }
       area.innerHTML = `
         <div class="card empty-box">
@@ -599,7 +600,8 @@
     AeroView.mount(area, {
       resetCalendar:record, fn:d.flight_no, iata:d.airline_iata, icao:flightMeta().airline_icao?.[d.airline_iata], name:d.airline_name,
       legs:d.legs, origin:d.origin, destination:d.dest, from:apName(d.origin), to:apName(d.dest),
-      rows:d.rows, days, awaiting, sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
+      rows:d.rows, days, awaiting, czContext:flightMeta()?.cz_context,
+      sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
       source:"云端记录 · "+d.total+" 条", base:state.authApiBase || flightMeta().auth_api_base || "", publicSnapshot:true
     }, selected => renderFlight(fn, false, selected));
     area.querySelectorAll("[data-jump-reg]").forEach((b) =>
@@ -782,7 +784,7 @@
         document.getElementById("flightDays").value = "30";
         switchTab("flight");
         renderFlight(fn, true, leg);
-      }, meta.airline_icao);
+      }, meta.airline_icao, meta.cz_context);
     }
     if (!state.bundle) {
       area.textContent = "正在同步机型记录，完成后将自动对比";

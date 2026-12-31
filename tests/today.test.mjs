@@ -153,6 +153,35 @@ test("background refresh retains only the chosen flight leg, date and calendar p
   assert.equal(mount({},"2026-12-31").selected,"2026-12-24");
 });
 
+test("CZ comparison appears only on the corresponding untyped arrival and route, with no assignment", () => {
+  const node = () => ({
+    children: [], append(...args) { this.children.push(...args); },
+    replaceChildren(...args) { this.children = args; }, prepend(...args) { this.children.unshift(...args); },
+    setAttribute(k, v) { this[k] = v; }
+  });
+  const view = {window:{}, HTMLElement:class {}, customElements:{define(){}}, document:{createElement:node},
+    AeroLibrary:{model:m => m === "B38M" ? "737 MAX 8" : m, addFlightLogo() {}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {arrivalsOnly, routeArrivals, dayAt} = view.window.AeroView;
+  const day = dayAt(0), fn = "CZ6823", line = [day, "URC", "KHG", "12:00", "14:30"];
+  const key = [fn,day,"URC","KHG"].join("/");
+  const details = {[key]:["736","B38M",25,9]};
+  const root = node();
+  const notes = e => e.className === "av-cz-context" ? [e.textContent] : e.children.flatMap(notes);
+  arrivalsOnly(root, fn, [line,[day,"KHG","URC","15:00","16:40"]], "", "", details);
+  assert.equal(notes(root).length, 1);
+  assert.match(notes(root)[0], /本班机型待核.*736.*25.*9.*737 MAX 8/);
+  assert.equal(line.length, 5);
+  for (const d of [null, {}, {[key]:["736","B38M",2,1]}, {[key]:["736","B38M",25,9,"B-1001"]}]) {
+    arrivalsOnly(root, fn, [line], "", "", d);
+    assert.deepEqual(notes(root), []);
+  }
+  routeArrivals(root, [{fn,day,origin:"URC",destination:"KHG",off:"12:00",on:"14:30"}], true,
+    () => {}, {}, details);
+  assert.equal(notes(root).length, 1);
+  assert.match(notes(root)[0], /本班机型待核/);
+});
+
 test("untyped arrivals stay on the selected leg and out of reverse routes", () => {
   const view = {window: {}, HTMLElement:class {}, customElements:{define(){}}};
   vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);

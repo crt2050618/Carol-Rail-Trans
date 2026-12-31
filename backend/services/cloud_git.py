@@ -1,6 +1,6 @@
 """Guard GitHub snapshot synchronization. Git diagnostics can contain credentials."""
 import json
-from backend import movement_history
+from backend import cz_context, movement_history
 from backend.flight_dedupe import deduplicate
 import os
 import re
@@ -18,6 +18,7 @@ from backend.services.collector import is_china_related
 STATUS = "cloud_data/latest_status.json"
 DAILY = re.compile(r"cloud_data/flights/(\d{4}-\d{2}-\d{2})\.json")
 MOVEMENTS = re.compile(r"cloud_data/movements/(\d{4}-\d{2}-\d{2})\.json")
+CZ_FLEET = re.compile(r"cloud_data/cz_fleet/(\d{4}-\d{2}-\d{2})\.json")
 
 
 class SyncError(RuntimeError):
@@ -195,7 +196,8 @@ class SnapshotGit:
 
     def resolve(self):
         conflicts = self.run("diff", "--name-only", "--diff-filter=U", "-z").rstrip("\0").split("\0")
-        if any(p != STATUS and not DAILY.fullmatch(p) and not MOVEMENTS.fullmatch(p) for p in conflicts):
+        if any(p != STATUS and not any(pattern.fullmatch(p) for pattern in (DAILY, MOVEMENTS, CZ_FLEET))
+               for p in conflicts):
             raise SyncError("存在非快照冲突或没有可自动合并的文件")
         versions = None
         for path in conflicts:
@@ -203,6 +205,13 @@ class SnapshotGit:
             sides = [self.run("show", f":{stage}:{path}") for stage in (2, 3)]
             if path == STATUS:
                 versions = [json.loads(s) for s in sides]
+            elif match := CZ_FLEET.fullmatch(path):
+                day = match[1]
+                try:
+                    left, right = (cz_context.decode(s, day) for s in sides)
+                except (TypeError, ValueError) as exc:
+                    raise SyncError("南航对照记录格式错误，未合并") from exc
+                cz_context.write((self.root / path).parent, day, left | right)
             elif match := MOVEMENTS.fullmatch(path):
                 day = match[1]
                 try:

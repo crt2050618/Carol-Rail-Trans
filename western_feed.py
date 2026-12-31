@@ -18,7 +18,7 @@ import western_watch
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_correction,
                                   flight_identity, flight_no_to_callsign)
 from backend.flight_legs import PENDING, RADAR, observed
-from backend import movement_history as history
+from backend import cz_context, movement_history as history
 
 BJT = timezone(timedelta(hours=8))
 # Priority for discovery only. Every result must independently identify both airports.
@@ -159,6 +159,22 @@ def parse(source, payload, query, day, airports, now):
         except (KeyError, ValueError, TypeError, AttributeError):
             continue
     return [next(iter(group)) for group in legs.values() if len(group) == 1]
+
+
+def fleet_codes(payload, legs):
+    """Preserve CZ layout codes only on the exact accepted, landed segments."""
+    accepted = set(legs)
+    codes = set()
+    for item in payload:
+        try:
+            code = item.get("smplAcfleet")
+            if code in cz_context.CODES:
+                leg = _leg("airline_cz", item)
+                if leg and leg in accepted:
+                    codes.add((*receipt(leg)[:6], code))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return sorted(codes)
 
 
 def radar_index(rows):
@@ -897,6 +913,8 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         else:
             queue["attempts"] = 0
         save_check(state, source, day, query, legs, age)
+        if source == "airline_cz" and legs:
+            state.setdefault("cz_codes", []).extend(fleet_codes(payload, legs))
         sightings = _sightings(directory, legs) if any(not leg.registration for leg in legs) else {}
         for leg in legs:
             event = identify(leg, sightings, tails, now)

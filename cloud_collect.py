@@ -22,6 +22,7 @@ import global_feed
 import live_segments
 import movement_feed
 import western_tracks
+from backend import cz_context
 from backend.flight_legs import PENDING, EVIDENCE, conflicts, global_counts, keep_radar_times, merge_radar_times, remember
 import radar_buffer
 from backend.services.cloud_git import read_rows
@@ -496,6 +497,14 @@ async def run_cloud_collection() -> dict[str, Any]:
     except Exception as exc:
         # No third-party outage may prevent a radar or airline update.
         review.setdefault("airplanes_history", {})["error"] = type(exc).__name__
+    # Optional, isolated context only. An unreadable file must not suppress an arrival.
+    review.pop("cz_context_error", None)
+    try:
+        codes = batch[2].get("airline_cz", {}).pop("cz_codes", ())
+        cz_context.store(FLIGHTS_DIR.parent / cz_context.FOLDER, codes, batch[0],
+                         now_bjt, retention_days)
+    except Exception as exc:
+        review["cz_context_error"] = type(exc).__name__
     reconciled, movements = movement_feed.reconcile(
         now_bjt, FLIGHTS_DIR, list(by_key.values()), vrs_index, batch, retention_days)
     print("[Movements]", {k: (s.get("checked"), s.get("written"), s.get("error")) for k, s in movements.items()})

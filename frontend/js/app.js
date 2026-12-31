@@ -560,7 +560,7 @@
       if (!d.found) {
         if (arrivals.length) {
           state.currentLeg = leg;
-          return AeroView.arrivalsOnly(container, d.flight_no, arrivals, d.airline?.name_zh, d.airline?.icao);
+          return AeroView.arrivalsOnly(container, d.flight_no, arrivals, d.airline?.name_zh, d.airline?.icao, d.cz_context);
         }
         container.innerHTML = `
           <div class="card empty-state">
@@ -770,7 +770,8 @@
       AeroView.mount(container, {
         resetCalendar:record, fn:d.flight_no, iata:d.airline.iata, icao:d.airline.icao, name:d.airline.name_zh,
         legs:d.legs, origin:d.origin.iata, destination:d.destination.iata, from:d.origin.name_zh, to:d.destination.name_zh,
-        rows:d.records, days, awaiting:d.awaiting_aircraft, sample:d.sample_days, model:AeroLibrary.model(d.dominant_aircraft),
+        rows:d.records, days, awaiting:d.awaiting_aircraft, czContext:d.cz_context,
+        sample:d.sample_days, model:AeroLibrary.model(d.dominant_aircraft),
         ratio:d.dominant_ratio, wb:d.widebody_rate,
         source:d.demo_flights ? "真实 "+d.real_flights+" / 示例 "+d.demo_flights : "采集记录 · "+d.total_flights+" 条"
       }, selected => searchFlight(fn, false, selected));
@@ -903,7 +904,7 @@
           document.getElementById("flightDays").value = String(days);
           switchTab("flight");
           searchFlight(fn, true, leg);
-        });
+        }, {}, d.cz_context);
       }
       if (!d.flight_count && pending.length) {
         container.replaceChildren();

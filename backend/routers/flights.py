@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from backend.database import DB_PATH, get_conn, upsert_aircraft_fleet, upsert_flight_record
-from backend import movement_history as history
+from backend import cz_context, movement_history as history
 from backend.aviation_ref import AIRCRAFT_TYPES, get_airline_info
 from backend.config import BASE_DIR
 from backend.services.analytics import analyze_flight_pattern, list_popular_flights
@@ -95,6 +95,8 @@ def api_flight_pattern(
             typed = {(r[0], r[1], r[2]) for r in rows if r[3] in AIRCRAFT_TYPES}
         roots = [BASE_DIR / "cloud_data/movements", BASE_DIR / "data/auto_sync/repo/cloud_data/movements"]
         result["awaiting_aircraft"] = history.local_pending(roots, fn, cutoff, str(today), typed)
+        result["cz_context"] = cz_context.context(
+            [root.parent for root in roots], {fn: result["awaiting_aircraft"]}, str(today))
         if not result["found"] and result["awaiting_aircraft"]:
             result["airline"] = get_airline_info(fn[:2])
             result["message"] = "已查到实际起降记录，机型待核实。"

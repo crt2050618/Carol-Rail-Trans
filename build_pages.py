@@ -11,7 +11,7 @@ import gzip
 import hashlib
 import json
 from backend.flight_legs import EVIDENCE, RADAR, visible_rows
-from backend import movement_history as history
+from backend import cz_context, movement_history as history
 from backend.flight_dedupe import client_records
 import re
 import shutil
@@ -369,7 +369,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     cloud_status = _load_json(STATUS_PATH, {})
     # Checkpoints and untyped movements belong to the collector only.
     for feed in (cloud_status.get("movement_feed") or {}).values():
-        for field in ("jobs", "leads", "regional_jobs", "gaps", "untyped", "deferred", "today_watch"):
+        for field in ("jobs", "leads", "regional_jobs", "gaps", "untyped", "deferred", "today_watch", "cz_codes"):
             feed.pop(field, None)
     auth_cfg = _load_json(CLOUD_DIR / "auth_config.json", {})
     # Score once per distinct sample, never ship a second scoring formula.
@@ -394,6 +394,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     bundle = {
         "ratings": ratings,
         "awaiting_aircraft": awaiting,
+        "cz_context": cz_context.context([flights_dir.parent], awaiting, str(now_bjt.date())),
         "movement_coverage": history.recent(movement_days, now_bjt.date()),
         "schema_version": 1,
         "generated_at_bjt": now_bjt.isoformat(timespec="seconds"),

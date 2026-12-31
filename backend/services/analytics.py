@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from backend import movement_history
+from backend import cz_context, movement_history
 from backend.aviation_ref import (
     AIRCRAFT_TYPES,
     get_aircraft_info,
@@ -530,6 +530,7 @@ def compare_route(
         "include_demo": include_demo,
         "flight_count": len(rankings),
         "awaiting_aircraft": pending,
+        "cz_context": cz_context.context([root.parent for root in movement_roots], pending, str(today)),
         "best_widebody": best_wb,
         "most_stable": most_stable,
         "highest_risk": riskiest,

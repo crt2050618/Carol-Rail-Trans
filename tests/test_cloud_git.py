@@ -139,6 +139,27 @@ def test_ci_rebase_unions_dated_airline_checks_and_preserves_ambiguous_times(rep
     assert git(pc, "rev-parse", "HEAD") == git(pc, "rev-parse", "origin/main")
 
 
+def test_ci_rebase_keeps_both_airline_layout_codes_and_does_not_publish_them_as_flights(repos):
+    from backend import cz_context
+    from cloud_gate import publish
+
+    pc, cloud = repos
+    common = ("CZ6823", "URC", "KHG", DAY+"T07:30:00+08:00", DAY+"T07:45:00+08:00",
+              DAY+"T09:00:00+08:00")
+    for repo, code in [(pc, "736"), (cloud, "732")]:
+        cz_context.write(repo / "cloud_data" / cz_context.FOLDER, DAY, {(*common, code)})
+        commit(repo, [BASE], "11" if repo == pc else "12")
+    git(cloud, "push")
+    with pytest.raises(SyncError):
+        SnapshotGit(pc, "git").check_outgoing()
+    publish(pc)
+    assert_clean(pc)
+    target = pc / "cloud_data" / cz_context.FOLDER / (DAY + ".json")
+    assert cz_context.decode(target.read_bytes(), DAY) == {(*common, "736"), (*common, "732")}
+    assert not list(cz_context._samples([pc / "cloud_data"], DAY, DAY))
+    assert json.loads((pc / STATUS).read_bytes())["source_counts"] == {"adsb_lol": 12}
+
+
 def test_invalid_arrival_payload_aborts_ci_rebase_without_overwrite(repos):
     from cloud_gate import publish
     pc, cloud = repos

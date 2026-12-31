@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — CZ comparison evidence on unresolved arrivals (13:00 BJT)
+
+- The original 683 still have 144 confirmed aircraft. Among the 539 pending, 258 CZ legs now have nearby independent observations for the same airline layout code. These comparisons never count as a confirmed model, registration, photo, ranking, score, or increase in coverage. The actual arrival stays in the existing five-column list.
+- Store accepted CZ arrival codes in cloud_data/cz_fleet with separate in-flight anchors. The reader deduplicates the desktop and sync mirror, withholds any conflicting leg and requires a unanimous type within seven days either side, 25 legs, eight registrations with unique Mode S addresses, five different flight numbers and four service dates. No conversion table. No extra web request, database write, or collection job. Missing or invalid metadata hides the optional comparison only.
+- Git conflict handling unions both valid sets and fails closed on unexpected payloads. Confirmed 573 Python tests and 53 JS tests, one pre-existing deprecation warning. Pure-stdlib Pages build and restarted PC server agreed on CZ6823 and CZ6824. Dark/light checks at 320, 390 and 1366 px verified eight CZ6823 comparisons and 55 URC–KHG bidirectional comparisons, no overflow.
+
 ## 2026-12-31 — Western aircraft recovery and live retries (12:43 BJT)
 
 - Fixed Dec 20–29 denominator after 18c7c25 reached 1,181 / 1,720 (68.66%, previously 1,037 / 1,720). Of the original 683 outstanding, 62 CZ and 82 TV now have a confirmed type and registration. Remaining are 291 CZ and 248 TV. Day, operating flight, origin and destination must all match. Do not count the other legs or tail-only upgrades in this measure.

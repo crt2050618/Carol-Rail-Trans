@@ -118,7 +118,7 @@ h3 ap-icon { margin-right:3px; color:var(--av-blue); }
 }
 .av-board-row strong { color:var(--av-blue); }
 .av-board-row time { color:var(--av-sub); }
-.av-board-row span:last-child { text-align:right; }
+.av-board-row span:last-of-type { text-align:right; }
 .av-board-row:hover { background:var(--av-wash); }
 .av-board summary:focus-visible, .av-board-row:focus-visible { outline:2px solid var(--av-blue); outline-offset:-2px; }
 @media(max-width:660px) {
@@ -137,6 +137,8 @@ h3 ap-icon { margin-right:3px; color:var(--av-blue); }
   font-size:14px; padding:9px 0; border-top:1px solid color-mix(in srgb,var(--av-sub) 18%,transparent); }
 .av-arrival time { color:var(--av-sub); }
 .av-arrival span { margin-left:auto; white-space:nowrap; }
+.av-cz-context { flex-basis:100%; grid-column:1/-1; color:var(--av-sub); font:400 12px/1.6 system-ui,sans-serif;
+  text-align:left; white-space:normal; overflow-wrap:anywhere; }
 @media (max-width:540px) {
   .av-arrivals { padding:10px; }
   .av-arrival { display:grid; grid-template-columns:auto 1fr; gap:3px 8px; font-size:13px; }

@@ -81,7 +81,18 @@ window.AeroView = (() => {
       || a.fn.localeCompare(b.fn) || a.origin.localeCompare(b.origin));
   }
 
-  function routeArrivals(root, rows, only, show, operators = {}) {
+  function comparison(context, fn, day, from, to) {
+    const sample = context?.[[fn, day, from, to].join("/")];
+    if (!fn.startsWith("CZ") || !Array.isArray(sample) || sample.length !== 4) return "";
+    const [code, model, legs, tails] = sample;
+    if (!/^73[A-Z0-9]$/.test(code) || !/^[A-Z][A-Z0-9]{2,3}$/.test(model)
+        || !Number.isSafeInteger(legs) || !Number.isSafeInteger(tails)
+        || legs < 25 || tails < 8 || tails > legs) return "";
+    return "本班机型待核 · 前后 7 天内，南航同代码 " + code + " 已核实的 " + legs
+      + " 个航段（" + tails + " 架飞机）均为 " + AeroLibrary.model(model);
+  }
+
+  function routeArrivals(root, rows, only, show, operators = {}, context) {
     if (!rows.length) return;
     const panel = el("details", "av-board");
     panel.open = only;
@@ -102,14 +113,16 @@ window.AeroView = (() => {
       time.dateTime = row.day;
       const clock = row.off + " – " + row.on;
       jump.append(number, el("span", "", route), time, el("span", "", clock));
-      jump.setAttribute("aria-label", [row.fn,route,row.day,clock,"查看执飞记录"].join(" "));
+      const info = comparison(context, row.fn, row.day, row.origin, row.destination);
+      if (info) jump.append(el("small", "av-cz-context", info));
+      jump.setAttribute("aria-label", [row.fn,route,row.day,clock,info,"查看执飞记录"].filter(Boolean).join(" "));
       list.append(jump);
     }
     panel.append(header, note, list);
     root.prepend(panel);
   }
 
-  function arrivalList(fn, items, open = false) {
+  function arrivalList(fn, items, open = false, context) {
     const panel = el("details", "av-arrivals");
     panel.open = open;
     panel.append(el("summary", "", "已落地 · 机型待核 " + items.length + " 个航段"));
@@ -117,18 +130,20 @@ window.AeroView = (() => {
     for (const [date, from, to, dep, arr] of items) {
       const line = el("div","av-arrival mono");
       line.append(el("time","",date),el("b","",from+" → "+to),el("span","",dep+" – "+arr));
+      const info = comparison(context, fn, date, from, to);
+      if (info) line.append(el("small", "av-cz-context", info));
       list.append(line);
     }
     panel.append(list, el("p","av-note",fn+" · 航司公布的实际起降时间（北京时间）。机型核实前不计入统计和评分。"));
     return panel;
   }
-  function arrivalsOnly(root, fn, items, name, icao) {
+  function arrivalsOnly(root, fn, items, name, icao, context) {
     const hero = el("section","card av-hero");
     const head = el("div","av-head");
     const number = el("span","flight-code-big flight-big mono",fn);
     AeroLibrary.addFlightLogo(number, fn.slice(0,2), icao);
     head.append(number,el("strong","av-airline",name || ""));
-    hero.append(head,arrivalList(fn,items,true));
+    hero.append(head,arrivalList(fn,items,true,context));
     root.replaceChildren(hero);
   }
   // Keep only the visible calendar's navigation, never its aircraft data.
@@ -251,7 +266,7 @@ window.AeroView = (() => {
       ? "已识别执飞飞机，起降机场尚未核实。这些观测不计入航线对比和稳定度评分。"
       : "空白表示未采集，不代表停飞。"+(d.sample<7 ? "至少 7 个有效日期才评分。" : "稳定度描述已记录的机型一致性。"));
     hero.append(calendar,takeaway,note);
-    if (arrivals.length) hero.append(arrivalList(d.fn,arrivals));
+    if (arrivals.length) hero.append(arrivalList(d.fn,arrivals,false,d.czContext));
     draw();
     photo();
   }
