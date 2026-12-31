@@ -26,7 +26,7 @@ HOME = "https://www.trip.com/"
 AGENT = "AeroPattern"
 # Only explicit equipment. In particular 732, 736 and 73P are not evidence.
 MODELS = {
-    "CZ": {"7M8": "B38M", "738": "B738", "73H": "B738"},
+    "CZ": {"7M8": "B38M", "738": "B738", "73H": "B738", "32Q": "A21N"},
     "TV": {"31B": "A319", "31N": "A19N", "332": "A332"},
 }
 CARRIERS = {"CZ": ("China Southern Airlines",), "TV": ("Tibet Airlines", "Xizang Airlines")}

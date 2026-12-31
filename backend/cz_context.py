@@ -18,7 +18,7 @@ from backend.aviation_ref import AIRCRAFT_TYPES
 from backend.flight_legs import RADAR
 
 FOLDER = "cz_fleet"
-CODES = frozenset({"732", "736", "73P", "73E", "73X"})
+CODES = frozenset({"732", "736", "73P", "73E", "73X", "327", "32Q"})
 MIN_LEGS, MIN_TAILS, MIN_DAYS = 25, 8, 4
 SOURCES = RADAR | {"adsb_trace", "radar_segment"}
 

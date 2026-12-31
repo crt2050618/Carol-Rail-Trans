@@ -32,17 +32,17 @@ HTML = f"""<title>China Southern Airlines {FN} Flight Status</title>
 {BODY}</table><div>VariFlight 2027-01-01</div>"""
 
 
-def seed(root, n=25):
+def seed(root, n=25, layout="736", model="B38M"):
     directory = root / "flights"
     directory.mkdir(exist_ok=True)
     save_rows(directory / (DAY + ".json"), [])
     history.store(root / "movements", [("airline_cz", DAY, "URCYIN", [west.receipt(LEG)])], NOW)
-    rows = [(*west.receipt(LEG)[:6], "736")]
+    rows = [(*west.receipt(LEG)[:6], layout)]
     for i in range(n):
         day = str(NOW.date() - timedelta(days=1 + i % 5))
         rows.append((f"CZ{7000+i}", "URC", "YIN", day+"T08:00:00+08:00",
-                     day+"T08:03:00+08:00", day+"T09:06:00+08:00", "736",
-                     f"B-{1000+i%9}", "B38M", f"78{i%9:04d}", day+"T08:23:00+08:00", "adsb_lol"))
+                     day+"T08:03:00+08:00", day+"T09:06:00+08:00", layout,
+                     f"B-{1000+i%9}", model, f"78{i%9:04d}", day+"T08:23:00+08:00", "adsb_lol"))
     for day in {r[3][:10] for r in rows}:
         cz.write(root / cz.FOLDER, day, {r for r in rows if r[3][:10] == day})
     return directory
@@ -81,10 +81,28 @@ def test_unrecognized_or_stale_page_is_rejected(old, new):
     ("Arrived", "Cancelled"), ("Arrived", "Scheduled"), ("Arrived", "Delayed"),
     ("Arrived", "In Flight"), ("7M8", "736"), ("7M8", "732"), ("7M8", "73P"),
     ("7M8", "JET"), ("7M8", "31B"), ("(YIN)", "YIN"),
+    ("7M8", "327"), ("7M8", "32N"), ("7M8", "321"),
     (BODY, BODY + BODY.replace("7M8", "73H")), (BODY, f"<script>{BODY}</script>"),
 ])
 def test_non_arrival_or_ambiguous_row_cannot_supply_an_aircraft(old, new):
     assert not eq.parse(HTML.replace(old, new), FN, NOW.date())
+
+
+@pytest.mark.parametrize("layout", ["327", "32Q"])
+def test_cz_a321neo_needs_external_32q_and_independent_layout_controls(tmp_path, layout):
+    facts = eq.parse(HTML.replace("7M8", "32Q"), FN, NOW.date())
+    assert facts[DAY][2] == "32Q"
+    for count, model in ((24, "A21N"), (25, "B738"), (25, "A21N")):
+        directory = seed(tmp_path, count, layout, model)
+        gaps, refs = eq.eligible(directory, [DAY], NOW, AIRPORTS, [], [])
+        assert not eq.matches(FN, {}, gaps, refs, NOW)
+        items = eq.matches(FN, facts, gaps, refs, NOW)
+        if count < 25 or model != "A21N":
+            assert not items
+            continue
+        row, = items
+        assert row["actual_aircraft"] == "A21N" and row["equipment_code"] == "32Q"
+        assert not row["registration"] and not row["icao_hex"]
 
 
 def test_airline_clocks_and_control_are_both_required():
