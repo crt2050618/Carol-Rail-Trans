@@ -108,25 +108,59 @@ def due(watch, now):
     return ready[:max(0, min(2, LIMIT - watch["used"]))]
 
 
-def unfinished(source, payload, pair, day):
-    """A later flight or an incomplete actual time is only a reason to look again."""
+def pending_times(source, payload, pair, day):
+    """Expected or scheduled clocks are polling hints only, never proof of flight."""
+    clocks = []
     if source == "airline_cz":
-        return any(isinstance(r, dict) and r.get("depArp") == pair[:3] and r.get("arvArp") == pair[3:]
-                   and str(r.get("schDepDt", ""))[:10] == day and r.get("fltSts") != "CNL"
-                   and not r.get("actArvDt") for r in payload)
+        for r in payload:
+            if (isinstance(r, dict) and r.get("depArp") == pair[:3] and r.get("arvArp") == pair[3:]
+                    and str(r.get("schDepDt", ""))[:10] == day and r.get("fltSts") != "CNL"
+                    and not r.get("actArvDt") and not r.get("transArp")
+                    and r.get("fltNr") == r.get("ocFltNr")):
+                clocks.append(r.get("latestArvDt") or r.get("schArvDt"))
+        return clocks
     for group in payload:
         if not isinstance(group, dict):
             continue
         for row in group.get("FlightLegInfo") or []:
             try:
+                arr = row["ArrivalDateTime"]
                 if (row["DepartureAirport"]["LocationCode"] == pair[:3]
                         and row["ArrivalAirport"]["LocationCode"] == pair[3:]
                         and row["DepartureDateTime"]["Scheduled"][:10] == day
-                        and not row["ArrivalDateTime"].get("Actual")):
-                    return True
+                        and row.get("FlightStatus") not in ("取消", "CNL", "CANCELLED", "DIVERTED", "备降")
+                        and not arr.get("Actual")):
+                    clocks.append(arr.get("Estimated") or arr.get("Scheduled"))
             except (TypeError, KeyError, AttributeError):
                 continue
-    return False
+    return clocks
+
+
+def follow_delays(watch, now, pair, clocks):
+    """Collect a late arrival today or fill a gap between two busy-route sweeps."""
+    pending = watch["pending"]
+    revisits = watch.get("revisits", [])
+    if (not clocks or pair in revisits or len(revisits) >= 8
+            or watch["used"] + len(pending) >= LIMIT):
+        return
+    minute = now.hour * 60 + now.minute
+    next_visit = min((t for t, p in pending if p == pair), default=None)
+    choices = []
+    for value in clocks:
+        try:
+            arrival = datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            continue
+        if arrival.date() != now.date() or arrival.tzinfo is not None:
+            continue
+        at = max(minute + 40, arrival.hour*60 + arrival.minute + 20)
+        if at <= 1410 and (next_visit is None or at + 180 <= next_visit):
+            choices.append(at)
+    if choices:
+        # Aim for the last arrival in the gap. Do not delay an existing visit.
+        pending.append([max(choices), pair])
+        pending.sort()
+        watch.setdefault("revisits", []).append(pair)
 
 
 def record(watch, now, pair, count, incomplete=False):

@@ -90,11 +90,52 @@ def test_delay_after_midnight_and_dropped_poll_are_rechecked(tmp_path):
     assert daily["follow"] == ["CTULXA", "LXACTU"]
     assert plan.count(["CTULXA", 1]) == 1
     later = dict(ITEM, ArrivalDateTime={"Actual": ""})
-    assert watch.unfinished("airline_tv", [{"FlightLegInfo": [ITEM, later]}], "CTULXA", DAY)
-    assert not watch.unfinished("airline_tv", [{"FlightLegInfo": [ITEM]}], "CTULXA", DAY)
+    assert watch.pending_times("airline_tv", [{"FlightLegInfo": [ITEM, later]}], "CTULXA", DAY)
+    assert not watch.pending_times("airline_tv", [{"FlightLegInfo": [ITEM]}], "CTULXA", DAY)
     raw = dict(depArp="URC", arvArp="KHG", schDepDt=DAY + " 23:18", fltSts="AIR")
-    assert watch.unfinished("airline_cz", [raw], "URCKHG", DAY)
-    assert not watch.unfinished("airline_cz", [dict(raw, fltSts="CNL")], "URCKHG", DAY)
+    assert watch.pending_times("airline_cz", [raw], "URCKHG", DAY)
+    assert not watch.pending_times("airline_cz", [dict(raw, fltSts="CNL")], "URCKHG", DAY)
+
+
+def test_last_delayed_arrival_is_revisited_before_midnight(tmp_path):
+    state = watch.start("airline_tv", NOW.date(), tmp_path, APS, {}, 0)
+    state["pending"] = [entry for entry in state["pending"] if entry[1] == "CTULXA"]
+    now = NOW.replace(hour=22, minute=44)
+    late = dict(ITEM, ArrivalDateTime={"Scheduled": DAY + " 22:15", "Estimated": DAY + " 23:10"})
+    clocks = watch.pending_times("airline_tv", [{"FlightLegInfo": [ITEM, late]}], "CTULXA", DAY)
+    assert clocks == [DAY + " 23:10"]
+    watch.record(state, now, "CTULXA", 1, bool(clocks))
+    watch.follow_delays(state, now, "CTULXA", clocks)
+    watch.follow_delays(state, now, "CTULXA", clocks)
+    assert state["pending"] == [[23*60+30, "CTULXA"]]
+    assert state["late"] == ["CTULXA"]
+    assert not watch.due(state, now)
+    assert watch.due(state, now.replace(hour=23, minute=30)) == ["CTULXA"]
+
+
+def test_recheck_uses_no_schedule_as_aircraft_or_additional_budget(tmp_path):
+    state = watch.start("airline_cz", NOW.date(), tmp_path, {"URC", "KHG"}, {}, 0)
+    state["pending"] = [entry for entry in state["pending"] if entry[1] == "URCKHG"]
+    raw = dict(depArp="URC", arvArp="KHG", schDepDt=DAY + " 08:10", fltSts="AIR",
+               latestArvDt=DAY + " 13:10", schArvDt=DAY + " 10:25", fltNr="CZ6805", ocFltNr="CZ6805")
+    later = dict(raw, latestArvDt="2026-12-30 00:15")
+    share = dict(raw, ocFltNr="SC4991")
+    payload = [raw, later, share, dict(raw, fltSts="CNL")]
+    clocks = watch.pending_times("airline_cz", payload, "URCKHG", DAY)
+    assert clocks == [DAY + " 13:10", "2026-12-30 00:15"]
+    assert west.parse("airline_cz", payload, "URCKHG", DAY, {"URC", "KHG"}, NOW) == []
+    watch.record(state, NOW, "URCKHG", 0, True)
+    final = list(state["pending"])
+    assert final and final[0][1] == "URCKHG"
+    state["used"] = 144 - len(final)
+    watch.follow_delays(state, NOW, "URCKHG", clocks)
+    assert state["pending"] == final
+    state["used"] -= 1
+    watch.follow_delays(state, NOW, "URCKHG", [None, 42, "", clocks[-1]])
+    assert state["pending"] == final
+    watch.follow_delays(state, NOW, "URCKHG", clocks)
+    assert state["pending"] == [[13*60 + 30, "URCKHG"], *final]
+    assert state["used"] + len(state["pending"]) == 144
 
 
 def test_live_poll_failure_preserves_cursor_and_retries(tmp_path, monkeypatch):
@@ -213,3 +254,66 @@ def test_today_receipt_replay_and_rate_limit(tmp_path, monkeypatch):
     assert len(requests) == 2 and len(events) == 1
     assert state["airplanes_history"]["matched"] == 0
     assert not state["airplanes_history"].get("error")
+
+
+def test_archive_batches_keep_stopovers_together_and_prioritize_west(tmp_path):
+    earlier = dataclasses.replace(LEG, origin="CAN", destination="CTU",
+                                  scheduled=NOW.replace(hour=4, minute=20),
+                                  departed=NOW.replace(hour=4, minute=25),
+                                  landed=NOW.replace(hour=6, minute=45))
+    outside = dataclasses.replace(LEG, number="CZ3001", origin="CAN", destination="PEK",
+                                  source="airline_cz")
+    edge = dataclasses.replace(outside, number="CZ6013", destination="URC")
+    checks = [(leg.source, DAY, leg.number, [west.receipt(leg)])
+              for leg in (outside, edge, earlier, LEG)]
+    history.store(tmp_path / "movements", checks, NOW)
+    airports = APS | {"URC", "CAN", "PEK"}
+    folder = tmp_path / "flights"
+    eligible = tracks.receipts(folder, DAY, airports, NOW)
+    assert set(eligible) == {LEG, earlier, edge, outside}
+    assert tracks.receipts(folder, DAY, APS, NOW) == [LEG]
+    first, second, third = tracks._groups(eligible, 1)
+    assert set(first) == {LEG, earlier}
+    assert second == [edge] and third == [outside]
+    point = dict(POINT, hx="781234", r="B-1235", t="A19N",
+                 ts=int(earlier.landed.timestamp())-600, x=104.4, y=30.1)
+    positions = dict(POSITIONS, CAN=(23.39, 113.31, 50))
+    matched = tracks.match(first, [point, POINT], TAILS, positions, {}, NOW)
+    assert {(r["origin"], r["registration"]) for r in matched} == {("CAN", "B-1235"), ("CTU", "B-1234")}
+    assert len(tracks.match(first, [POINT], TAILS, positions, {}, NOW)) == 1
+
+
+def test_large_archive_retries_smaller_groups_without_second_request(tmp_path, monkeypatch):
+    another = dataclasses.replace(LEG, number="TV9825")
+    history.store(tmp_path / "movements", [CHECK, (LEG.source, DAY, another.number,
+                                                [west.receipt(another)])], NOW)
+    state, requests, events = {}, [], []
+
+    async def request(client, legs):
+        requests.append([leg.number for leg in legs])
+        if len(requests) <= 2:
+            raise tracks.ArchiveLimit("too many")
+        return [dict(POINT, cs="TBA" + legs[0].number[2:])]
+
+    monkeypatch.setattr(tracks, "fetch", request)
+    for hour in (0, 0, 1, 2, 3):
+        asyncio.run(tracks.review(NOW+timedelta(hours=hour), state, tmp_path / "flights",
+                                 [], APS, POSITIONS, TAILS, events))
+    assert requests == [["TV9823", "TV9825"], ["TV9823"], ["TV9825"]]
+    track = state["airplanes_history"]
+    assert track["limits"] == {DAY: 1}
+    assert DAY in track["paused"] and DAY not in track["reviewed"]
+    assert [r["flight_no"] for r in events] == ["TV9825"]
+
+
+def test_truncated_archive_is_not_a_complete_day(monkeypatch):
+    monkeypatch.setattr(tracks, "ROW_LIMIT", 1)
+    content = (json.dumps(POINT) + "\n").encode() * 2
+
+    async def request():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, content=content))) as client:
+            return await tracks.fetch(client, [LEG])
+
+    with pytest.raises(tracks.ArchiveLimit):
+        asyncio.run(request())

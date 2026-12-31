@@ -23,7 +23,12 @@ import western_feed as west
 # https://clickhouse.com/blog/faa-outage-clickhouse-format-png
 ENDPOINT = "https://kvzqttvc2n.eu-west-1.aws.clickhouse-staging.com/"
 ROW_LIMIT = 45000
+CALLSIGN_BATCH = 120
 BJT = west.BJT
+
+
+class ArchiveLimit(ValueError):
+    """A partial track must never look like a unique aircraft."""
 
 
 def flight_query(legs):
@@ -42,7 +47,7 @@ def flight_query(legs):
     PREWHERE time >= '{start:%Y-%m-%d %H:%M:%S}' AND time < '{end:%Y-%m-%d %H:%M:%S}'
     AND date BETWEEN '{start:%Y-%m-%d}' AND '{end:%Y-%m-%d}'
     AND data_source = 'airplanes.live' AND trim(aircraft_flight) IN ({numbers})
-    WHERE source = 'adsb_icao' AND lat BETWEEN 18 AND 55 AND lon BETWEEN 68 AND 127
+    WHERE source = 'adsb_icao' AND lat BETWEEN 18 AND 55 AND lon BETWEEN 68 AND 136
     AND altitude BETWEEN 275 AND 49000 AND ground_speed BETWEEN 70 AND 760
     LIMIT {ROW_LIMIT+1} FORMAT JSONEachRow"""
 
@@ -56,12 +61,14 @@ async def fetch(client, legs):
         async for block in response.aiter_bytes(65536):
             data.extend(block)
             if len(data) > 10_000_000:
-                raise ValueError("Oversized ADS-B response")
+                raise ArchiveLimit("Oversized ADS-B response")
     if data and not data.endswith(b"\n"):
         raise ValueError("Incomplete ADS-B response")
     points = [json.loads(line) for line in data.splitlines() if line]
-    if len(points) > ROW_LIMIT or not all(isinstance(p, dict) and isinstance(p.get("cs"), str)
-                                          and type(p.get("ts")) is int for p in points):
+    if len(points) > ROW_LIMIT:
+        raise ArchiveLimit("Truncated ADS-B response")
+    if not all(isinstance(p, dict) and isinstance(p.get("cs"), str)
+               and type(p.get("ts")) is int for p in points):
         raise ValueError("Invalid or partial ADS-B result")
     return points
 
@@ -77,8 +84,9 @@ def receipts(directory, day, airports, now):
         if len(rows) != 1:
             continue
         fn, a, b, sched, dep, arr, model, tail = next(iter(rows))
-        if (fn[:2] not in ("CZ", "TV") or tail or not {a, b} <= west.WEST
-                or a not in airports or b not in airports):
+        # A through flight may leave the west. An actual receipt is still
+        # required for each segment, including the one outside the region.
+        if fn[:2] not in ("CZ", "TV") or tail or a not in airports or b not in airports:
             continue
         leg = west.Leg("airline_" + fn[:2].lower(), fn, a, b,
                        *map(datetime.fromisoformat, (sched, dep, arr)), model)
@@ -96,7 +104,7 @@ def unresolved(legs, rows):
 def _on_route(p, leg, origin, destination):
     if not all(type(p.get(k)) in (int, float) for k in ("x", "y", "h", "speed", "nic")):
         return False
-    if not (18 <= p["y"] <= 55 and 68 <= p["x"] <= 127 and 275 <= p["h"] <= 49000
+    if not (18 <= p["y"] <= 55 and 68 <= p["x"] <= 136 and 275 <= p["h"] <= 49000
             and 70 <= p["speed"] <= 760 and 0 <= p["nic"] <= 11):
         return False
     pos = p["y"], p["x"]
@@ -168,7 +176,23 @@ def match(legs, points, tails, positions, sightings, now):
     return events
 
 
-def _next(directory, now, airports, reviewed, current):
+def _groups(legs, size):
+    """Prefer western pairs and keep every stop of one callsign together."""
+    by_flight = defaultdict(list)
+    for leg in legs:
+        by_flight[leg.number].append(leg)
+
+    def rank(number):
+        count = max(int(leg.origin in west.WEST) + int(leg.destination in west.WEST)
+                    for leg in by_flight[number])
+        return -count, number
+
+    numbers = sorted(by_flight, key=rank)
+    for offset in range(0, len(numbers), size):
+        yield [leg for number in numbers[offset:offset+size] for leg in by_flight[number]]
+
+
+def _next(directory, now, airports, reviewed, current, limits, paused):
     today = now.date()
     # Recheck each service date on the next two days, and whenever the
     # airline adds new receipts. Older completed queries cost no HTTP call.
@@ -180,15 +204,20 @@ def _next(directory, now, airports, reviewed, current):
         legs = receipts(directory, day, airports, now)
         if not legs:
             continue
-        raw = json.dumps([min(age, 2), [west.receipt(leg) for leg in legs]])
-        signature = hashlib.sha256(raw.encode()).hexdigest()[:20]
-        if reviewed.get(day) == signature:
-            continue
-        rows = current if not age else json.loads(path.read_bytes())
-        targets = unresolved(legs, rows)
-        if targets:
-            return day, signature, targets
-        reviewed[day] = signature
+        rows = None
+        size = limits.get(day, CALLSIGN_BATCH)
+        for i, group in enumerate(_groups(legs, size)):
+            key = day if not i else f"{day}/{i+1}"
+            raw = json.dumps([min(age, 2), [west.receipt(leg) for leg in group]])
+            signature = hashlib.sha256(raw.encode()).hexdigest()[:20]
+            if reviewed.get(key) == signature or key in paused:
+                continue
+            if rows is None:
+                rows = current if not age else json.loads(path.read_bytes())
+            targets = unresolved(group, rows)
+            if targets:
+                return key, signature, targets
+            reviewed[key] = signature
     return None
 
 
@@ -205,20 +234,33 @@ async def review(now, state, directory, current, airports, positions, tails, eve
     checked = {d: v for d, v in track.get("reviewed", {}).items() if d >= cutoff}
     track["reviewed"] = checked
     try:
-        job = _next(directory, now, airports, checked, current)
+        limits = {day: n for day, n in track.get("limits", {}).items()
+                  if day >= cutoff and type(n) is int and 1 <= n < CALLSIGN_BATCH}
+        paused = {k: until for k, until in track.get("paused", {}).items()
+                  if k >= cutoff and until > now.isoformat()}
+        track.update(limits=limits, paused=paused)
+        job = _next(directory, now, airports, checked, current, limits, paused)
         if not job:
             return
-        day, signature, legs = job
-        track.update(day=day, requested=len(legs))
+        key, signature, legs = job
+        track.update(day=legs[0].day, requested=len(legs))
         async with httpx.AsyncClient(timeout=25, headers={"User-Agent": "AeroPattern/1.0"}) as client:
             points = await fetch(client, legs)
         sightings = west._sightings(directory, legs, current)
         result = match(legs, points, tails, positions, sightings, now)
         events.extend(result)
-        checked[day] = signature
+        checked[key] = signature
         track.update(last_ok=now.isoformat(timespec="seconds"), matched=len(result), failures=0)
         track.pop("retry_at", None)
         track.pop("error", None)
+    except ArchiveLimit:
+        # Retry smaller batches on later sweeps without a second HTTP call.
+        # Keep the old checkpoints. Changed groups have new signatures.
+        if limits.get(legs[0].day) == 1:
+            paused[key] = (now + timedelta(hours=12)).isoformat(timespec="seconds")
+        else:
+            limits[legs[0].day] = max(1, len({leg.number for leg in legs}) // 2)
+        track.update(error="ArchiveLimit", failures=track.get("failures", 0) + 1)
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError) as exc:
         response = getattr(exc, "response", None)
         code = getattr(response, "status_code", None)

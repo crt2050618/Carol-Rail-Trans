@@ -891,8 +891,9 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                 queue["attempts"] = 0
             raise
         if age == 0:
-            western_watch.record(watch, now, query, len(legs),
-                                 western_watch.unfinished(source, payload, query, day))
+            clocks = western_watch.pending_times(source, payload, query, day)
+            western_watch.record(watch, now, query, len(legs), bool(clocks))
+            western_watch.follow_delays(watch, now, query, clocks)
         else:
             queue["attempts"] = 0
         save_check(state, source, day, query, legs, age)

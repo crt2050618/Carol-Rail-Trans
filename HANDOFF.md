@@ -2,6 +2,14 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Western aircraft recovery and live retries (12:43 BJT)
+
+- Fixed Dec 20–29 denominator after 18c7c25 reached 1,181 / 1,720 (68.66%, previously 1,037 / 1,720). Of the original 683 outstanding, 62 CZ and 82 TV now have a confirmed type and registration. Remaining are 291 CZ and 248 TV. Day, operating flight, origin and destination must all match. Do not count the other legs or tail-only upgrades in this measure.
+- Reverified all 144 against the published Pages day hashes and the actual desktop SQLite view. No mismatch. The final dry run retained 782,325 original IDs, passed integrity_check and added or changed zero rows on replay. Each publisher uses the existing sync pipeline. Phone checks refer to the live Pages contents.
+- For single-flight historical checks use only public facts with direct evidence_url, movement_source and registration_source. Dated airline arrivals, both reported actual times and a unique aircraft registry record must agree. No third-party scraped schedules or neighbouring aircraft assignments. Examples include [CZ6394 on Dec 23](https://www.flightera.net/en/flight_details/China%2BSouthern%2BAirlines-Xining-Guiyang/CZ6394/ZLXN/2026-12-23) and distinct registrations for the Dec 21 legs [TV9867 CTU–XNN](https://www.flightradar24.com/data/aircraft/b-32j8) and [XNN–YUS](https://www.flightradar24.com/data/flights/tv9867). These additional historical checks are separate from the automated board and track sources.
+- Same-day checks can now revisit delayed arrivals or long gaps between busy-route polls, with up to eight additional slots per airline inside the existing 144/day. Neither a planned time nor a new date creates a flight. Simulated 10, 15 and 20 minute sweeps include a failed search and a restart at midday. All 83 directions were checked, with unfinished work carried across New Year.
+- The hourly archive can now cover other domestic segments on these carriers. Batches prioritize western pairs and keep a flight's legs together for separate matching. A capped response is discarded and split on subsequent hours without another call in the current hour. Replay found 32 more registration matches beyond the cohort, including aircraft on already typed services. Tests passed for 561 Python and 52 JS cases with one existing deprecation warning.
+
 ## 2026-12-31 — Same-day western airline checks and independent aircraft evidence
 
 - Frozen Dec 20–29 cohort at the previous release had 1,037 identified out of 1,720 dated western legs. The 683 outstanding movements consist of 353 CZ and 330 TV across 83 directed airport pairs. Save a copy of the original list before studying changes. New board results outside this cohort have their own totals.
