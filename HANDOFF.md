@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Prioritize missing western arrivals on the next day (13:17 BJT)
+
+- Data release 7722a3c added six dated TV airframes to the fixed set and five other CZ identifications outside it. All 150 confirmed aircraft in the original 683 were verified against the live desktop SQLite view and the 13:10 Pages build. 62 CZ and 88 TV resolved, 291 CZ and 242 TV remaining. Overall 1,187 / 1,720 (69.01%). Additional receipts are not counted twice. 783,150 original SQLite IDs retained and a second import changed zero records.
+- First publish check stopped when GitHub added 8L9636 DLU–TFU on Dec 26. Regenerated the files from the new commit and repeated the integrity and replay tests before pushing. Never replace a remote snapshot after its hash changes.
+- Recheck yesterday's missing arrivals against the seven preceding days, including infrequent same-weekday routes. Place at most 16 suitable lookups in the existing budget, preserve started work, reserve regular discovery and keep same-day jobs first. A number can cover a stopover and a city pair can cover several flights. The shortlist only guides searches. Empty results never count as flights. See movement_feed.airline_cz/airline_tv.today_watch.gap_review in latest_status for execution. Returned is a count of receipts before deduplication.
+- 575 Python and 53 JS tests passed with the existing Starlette deprecation warning. Live Pages UI also checked using a 390px browser in both themes.
+
 ## 2026-12-31 — CZ comparison evidence on unresolved arrivals (13:00 BJT)
 
 - The original 683 still have 144 confirmed aircraft. Among the 539 pending, 258 CZ legs now have nearby independent observations for the same airline layout code. These comparisons never count as a confirmed model, registration, photo, ranking, score, or increase in coverage. The actual arrival stays in the existing five-column list.

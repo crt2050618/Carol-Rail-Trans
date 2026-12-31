@@ -93,6 +93,71 @@ def promote(jobs, watch):
     return (others[:10] + follow + others[10:])[:LIMIT]
 
 
+def review_gaps(source, today, directory, airports, state):
+    """Prioritize missing arrivals from yesterday within the existing history quota.
+
+    Read the seven days before yesterday. Recent frequency and the same
+    weekday are search hints only. Keep the cursor, pending retry and all
+    early recovery work, including after a mid-day code update.
+    """
+    watch = state["today_watch"]
+    day = str(today - timedelta(days=1))
+    if watch.get("gap_review", {}).get("day") == day:
+        return
+    pairs = {p for p, _, _ in _windows(source, airports)}
+    by_age = {}
+    for age in range(1, 9):
+        try:
+            _, saved = history.read_day(directory.parent / "movements", str(today - timedelta(days=age)))
+        except (ValueError, OSError):
+            # Never treat a broken target day as a missing flight.
+            if age == 1:
+                return
+            continue
+        by_age[age] = {(fn, a+b) for fn, a, b, *_ in history.unambiguous(saved)
+                       if fn[:2] == source[-2:].upper() and a+b in pairs}
+    recurring = defaultdict(int)
+    for age, legs in by_age.items():
+        for key in legs - by_age[1]:
+            recurring[key] += 1 + (age == 8)
+
+    jobs = state["jobs"]
+    # Keep the top ten, mandatory follow-ups and any retry in progress.
+    fixed = max(min(len(jobs), 10 + len(watch.get("follow", ()))),
+                state["cursor"] + int(bool(state.get("attempts"))))
+    done = {q for q, age in jobs[:fixed] if age == 1}
+    candidates = defaultdict(set)
+    for (fn, pair), score in recurring.items():
+        if score >= 2 and fn not in done and pair not in done:
+            candidates[fn].add((fn, pair))
+            candidates[pair].add((fn, pair))
+    # Reserve room for regular discovery. A number may cover two
+    # stopover legs, while a busy pair may cover several flight numbers.
+    spare = LIMIT - watch["used"] - len(watch["pending"]) - (fixed - state["cursor"])
+    budget = max(0, min(16, spare - 8))
+    selected = []
+    while candidates and len(selected) < budget:
+        def priority(q):
+            return (-sum(recurring[key] for key in candidates[q]), q.isalpha(), q)
+        query = min(candidates, key=priority)
+        selected.append(query)
+        covered = candidates[query]
+        candidates = {q: keys - covered for q, keys in candidates.items() if keys - covered}
+
+    if selected:
+        rest = [job for job in jobs[fixed:] if job[1] != 1 or job[0] not in selected]
+        state["jobs"] = (jobs[:fixed] + [[q, 1] for q in selected] + rest)[:LIMIT]
+    watch["gap_review"] = dict(day=day, selected=selected, checked=[], returned=0)
+
+
+def record_gap(watch, query, day, legs):
+    review = watch.get("gap_review", {})
+    if (review.get("day") == day and query in review["selected"]
+            and query not in review["checked"]):
+        review["checked"].append(query)
+        review["returned"] += len(legs)
+
+
 def due(watch, now):
     """One check per pair per sweep, including after a late start or a long outage."""
     minute = now.hour * 60 + now.minute

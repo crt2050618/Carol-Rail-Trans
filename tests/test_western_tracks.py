@@ -138,6 +138,71 @@ def test_recheck_uses_no_schedule_as_aircraft_or_additional_budget(tmp_path):
     assert state["used"] + len(state["pending"]) == 144
 
 
+def test_yesterday_review_rotates_gaps_without_displacing_late_checks(tmp_path, monkeypatch):
+    import copy
+
+    monkeypatch.setitem(watch.PAIRS, LEG.source,
+                        "CTULXA/1020 LXACTU/1140 XNNCTU/1100 YUSXNN/0940 LXAMIG/0910")
+    airports = APS | {"YUS", "XNN", "MIG"}
+    directory = tmp_path / "flights"
+    directory.mkdir()
+    (tmp_path / "movements").mkdir()
+
+    def write(age, routes):
+        day = str(NOW.date() - timedelta(days=age))
+        entries = {(n, a, b, day+"T08:00:00+08:00", day+"T08:05:00+08:00",
+                    day+"T09:15:00+08:00", "", "") for n, a, b in routes}
+        history.write_day(tmp_path / "movements", day, set(), entries)
+    known = ("TV9823", "CTU", "LXA")
+    inbound = ("TV9868", "YUS", "XNN")
+    outbound = ("TV9868", "XNN", "CTU")
+    write(1, [known])
+    write(2, [known, inbound, outbound, ("TV9844", "LXA", "CTU"), ("TV9957", "LXA", "CTU")])
+    write(3, [known, inbound, outbound, ("TV9844", "LXA", "CTU"), ("TV9957", "LXA", "CTU")])
+    # Once-a-week operation, not evidence of yesterday's flight.
+    write(8, [("TV9917", "LXA", "MIG")])
+    prefix = [[f"TV{9600+i}", 1] for i in range(12)]
+    jobs = prefix + [["TV9868", 1], ["TV9868", 2], ["TV9917", 1]]
+    w = watch.start(LEG.source, NOW.date(), directory, airports, {}, 0)
+    w["follow"] = ["NAOLXA", "XNNLXA"]
+    state = dict(today_watch=w, cursor=2, jobs=jobs)
+    before = {p:p.read_bytes() for p in (tmp_path / "movements").glob("*.json")}
+    watch.review_gaps(LEG.source, NOW.date(), directory, airports, state)
+    assert state["cursor"] == 2 and state["jobs"][:12] == prefix
+    assert state["jobs"][12:] == [["TV9868", 1], ["LXACTU", 1], ["TV9917", 1], ["TV9868", 2]]
+    assert w["gap_review"]["selected"] == ["TV9868", "LXACTU", "TV9917"]
+    assert {p:p.read_bytes() for p in (tmp_path / "movements").glob("*.json")} == before
+    watch.record_gap(w, "TV9868", DAY, [LEG])
+    watch.record_gap(w, "TV9917", "2026-12-28", [])
+    watch.record_gap(w, "TV9917", "2026-12-28", [])
+    assert w["gap_review"]["checked"] == ["TV9917"] and w["gap_review"]["returned"] == 0
+    replay = copy.deepcopy(state)
+    watch.review_gaps(LEG.source, NOW.date(), directory, airports, state)
+    assert state == replay
+
+    # A hot deploy must not requery a number, interrupt a retry or drop earlier searches.
+    w = watch.start(LEG.source, NOW.date(), directory, airports, {}, 14)
+    late = dict(today_watch=w, cursor=13, attempts=1, jobs=jobs)
+    watch.review_gaps(LEG.source, NOW.date(), directory, airports, late)
+    assert late["jobs"][:14] == jobs[:14] and late["attempts"] == 1
+    assert "TV9868" not in w["gap_review"]["selected"]
+    assert late["jobs"].count(["TV9868", 1]) == 1
+
+    w = watch.start(LEG.source, NOW.date(), directory, airports, {}, 142)
+    saturated = dict(today_watch=w, cursor=13, jobs=jobs)
+    watch.review_gaps(LEG.source, NOW.date(), directory, airports, saturated)
+    assert saturated["jobs"] == jobs and not w["gap_review"]["selected"]
+
+
+def test_broken_day_does_not_create_recovery_jobs(tmp_path):
+    directory = tmp_path / "movements"
+    directory.mkdir()
+    (directory / "2026-12-28.json").write_text("broken")
+    state = dict(today_watch={}, cursor=0, jobs=[["TV9873", 1]])
+    watch.review_gaps(LEG.source, NOW.date(), tmp_path / "flights", APS, state)
+    assert state == dict(today_watch={}, cursor=0, jobs=[["TV9873", 1]])
+
+
 def test_live_poll_failure_preserves_cursor_and_retries(tmp_path, monkeypatch):
     monkeypatch.setitem(watch.PAIRS, LEG.source, "CTULXA/1020/2240")
     state = dict(day=DAY, cursor=1, jobs=[["TV9867", 1]], received=0, checked=0)

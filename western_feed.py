@@ -870,6 +870,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
             state["today_watch"] = watch
             if not state["cursor"]:
                 state["jobs"] = western_watch.promote(state["jobs"], watch)
+        western_watch.review_gaps(source, today, directory, airports, state)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
     state["untyped"] = [_waiting(v) for v in pending.values()]
     queue = night if early else state
@@ -913,6 +914,8 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         else:
             queue["attempts"] = 0
         save_check(state, source, day, query, legs, age)
+        if watch is not None and age == 1:
+            western_watch.record_gap(watch, query, day, legs)
         if source == "airline_cz" and legs:
             state.setdefault("cz_codes", []).extend(fleet_codes(payload, legs))
         sightings = _sightings(directory, legs) if any(not leg.registration for leg in legs) else {}
