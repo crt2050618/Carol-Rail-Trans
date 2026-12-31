@@ -93,17 +93,29 @@ def api_flight_pattern(
                 SELECT flight_date, origin, destination, actual_aircraft FROM flight_observations
                 WHERE flight_no=? AND flight_date>=? AND source!='demo'
             """, (fn, cutoff))
-            typed = {(r[0], r[1], r[2]) for r in rows if r[3] in AIRCRAFT_TYPES}
+            typed, observed = set(), set()
+            for day, a, b, aircraft in rows:
+                if aircraft in AIRCRAFT_TYPES:
+                    typed.add((day, a, b))
+                if day == str(today):
+                    observed.add((fn, a))
         roots = [BASE_DIR / "cloud_data/movements", BASE_DIR / "data/auto_sync/repo/cloud_data/movements"]
         pending, landed = history.local_times(roots, fn, cutoff, str(today), typed)
         result["awaiting_aircraft"] = pending
         result["landing_times"] = landed
-        result["board_departures"] = history.local_departures(roots, fn, now, pending + landed)
+        departures, cancellations = history.local_notices(roots, fn, now, pending + landed, observed)
+        result["board_departures"] = departures
+        result["board_cancellations"] = cancellations
         result["cz_context"] = cz_context.context(
             [root.parent for root in roots], {fn: result["awaiting_aircraft"]}, str(today))
-        if not result["found"] and (pending or result["board_departures"]):
+        if not result["found"] and (pending or departures or cancellations):
             result["airline"] = get_airline_info(fn[:2])
-            result["message"] = "已查到实际起降记录，机型待核实。" if pending else "航司已报起飞，到达待确认。"
+            if pending:
+                result["message"] = "已查到实际起降记录，机型待核实。"
+            elif departures:
+                result["message"] = "航司已报起飞，到达待确认。"
+            else:
+                result["message"] = "航司已报取消，以航司最新通知为准。"
     return result
 
 

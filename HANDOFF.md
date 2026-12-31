@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Distinguish today's explicit CZ cancellations from missing observations
+
+- Reuse only the existing successful CZ direction lookup. A direct operating flight with CNL, matching airports and scheduled service date, no actual clocks and no contradictory status can show a temporary notice on desktop and Pages. A successful new check replaces it. An actual sighting, departure or arrival suppresses it. Expiry is six hours from verification or Beijing midnight, whichever comes first. Never infer anything from an empty board, OFF, a missing clock or an unknown TV code.
+- Keep the notice in today_watch and board_cancellations only. There are no extra requests, movements, aircraft, statistics, ranking or schema changes. Replayed 160 saved direction responses with 741 rows. The filter exposed 103 distinct cancellation notices with no overlap with the arrivals in those responses. Replayed the public 20:40 BJT CZ6803 notice in isolated browser responses at 1366, 390 and 320 px, checked both themes and switched back to its Dec 28 737 MAX 8. No fixture written into production. Live publication depends on the next successful same-day direction check.
+- 718 Python and 58 JS tests passed with the existing Starlette deprecation warning. Stdlib Pages build passed. Restarted AeroPattern_WebServer and verified HTTP 200.
+
 ## 2026-12-31 — Verify 442 of the original 683 unresolved arrivals
 
 - [Pages at 20:41 BJT](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52965939238) and the PC mirror at 20:38 agreed on all 442 newly typed segments (CZ 248/353, TV 194/330). Coverage of the fixed Dec 20–29 sample rose from 1,037/1,720 to 1,479/1,720 (60.29% to 85.99%). All prior identifications survived. The 241 unresolved arrivals (CZ 105, TV 136) retain both airline clocks. The SQLite rehearsal kept all 814,435 IDs and passed integrity and repeat import checks.

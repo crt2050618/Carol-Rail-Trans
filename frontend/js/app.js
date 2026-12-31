@@ -554,14 +554,15 @@
       if (version !== queryVersion) return;
       const arrivals = !d.found && AeroView.movements(d.awaiting_aircraft, days, leg);
       const takeoffs = !d.found && AeroView.departures(d.board_departures, leg);
-      if (!d.found && d.legs?.length && !arrivals.length && !takeoffs.length) {
+      const cancelled = !d.found && AeroView.cancellations(d.board_cancellations, leg);
+      if (!d.found && d.legs?.length && !arrivals.length && !takeoffs.length && !cancelled.length) {
         showToast("所选航段在当前窗口无记录，已切换到有记录的航段", "info");
         return searchFlight(fn, false, AeroView.leg(d.legs[0]));
       }
       if (!d.found) {
-        if (arrivals.length || takeoffs.length) {
+        if (arrivals.length || takeoffs.length || cancelled.length) {
           state.currentLeg = leg;
-          return AeroView.arrivalsOnly(container, d.flight_no, arrivals, d.airline?.name_zh, d.airline?.icao, d.cz_context, takeoffs);
+          return AeroView.arrivalsOnly(container, d.flight_no, arrivals, d.airline?.name_zh, d.airline?.icao, d.cz_context, takeoffs, cancelled);
         }
         container.innerHTML = `
           <div class="card empty-state">
@@ -772,7 +773,7 @@
         resetCalendar:record, fn:d.flight_no, iata:d.airline.iata, icao:d.airline.icao, name:d.airline.name_zh,
         legs:d.legs, origin:d.origin.iata, destination:d.destination.iata, from:d.origin.name_zh, to:d.destination.name_zh,
         rows:d.records, days, awaiting:d.awaiting_aircraft, czContext:d.cz_context,
-        landingTimes:d.landing_times, departures:d.board_departures,
+        landingTimes:d.landing_times, departures:d.board_departures, cancellations:d.board_cancellations,
         sample:d.sample_days, model:AeroLibrary.model(d.dominant_aircraft),
         ratio:d.dominant_ratio, wb:d.widebody_rate,
         source:d.demo_flights ? "真实 "+d.real_flights+" / 示例 "+d.demo_flights : "采集记录 · "+d.total_flights+" 条"

@@ -161,11 +161,54 @@ def parse(source, payload, query, day, airports, now):
     return [next(iter(group)) for group in legs.values() if len(group) == 1]
 
 
+def _note_cz_cancellations(watch, payload, pair, now):
+    """Only an explicit same-day cancellation on a direct operating flight is displayable."""
+    if not re.fullmatch('[A-Z]{6}', pair) or pair[:3] == pair[3:]:
+        return
+    a, b = pair[:3], pair[3:]
+    revoked = set()
+    candidates = {}
+    for row in payload:
+        if not isinstance(row, dict):
+            continue
+        fn = row.get("fltNr")
+        if not isinstance(fn, str) or not re.fullmatch(r"CZ[0-9]{3,4}", fn):
+            continue
+        # A different status, a through service or a conflicting time for the
+        # same number in this response rules out a cancellation notice.
+        try:
+            scheduled = _stamp(row.get("schDepDt"))
+        except ValueError:
+            revoked.add(fn)
+            continue
+        if (scheduled.date() != now.date() or row.get("fltSts") != "CNL"
+                or fn != row.get("ocFltNr") or row.get("transArp") or "_" in str(row.get("soflSeqNr", ""))
+                or (row.get("depArp"), row.get("arvArp")) != (a, b)
+                or (row.get("actDepArp"), row.get("actArvArp")) != (a, b)
+                or row.get("actDepDt") or row.get("actArvDt")
+                or (fn in candidates and candidates[fn] != scheduled)):
+            revoked.add(fn)
+            continue
+        candidates[fn] = scheduled
+    if not candidates and "cancellations" not in watch:
+        return
+    if not isinstance(watch.get("cancellations"), dict):
+        watch["cancellations"] = {}
+    notices = watch["cancellations"]
+    notices.pop(pair, None)
+    numbers = sorted(candidates.keys() - revoked)
+    if numbers:
+        notices[pair] = [[fn, candidates[fn].isoformat(timespec="seconds"), now.isoformat(timespec="seconds")]
+                         for fn in numbers]
+
+
 def note_departures(watch, source, payload, pair, now):
     """Track current departures and return ETA hints from those same rows only."""
     day = now.date().isoformat()
     if watch.get("day") != day or source not in western_watch.PAIRS:
         return []
+    if source == "airline_cz":
+        _note_cz_cancellations(watch, payload, pair, now)
     active = {}
     estimates = {}
     rejected = set()

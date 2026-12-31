@@ -194,7 +194,7 @@ window.AeroSnapshots = (() => {
       // A checked group can contain no typed observations for a number whose
       // actual movements are in this same publication. Never infer a type.
       const number = [fn, alias].find(key => key &&
-        [index.awaiting_aircraft, index.board_departures].some(group =>
+        [index.awaiting_aircraft, index.board_departures, index.board_cancellations].some(group =>
           Array.isArray(group?.[key]) && group[key].some(row => Array.isArray(row) &&
             row.length === 5 && row.every(v => typeof v === "string") && /^\d{4}-\d\d-\d\d$/.test(row[0]))));
       return number ? {number, records:new Store(), ratings} : null;

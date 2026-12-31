@@ -224,6 +224,23 @@ test("the temporary takeoff display rejects stale, future and different-leg repo
   assert.equal(departures([sample], leg, now + 86400000).length, 0);
 });
 
+test("a cancellation needs a fresh notice for today's exact leg, even before scheduled departure", () => {
+  const view = {window:{}, HTMLElement:class {}, customElements:{define(){}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {cancellations, departures} = view.window.AeroView;
+  const leg = {origin:"URC", destination:"KHG"};
+  const day = "2026-12-31", now = Date.parse(day+"T20:45:00+08:00");
+  const sample = [day,"URC","KHG","08:00","20:41"];
+  const later = [day,"URC","KHG","22:00","20:41"];
+  const invalid = [null, [day,"URC","KHG","08:00","14:45"], [day,"KHG","URC","08:00","20:41"],
+    [day,"URC","KHG","25:01","20:41"], [day,"URC","KHG","08:00","20:46"], [...sample,"extra"]];
+  assert.equal(cancellations(invalid, leg, now).length, 0);
+  assert.equal(cancellations([sample,later], leg, now).length, 2);
+  assert.equal(departures([sample,later], leg, now).length, 0);
+  assert.equal(cancellations([sample], leg, now + 4*3600000).length, 0);
+  assert.equal(cancellations(undefined, leg, now).length, 0);
+});
+
 test("untyped arrivals stay on the selected leg and out of reverse routes", () => {
   const view = {window: {}, HTMLElement:class {}, customElements:{define(){}}};
   vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);

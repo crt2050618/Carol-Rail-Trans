@@ -191,18 +191,18 @@ def local_pending(roots, fn, cutoff, today, typed):
     return local_times(roots, fn, cutoff, today, typed)[0]
 
 
-def departures(status, now, completed):
-    """Display-only takeoffs. A landed, contradictory or stale report wins over a hint."""
+def _board_reports(status, now, blocked, field, carriers):
+    """Validate dated status hints without ever creating a movement."""
     now = now.astimezone(BJT)
     day = str(now.date())
     grouped = defaultdict(set)
     by_number = defaultdict(list)
-    for op in BOARDS:
+    for op in carriers:
         try:
             watch = status["movement_feed"]["airline_" + op.lower()]["today_watch"]
-            if watch.get("day") != day or not isinstance(watch.get("departures"), dict):
+            if watch.get("day") != day or not isinstance(watch.get(field), dict):
                 continue
-            pairs = watch["departures"]
+            pairs = watch[field]
         except (AttributeError, KeyError, TypeError):
             continue
         for pair, reports in pairs.items():
@@ -211,27 +211,38 @@ def departures(status, now, completed):
                 continue
             for sample in reports:
                 try:
-                    fn, off, stamp = sample
-                    takeoff, checked = map(datetime.fromisoformat, (off, stamp))
-                    if (not re.fullmatch(op + r"\d{3,4}", fn) or (fn, pair[:3]) in completed
+                    fn, clock, stamp = sample
+                    event, checked = map(datetime.fromisoformat, (clock, stamp))
+                    start = checked if field == "cancellations" else event
+                    if (not re.fullmatch(op + r"\d{3,4}", fn) or (fn, pair[:3]) in blocked
                             or any(t.utcoffset() != timedelta(hours=8) or t.date() != now.date()
-                                   for t in (takeoff, checked))
-                            or not takeoff <= checked <= now < takeoff + timedelta(hours=6)):
+                                   for t in (event, checked))
+                            or not start <= checked <= now < start + timedelta(hours=6)):
                         continue
-                    grouped[fn, pair[:3]].add((pair[3:], takeoff, checked))
+                    grouped[fn, pair[:3]].add((pair[3:], event, checked))
                 except (TypeError, ValueError, OverflowError):
                     continue
     for (fn, a), observations in sorted(grouped.items()):
         if len(observations) == 1:
-            b, off, checked = next(iter(observations))
-            by_number[fn].append([day, a, b, off.strftime("%H:%M"), checked.strftime("%H:%M")])
+            b, event, checked = next(iter(observations))
+            by_number[fn].append([day, a, b, event.strftime("%H:%M"), checked.strftime("%H:%M")])
     return dict(by_number)
 
 
-def local_departures(roots, fn, now, arrivals):
-    """A new empty board must not bring a departure back from an older mirror."""
+def departures(status, now, completed):
+    return _board_reports(status, now, completed, "departures", BOARDS)
+
+
+def cancellations(status, now, observed, active):
+    """A real sighting, takeoff or arrival always overrides an earlier cancellation."""
+    blocked = observed | {(fn, row[1]) for fn, items in active.items() for row in items}
+    return _board_reports(status, now, blocked, "cancellations", ("CZ",))
+
+
+def local_notices(roots, fn, now, arrivals, observed):
+    """Read both notices from the same latest mirror, including a successful empty refresh."""
     if fn[:2] not in BOARDS:
-        return []
+        return [], []
     snapshots = []
     for root in roots:
         try:
@@ -242,10 +253,16 @@ def local_departures(roots, fn, now, arrivals):
         except (OSError, KeyError, TypeError, ValueError):
             continue
     if not snapshots:
-        return []
+        return [], []
     completed = {(fn, row[1]) for row in arrivals if row[0] == str(now.date())}
     latest = max(snapshots, key=lambda item: item[0])[1]
-    return departures(latest, now, completed).get(fn, [])
+    active = departures(latest, now, completed)
+    cancelled = cancellations(latest, now, completed | observed, active)
+    return active.get(fn, []), cancelled.get(fn, [])
+
+
+def local_departures(roots, fn, now, arrivals):
+    return local_notices(roots, fn, now, arrivals, set())[0]
 
 
 def route_pending(roots, pairs, cutoff, today, typed):

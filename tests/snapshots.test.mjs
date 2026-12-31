@@ -113,6 +113,12 @@ test("a confirmed arrival without a model can be searched during initial sync", 
   assert.equal(result.records.length, 0);
   assert.equal(await api.byFlight({...index, flight_groups:{}},"TV1519"),null);
   assert.equal(await api.byFlight(index,"CZ1519"),null);
+  const cancelled = {...start, airline_icao:{CZ:"CSN"},
+    board_cancellations:{CZ1519:[["2026-12-25","URC","KHG","08:00","09:00"]]}};
+  const notice = await api.byFlight(cancelled,"CSN1519");
+  assert.equal(notice.number, "CZ1519");
+  assert.equal(notice.records.length, 0);
+  assert(!api.valid(notice));
   assert.equal(space.size,0);
 });
 

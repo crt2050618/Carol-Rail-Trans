@@ -70,7 +70,7 @@ window.AeroView = (() => {
       (!selected || (item[1] === selected.origin && item[2] === selected.destination)) &&
       item[0] >= earliest && item[0] <= last).sort((a,b) => b[0].localeCompare(a[0]) || a[3].localeCompare(b[3]));
   }
-  function departures(items, selected = null, now = Date.now()) {
+  function boardReports(items, selected, now, cancelled) {
     const bjt = new Date(now + 28800000);
     const day = bjt.toISOString().slice(0,10);
     const minute = bjt.getUTCHours()*60 + bjt.getUTCMinutes();
@@ -78,11 +78,28 @@ window.AeroView = (() => {
       ? Number(value.slice(0,2))*60 + Number(value.slice(3)) : NaN;
     return (Array.isArray(items) ? items : []).filter(row => {
       if (!Array.isArray(row) || row.length !== 5 || !row.every(v => typeof v === "string")) return false;
-      const [date, a, b, off, checked] = row;
+      const [date, a, b, event, checked] = row;
+      const stamp = clock(checked);
+      const when = clock(event);
       return date === day && a !== b && /^[A-Z]{3}$/.test(a) && /^[A-Z]{3}$/.test(b)
         && (!selected || (a === selected.origin && b === selected.destination))
-        && clock(off) <= clock(checked) && clock(checked) <= minute && minute - clock(off) < 360;
+        && Number.isFinite(when) && stamp <= minute
+        && (cancelled ? minute - stamp < 360 : when <= stamp && minute - when < 360);
     });
+  }
+  function departures(items, selected = null, now = Date.now()) {
+    return boardReports(items, selected, now, false);
+  }
+  function cancellations(items, selected = null, now = Date.now()) {
+    return boardReports(items, selected, now, true);
+  }
+  function cancellationList(rows) {
+    const panel = el("div", "av-takeaway av-departures");
+    panel.append(el("strong", "", "今日航司报取消 · 以航司最新通知为准"));
+    for (const [, a, b, scheduled, checked] of rows) {
+      panel.append(el("span", "", a+" → "+b+"　原计划 "+scheduled+" 起飞 · "+checked+" 核查（北京时间）"));
+    }
+    return panel;
   }
   function departureList(rows) {
     const panel = el("div", "av-takeaway av-departures");
@@ -159,7 +176,7 @@ window.AeroView = (() => {
     panel.append(list, el("p","av-note",fn+" · 航司公布的实际起降时间（北京时间）。机型核实前不计入统计和评分。"));
     return panel;
   }
-  function arrivalsOnly(root, fn, items, name, icao, context, takeoffs = []) {
+  function arrivalsOnly(root, fn, items, name, icao, context, takeoffs = [], cancelled = []) {
     const hero = el("section","card av-hero");
     const head = el("div","av-head");
     const number = el("span","flight-code-big flight-big mono",fn);
@@ -167,6 +184,7 @@ window.AeroView = (() => {
     head.append(number,el("strong","av-airline",name || ""));
     hero.append(head);
     if (takeoffs.length) hero.append(departureList(takeoffs));
+    if (cancelled.length) hero.append(cancellationList(cancelled));
     if (items.length) hero.append(arrivalList(fn,items,true,context));
     root.replaceChildren(hero);
   }
@@ -250,10 +268,13 @@ window.AeroView = (() => {
       .filter(item => item[1]===d.origin && item[2]===d.destination)
       .map(item => [item[0],item]));
     const takeoffs = departures(d.departures);
-    const current = takeoffs.find(item => item[1] === d.origin && item[2] === d.destination);
+    const matches = item => item[1] === d.origin && item[2] === d.destination;
+    const current = takeoffs.find(matches);
+    const cancelled = cancellations(d.cancellations);
+    const notice = () => cancellations(cancelled).find(matches);
     function photo() {
       cursor.selected = selected;
-      AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected,timed.get(selected),current);
+      AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected,timed.get(selected),current,notice());
     }
     const records = new Map(d.rows.map(r=>[r.flight_date,r]));
     function draw() {
@@ -263,23 +284,26 @@ window.AeroView = (() => {
       const start = Math.min(d.days-1,offset+6);
       period.textContent = dayAt(-start).slice(5).replace("-","/")+" – "+dayAt(-offset).slice(5).replace("-","/");
       strip.replaceChildren();
+      const cancellation = notice();
       for (let i=start;i>=offset;i--) {
         const date = dayAt(-i), r = records.get(date);
         const arrived = !r && timed.has(date);
         const departed = !r && !arrived && current?.[0] === date;
-        const type = r ? AeroLibrary.model(r.actual_aircraft) : arrived ? "机型待核" : departed ? "到达待确认" : "未采集";
+        const revoked = !r && !arrived && !departed && cancellation?.[0] === date;
+        const type = r ? AeroLibrary.model(r.actual_aircraft) : arrived ? "机型待核" :
+          departed ? "到达待确认" : revoked ? "航司已报取消" : "未采集";
         const b = control("", date+" · "+type+(r?.registration ? " · "+r.registration : ""), ()=>{
           selected=date;
           strip.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed","false");
           b.setAttribute("aria-pressed","true");
           photo();
         });
-        b.className = arrived || departed ? "unknown" : !r ? "absent" : r.source === "demo" ? "demo" : r.actual_aircraft === "UNKNOWN" ? "unknown" : r.is_widebody ? "wide" : "narrow";
+        b.className = arrived || departed || revoked ? "unknown" : !r ? "absent" : r.source === "demo" ? "demo" : r.actual_aircraft === "UNKNOWN" ? "unknown" : r.is_widebody ? "wide" : "narrow";
         b.dataset.day = date;
         b.setAttribute("aria-pressed", String(date===selected));
         const weekday = "日一二三四五六"[new Date(date).getUTCDay()];
         b.append(el("span","",i ? date.slice(8)+" 周"+weekday : "今天"),el("i",""),
-          el("strong","mono",r ? r.actual_aircraft === "UNKNOWN" ? "待核" : r.actual_aircraft : arrived ? "落地" : departed ? "起飞" : "—"),
+          el("strong","mono",r ? r.actual_aircraft === "UNKNOWN" ? "待核" : r.actual_aircraft : arrived ? "落地" : departed ? "起飞" : revoked ? "取消" : "—"),
           el("small","",r?.source==="demo" ? "示例" : type));
         strip.append(b);
       }
@@ -296,9 +320,11 @@ window.AeroView = (() => {
     hero.append(calendar,takeaway,note);
     const others = takeoffs.filter(item => item !== current);
     if (others.length) hero.append(departureList(others));
+    const otherCancellations = cancelled.filter(item => !matches(item));
+    if (otherCancellations.length) hero.append(cancellationList(otherCancellations));
     if (arrivals.length) hero.append(arrivalList(d.fn,arrivals,false,d.czContext));
     draw();
     photo();
   }
-  return {mount,choose,dayAt,leg,legKey,movements,departures,arrivalsOnly,routeMovements,routeArrivals,calendarState};
+  return {mount,choose,dayAt,leg,legKey,movements,departures,cancellations,arrivalsOnly,routeMovements,routeArrivals,calendarState};
 })();

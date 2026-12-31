@@ -268,6 +268,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     ac_counter: Counter[str] = Counter()
     awaiting, landing_times = defaultdict(list), defaultdict(list)
     completed_today = set()
+    observed_cz = set()
     movement_days = []
 
     for p in daily_files:
@@ -301,6 +302,8 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
             if r.get("source") in EVIDENCE or (r.get("source") in RADAR and r.get("status") == "observed"):
                 leg_sources[len(records_compact)] = r["source"]
             records_compact.append([fn, fdate, ori, dst, ac, reg, airline, wb])
+            if fn.startswith("CZ") and fdate == str(now_bjt.date()):
+                observed_cz.add((fn, ori))
             if ori and dst and ac != "UNKNOWN":
                 if ac in AIRCRAFT_TYPES:
                     typed.add((fn, ori, dst))
@@ -371,6 +374,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
 
     cloud_status = _load_json(STATUS_PATH, {})
     departures = history.departures(cloud_status, now_bjt, completed_today)
+    cancellations = history.cancellations(cloud_status, now_bjt, completed_today | observed_cz, departures)
     # Checkpoints and untyped movements belong to the collector only.
     for feed in (cloud_status.get("movement_feed") or {}).values():
         for field in ("jobs", "leads", "regional_jobs", "gaps", "untyped", "deferred", "today_watch", "cz_codes"):
@@ -400,6 +404,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
         "awaiting_aircraft": awaiting,
         "landing_times": landing_times,
         "board_departures": departures,
+        "board_cancellations": cancellations,
         "cz_context": cz_context.context([flights_dir.parent], awaiting, str(now_bjt.date())),
         "movement_coverage": history.recent(movement_days, now_bjt.date()),
         "schema_version": 1,

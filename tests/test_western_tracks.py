@@ -286,6 +286,54 @@ def test_live_poll_failure_preserves_cursor_and_retries(tmp_path, monkeypatch):
     assert state["untyped"][0][:4] == [DAY, LEG.number, LEG.origin, LEG.destination]
 
 
+def test_explicit_cancellation_is_transient_and_never_a_movement(tmp_path):
+    row = dict(fltNr="CZ6803", ocFltNr="CZ6803", fltSts="CNL", schDepDt=DAY+" 18:30",
+               depArp="URC", arvArp="KHG", actDepArp="URC", actArvArp="KHG")
+    live = {"day": DAY}
+    f = {"movement_feed": {"airline_cz": {"today_watch": live}}, "last_run_bjt": NOW.isoformat()}
+    sample = [DAY, "URC", "KHG", "18:30", "11:12"]
+    assert not west.parse("airline_cz", [row], "URCKHG", DAY, {"URC", "KHG"}, NOW)
+    assert not west.note_departures(live, "airline_cz", [row, row], "URCKHG", NOW)
+    assert not history.departures(f, NOW, set())
+    assert history.cancellations(f, NOW, set(), {}) == {"CZ6803": [sample]}
+    assert not history.cancellations(f, NOW, {("CZ6803", "URC")}, {})
+    assert not history.cancellations(f, NOW, set(), {"CZ6803": [[DAY,"URC","KHG","09:00","10:00"]]})
+    for when in (NOW-timedelta(minutes=1), NOW+timedelta(hours=6), NOW+timedelta(days=1)):
+        assert not history.cancellations(f, when, set(), {})
+    roots = [tmp_path / "movements", tmp_path / "mirror" / "movements"]
+    (tmp_path / "latest_status.json").write_text(json.dumps(f))
+    assert history.local_notices(roots, "CZ6803", NOW, [], set()) == ([], [sample])
+    assert history.local_notices(roots, "CZ6803", NOW, [], {("CZ6803","URC")}) == ([], [])
+    assert history.local_notices(roots, "CZ6803", NOW, [[DAY,"URC","KHG","09:00","11:00"]], set()) == ([], [])
+    west.note_departures(live, "airline_cz", [], "KHGURC", NOW)
+    assert history.cancellations(f, NOW, set(), {})
+    west.note_departures(live, "airline_cz", [], "URCKHG", NOW)
+    assert not history.cancellations(f, NOW, set(), {})
+    (tmp_path / "mirror").mkdir()
+    later = NOW+timedelta(minutes=1)
+    (tmp_path / "mirror" / "latest_status.json").write_text(json.dumps(dict(f, last_run_bjt=later.isoformat())))
+    assert history.local_notices(roots, "CZ6803", later, [], set()) == ([], [])
+    assert not (tmp_path / "movements").exists()
+
+
+def test_no_cancellation_inferred_from_missing_clocks_other_sources_or_conflicts():
+    row = dict(fltNr="CZ6803", ocFltNr="CZ6803", fltSts="CNL", schDepDt=DAY+" 08:00",
+               depArp="URC", arvArp="KHG", actDepArp="URC", actArvArp="KHG")
+    live = {"day": DAY}
+    for change in (dict(fltSts="OFF"), dict(fltSts="??"), dict(ocFltNr="3U1234"), dict(transArp="AKU"),
+                   dict(actDepDt=DAY+" 08:01"), dict(actArvDt=DAY+" 10:00"), dict(actDepArp="AKU"),
+                   dict(soflSeqNr="123_456"), dict(schDepDt=""), dict(actArvArp="YIN"),
+                   dict(schDepDt="2026-12-28 08:00")):
+        other = dict(row, **change)
+        for rows in ([other], [row, other], [other, row]):
+            west.note_departures(live, "airline_cz", rows, "URCKHG", NOW)
+            assert not live.get("cancellations")
+    west.note_departures(live, "airline_cz", [row, dict(row, schDepDt=DAY+" 09:01")], "URCKHG", NOW)
+    west.note_departures(live, "airline_cz", [row], "KHGURC", NOW)
+    west.note_departures(live, "airline_tv", [{"FlightLegInfo": [row]}], "URCKHG", NOW)
+    assert not live.get("cancellations")
+
+
 def test_only_real_departures_are_transient_and_expire_before_rollover(tmp_path):
     raw = dict(depArp="URC", arvArp="KHG", actDepArp="URC", actArvArp="KHG",
                schDepDt=DAY+" 10:00", actDepDt=DAY+" 10:04", fltSts="AIR",

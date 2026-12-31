@@ -315,6 +315,9 @@
     for (const [fn, items] of Object.entries(state.bundle.board_departures || {})) {
       if (AeroView.departures(items).length) state.flightNumbers.add(fn);
     }
+    for (const [fn, items] of Object.entries(state.bundle.board_cancellations || {})) {
+      if (AeroView.cancellations(items).length) state.flightNumbers.add(fn);
+    }
     state.regCounts = new Map(Object.keys(state.bundle.fleet || {}).map(reg => [reg, 0]));
     state.records.forEach((fn, o, d, ac, reg) => {
       state.flightNumbers.add(fn);
@@ -482,18 +485,21 @@
     const arrivals = !d.found && AeroView.movements(awaiting, days, leg);
     const board = flightMeta()?.board_departures?.[fn];
     const takeoffs = !d.found && AeroView.departures(board, leg);
-    if (!d.found && d.legs?.length && !arrivals.length && !takeoffs.length) {
+    const notices = flightMeta()?.board_cancellations?.[fn];
+    const cancelled = !d.found && AeroView.cancellations(notices, leg);
+    const hasBoard = !d.found && (arrivals.length || takeoffs.length || cancelled.length);
+    if (!d.found && d.legs?.length && !hasBoard) {
       toast("该航段在当前窗口无记录，已切换到有记录的航段");
       return renderFlight(fn, false, AeroView.leg(d.legs[0]));
     }
-    state.currentLeg = d.found ? {origin:d.origin, destination:d.dest} : (arrivals.length || takeoffs.length ? leg : null);
+    state.currentLeg = d.found ? {origin:d.origin, destination:d.dest} : (hasBoard ? leg : null);
     const area = document.getElementById("flightResultArea");
 
     if (!d.found) {
-      if (arrivals.length || takeoffs.length) {
+      if (hasBoard) {
         const carrier = fn.slice(0,2);
         return AeroView.arrivalsOnly(area, fn, arrivals, airlineName(carrier), flightMeta().airline_icao?.[carrier],
-          flightMeta().cz_context, takeoffs);
+          flightMeta().cz_context, takeoffs, cancelled);
       }
       area.innerHTML = `
         <div class="card empty-box">
@@ -606,7 +612,7 @@
       resetCalendar:record, fn:d.flight_no, iata:d.airline_iata, icao:flightMeta().airline_icao?.[d.airline_iata], name:d.airline_name,
       legs:d.legs, origin:d.origin, destination:d.dest, from:apName(d.origin), to:apName(d.dest),
       rows:d.rows, days, awaiting, czContext:flightMeta()?.cz_context,
-      landingTimes:flightMeta()?.landing_times?.[fn], departures:board,
+      landingTimes:flightMeta()?.landing_times?.[fn], departures:board, cancellations:notices,
       sample:d.sample, model:d.dominant.short, ratio:d.dominant.pct, wb:d.wbRate,
       source:"云端记录 · "+d.total+" 条", base:state.authApiBase || flightMeta().auth_api_base || "", publicSnapshot:true
     }, selected => renderFlight(fn, false, selected));

@@ -175,7 +175,9 @@ def test_pages_takeoff_is_temporary_even_when_type_is_unknown(tmp_path, monkeypa
     monkeypatch.setattr(pages, "STATUS_PATH", status_path)
     day = str(NOW.date())
     marker = [LEG.number, NOW.replace(hour=8).isoformat(), NOW.isoformat()]
-    watch = {"day": day, "departures": {"URCKHG": [marker]}}
+    watch = {"day": day, "departures": {"URCKHG": [marker]},
+             "cancellations": {"URCKHG": [marker, ["CZ6803", *marker[1:]]],
+                               "URCCTU": [["CZ1111", *marker[1:]]]}}
     state = {"movement_feed": {"airline_cz": {"today_watch": watch}}}
     status_path.write_text(json.dumps(state))
     directory = tmp_path / "flights"
@@ -191,12 +193,14 @@ def test_pages_takeoff_is_temporary_even_when_type_is_unknown(tmp_path, monkeypa
         return result
     before = view()
     assert before["board_departures"] == {LEG.number:[[day,"URC","KHG","08:00","09:00"]]}
+    assert before["board_cancellations"] == {"CZ6803": [[day,"URC","KHG","08:00","09:00"]]}
     assert not before["awaiting_aircraft"] and not before["landing_times"]
     receipt = [*TYPED, day+"T07:45:00+08:00", day+"T08:00:00+08:00",
                day+"T08:59:00+08:00", "", ""]
     h.store(tmp_path/"movements", [(LEG.source, day, LEG.number, [receipt])], NOW)
     after = view()
     assert not after["board_departures"]
+    assert after["board_cancellations"] == before["board_cancellations"]
     assert after["awaiting_aircraft"] == {LEG.number:[[day,"URC","KHG","08:00","08:59"]]}
     assert not after["landing_times"]
 

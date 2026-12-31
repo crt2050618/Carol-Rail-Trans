@@ -465,7 +465,7 @@ window.AeroLibrary = (() => {
     photoObservers.set(slot,view);
     view.observe(photo);
   }
-  function renderToday(box, rows, origin, destination, base = "", selected, arrival, departure) {
+  function renderToday(box, rows, origin, destination, base = "", selected, arrival, departure, cancellation) {
     photoObservers.get("flight")?.disconnect();
     const today = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
     const {day, row, message, code} = todayRecord(rows, origin, destination,
@@ -480,6 +480,12 @@ window.AeroLibrary = (() => {
       if (landed) details.append(el("span", "today-clock", "实际起飞 " + arrival[3] + " · 到达 " + arrival[4]));
       if (tookOff) details.append(el("span", "today-clock", "实际起飞 " + departure[3] + " · " + departure[4] + " 核查"),
         el("small", "", "航司尚未确认到达"));
+    }
+    if (day === today && same(cancellation) && !landed && !tookOff && !row && !code) {
+      details.append(el("strong", "", "航司已报取消"),
+        el("span", "today-clock", "原计划 " + cancellation[3] + " 起飞 · " + cancellation[4] + " 核查"),
+        el("small", "", "以航司最新通知为准"));
+      return;
     }
     if ((landed || tookOff) && !row && !code) {
       details.append(el("strong", "", landed ? "已落地 · 机型待核" : "已起飞 · 机型待核"));
