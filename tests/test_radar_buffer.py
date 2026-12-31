@@ -77,6 +77,39 @@ def test_partial_buffer_outage(monkeypatch):
     assert len(samples) == 358
 
 
+def test_western_grid_gaps_and_timed_only_fallback():
+    from backend.flight_legs import distance
+
+    base = rb.EXTRA_POINTS + [p[:2] for k, zone in rb.RADAR_ZONES.items() if k.startswith("cn_")
+                              for p in zone["points"]]
+    # BPX, YUS, GOQ and two gaps along long-distance routes.
+    for point in [(30.55, 97.11), (32.84, 97.04), (36.4, 94.78), (38.7, 91.6), (42.3, 104.8)]:
+        assert min(distance(point, q) for q in base) > 250 * 1.852
+        assert min(distance(point, q) for q in rb.WESTERN_POINTS) < 250 * 1.852
+
+    received, stats = [], {}
+    live = dict(callsign="TBA9868", aircraft_icao="A319", registration="B-1234",
+                hex="780000", alt_baro=20000, ground_speed=300, seen_sec=1)
+
+    async def lookup(lat, lon, dist, timeout):
+        assert dist == 250
+        if (lat, lon) == rb.WESTERN_POINTS[0]:
+            return [live, dict(live, seen_sec=120)]
+        if (lat, lon) == rb.WESTERN_POINTS[-1]:
+            raise httpx.ReadTimeout("offline")
+        return []
+
+    def on_fix(item):
+        received.append(item)
+        return True
+
+    result = asyncio.run(rb.regional_recheck(SimpleNamespace(lookup_by_point_fi_only=lookup),
+                                              SimpleNamespace(enrich_aircraft=lambda ac: ac),
+                                              ["cn_east"], on_fix=on_fix, stats=stats))
+    assert received == [live] and not result
+    assert stats == dict(western_points_attempted=4, western_points_with_fixes=1)
+
+
 def test_regional_recheck_filters_ground_and_stale_observations():
     live = dict(callsign="CCA1501", aircraft_icao="A333", registration="B-1234", hex="780000",
                 alt_baro=20000, ground_speed=300, seen_sec=1)
@@ -92,6 +125,7 @@ def test_regional_recheck_filters_ground_and_stale_observations():
 
     checks = asyncio.run(rb.regional_recheck(SimpleNamespace(lookup_by_point_fi_only=lookup),
                                               SimpleNamespace(enrich_aircraft=lambda ac: ac), ["cn_east"]))
-    assert len(visited) == len(rb.EXTRA_POINTS) + 1
+    assert len(visited) == len(rb.EXTRA_POINTS) + 1 + len(rb.WESTERN_POINTS)
+    assert visited[-4:] == rb.WESTERN_POINTS
     assert len(checks) == 1
     assert checks[0][1:] == ([HIT], "adsb_fi")

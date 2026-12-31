@@ -377,6 +377,65 @@ def test_archive_batches_keep_stopovers_together_and_prioritize_west(tmp_path):
     assert len(tracks.match(first, [POINT], TAILS, positions, {}, NOW)) == 1
 
 
+def test_pending_only_batch_keeps_both_legs_and_does_not_repeat_after_success(tmp_path):
+    known = dataclasses.replace(LEG, number="TV9801")
+    next_leg = dataclasses.replace(LEG, origin="LXA", destination="XNN",
+                                   scheduled=NOW, departed=NOW + timedelta(minutes=9),
+                                   landed=NOW + timedelta(hours=2))
+    other = dataclasses.replace(LEG, number="TV9830")
+    checks = [(l.source, DAY, l.number, [west.receipt(l)]) for l in (known, LEG, next_leg, other)]
+    at = NOW + timedelta(hours=4)
+    history.store(tmp_path / "movements", checks, at)
+    folder = tmp_path / "flights"
+    rows = [observed(known.number, DAY, "CTU", "LXA", "A319", "airline_tv", at, "B-1234")]
+    limits = {DAY: 2}
+    checked = {}
+
+    def choose():
+        return tracks._next(folder, at, APS | {"XNN"}, checked, rows, limits, {})
+
+    k, stamp, legs = choose()
+    assert k == DAY and set(legs) == {LEG, next_leg, other}
+    checked[k] = stamp
+    rows.append(dict(rows[0], flight_no=other.number))
+    assert not choose()
+    added = dataclasses.replace(LEG, number="TV9850")
+    history.store(tmp_path / "movements", [(added.source, DAY, added.number, [west.receipt(added)])], at)
+    assert set(choose()[2]) == {LEG, next_leg, added}
+
+
+def test_delayed_history_slots_fall_back_to_today_and_handle_new_year(tmp_path):
+    folder = tmp_path / "flights"
+    at = datetime(2027, 1, 1, 13, 15, tzinfo=BJT)
+    checks = []
+    for age in (0, 1, 2, 3, 14, 15):
+        shift = at.date() - NOW.date() - timedelta(days=age)
+        leg = dataclasses.replace(LEG, scheduled=LEG.scheduled + shift,
+                                  departed=LEG.departed + shift, landed=LEG.landed + shift)
+        checks.append((leg.source, leg.day, leg.number, [west.receipt(leg)]))
+        save_rows(folder / (leg.day + ".json"), [])
+    history.store(tmp_path / "movements", checks, at)
+    checked = {}
+
+    def choose(hour):
+        return tracks._next(folder, at.replace(hour=hour), APS, checked, [], {}, {})
+
+    assert choose(12)[0] == "2027-01-01"
+    for day in ("2026-12-31", "2026-12-30"):
+        key, sig, group = choose(13)
+        assert key == day and group[0].day == day
+        checked[key] = sig
+    assert choose(13)[0] == "2027-01-01"
+    key, sig, _ = choose(17)
+    assert key == "2026-12-18"
+    checked[key] = sig
+    key, sig, _ = choose(17)
+    assert key == "2026-12-29"
+    checked[key] = sig
+    assert choose(17)[0] == "2027-01-01"
+    assert all(sorted(tracks._ages(h)) == list(range(15)) for h in range(24))
+
+
 def test_large_archive_retries_smaller_groups_without_second_request(tmp_path, monkeypatch):
     another = dataclasses.replace(LEG, number="TV9825")
     history.store(tmp_path / "movements", [CHECK, (LEG.source, DAY, another.number,

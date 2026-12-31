@@ -9,7 +9,7 @@ import re
 from archive_regional import segment
 from backend.aviation_ref import (AIRCRAFT_TYPES, flight_identity,
                                   flight_no_to_callsign, matching_airframe, normalize_registration)
-from backend.flight_legs import PENDING, RADAR, apply_evidence, distance, observed
+from backend.flight_legs import PENDING, RADAR, apply_evidence, distance, merge_radar_times, observed
 from global_feed import freighter, operator
 from radar_buffer import BJT
 
@@ -36,6 +36,74 @@ def _eligible(ac, now):
     return [ac.get("callsign"), ac.get("hex"), normalize_registration(ac.get("registration")),
             ac.get("aircraft_icao"), ac["source"], int(stamp - age), round(values[0], 3),
             round(values[1], 3), *values[2:]]
+
+
+def timed_western_sample(ac, aircraft, now):
+    """An exact in-flight instant, never an assignment from a standing route."""
+    cs = ac.get("callsign") or ""
+    if not re.fullmatch(r"(CSN|TBA)[0-9]{3,4}", cs):
+        return None
+    fix = _eligible(ac, now)
+    if not fix:
+        return None
+    _, hx, reg, model, source, epoch, y, x, alt, speed, _ = fix
+    if (not (18 <= y <= 54 and 72 <= x <= 115 and 275 <= alt <= 49000 and 70 <= speed <= 760)
+            or not re.fullmatch(r"B-[0-9][0-9A-Z]{3}", reg)
+            or not re.fullmatch(r"[0-9A-F]{6}", hx or "") or hx in {"000000", "FFFFFF"}
+            or model not in AIRCRAFT_TYPES or freighter(cs, model)
+            or not matching_airframe(aircraft.get(hx), reg, hx, model)):
+        return None
+    at = datetime.fromtimestamp(epoch, BJT)
+    if at.date() != now.date() or flight_no_to_callsign(flight_identity(cs)) != cs:
+        return None
+    return observed(flight_identity(cs), at.date().isoformat(), "", "", model,
+                    source, at, reg, hx, status=PENDING)
+
+
+def preserve_western_samples(records, samples):
+    """Keep different airframes separate, even on a shared stopover callsign."""
+    if not samples:
+        return 0
+    calls = {s["callsign"] for s in samples}
+    by_aircraft = {}
+    fields = ("flight_date", "callsign", "registration", "icao_hex", "actual_aircraft")
+
+    def identity(r):
+        return tuple(r.get(k) for k in fields)
+
+    for key, r in records.items():
+        if r.get("source") in RADAR and r.get("callsign") in calls:
+            by_aircraft[identity(r)] = key
+
+    changed = 0
+    for sample in samples:
+        blank = sample["flight_no"] + "|"
+        key = by_aircraft.get(identity(sample), blank)
+        original = records.get(key)
+        if not original:
+            value = sample
+            by_aircraft[identity(sample)] = key
+        elif original.get("source") not in RADAR:
+            continue
+        elif identity(original) == identity(sample):
+            value = merge_radar_times(original, sample)
+        else:
+            # A second tail on an unassigned flight is evidence for the
+            # airline window only. Never replace the first observation.
+            if original.get("status") != PENDING or original.get("callsign") != sample["callsign"]:
+                continue
+            history = list(original.get("prior_observations", []))
+            for i, old in enumerate(history):
+                if old.get("source") in RADAR and identity(old) == identity(sample):
+                    history[i] = merge_radar_times(old, sample)
+                    break
+            else:
+                history.append(sample)
+            value = dict(original, prior_observations=history)
+        if original != value:
+            records[key] = value
+            changed += 1
+    return changed
 
 
 def _route(fix, index, airports, aircraft, now):

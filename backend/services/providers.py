@@ -6,6 +6,7 @@ import asyncio
 import math
 import time
 from abc import ABC, abstractmethod
+from contextlib import asynccontextmanager
 from datetime import date
 from functools import lru_cache
 from typing import Any
@@ -195,6 +196,7 @@ class AdsbLolProvider:
 
     def __init__(self, *, cloud=False):
         self.cloud = cloud
+        self._point_client: httpx.AsyncClient | None = None
         self.lol_requests = 0
         self.retry_at = 0
 
@@ -237,34 +239,49 @@ class AdsbLolProvider:
             "source": source_name,
         }
 
+    @classmethod
+    @asynccontextmanager
+    async def cloud_points(cls):
+        """Reuse one connection for a single sweep, including paced retries."""
+        provider = cls(cloud=True)
+        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}) as client:
+            provider._point_client = client
+            try:
+                yield provider
+            finally:
+                provider._point_client = None
+
     async def _fetch_json_list(
         self, url: str, timeout: float, source_name: str
     ) -> tuple[int, list[dict[str, Any]], float]:
         try:
-            async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
-                resp = await client.get(url)
-                if resp.status_code != 200:
+            if source_name == "adsb_fi" and self._point_client is not None:
+                resp = await self._point_client.get(url, timeout=timeout)
+            else:
+                async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as client:
+                    resp = await client.get(url)
+            if resp.status_code != 200:
+                retry_after = 0.0
+                ra_raw = resp.headers.get("Retry-After") or resp.headers.get("retry-after") or ""
+                try:
+                    retry_after = float(ra_raw)
+                except (TypeError, ValueError):
                     retry_after = 0.0
-                    ra_raw = resp.headers.get("Retry-After") or resp.headers.get("retry-after") or ""
-                    try:
-                        retry_after = float(ra_raw)
-                    except (TypeError, ValueError):
-                        retry_after = 0.0
-                    return resp.status_code, [], retry_after
-                payload = resp.json()
-                items = payload.get("ac") or payload.get("aircraft") or []
-                batch = [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)]
-                if self.cloud and source_name in {"adsb_lol", "adsb_fi"}:
-                    # Clocks may use seconds or milliseconds. A fresh-looking
-                    # seen_pos from an old cached response is still a stale fix.
-                    stamp = payload.get("now")
-                    if isinstance(stamp, (int, float)) and stamp > 1e12:
-                        stamp /= 1000
-                    if not isinstance(stamp, (int, float)) or not -15 <= time.time()-stamp <= 60:
-                        stamp = None
-                    for item in batch:
-                        item["snapshot_time"] = stamp
-                return 200, batch, 0.0
+                return resp.status_code, [], retry_after
+            payload = resp.json()
+            items = payload.get("ac") or payload.get("aircraft") or []
+            batch = [self._normalize_ac(x, source_name) for x in items if isinstance(x, dict)]
+            if self.cloud and source_name in {"adsb_lol", "adsb_fi"}:
+                # Clocks may use seconds or milliseconds. A fresh-looking
+                # seen_pos from an old cached response is still a stale fix.
+                stamp = payload.get("now")
+                if isinstance(stamp, (int, float)) and stamp > 1e12:
+                    stamp /= 1000
+                if not isinstance(stamp, (int, float)) or not -15 <= time.time()-stamp <= 60:
+                    stamp = None
+                for item in batch:
+                    item["snapshot_time"] = stamp
+            return 200, batch, 0.0
         except Exception:
             return 0, [], 0.0
 

@@ -42,6 +42,61 @@ def run(t, samples, state=None, rows=None, yesterday=(), index=None, now=None, a
                            AIRFRAMES, now or START + timedelta(seconds=t), state)
 
 
+def test_two_western_tails_require_their_own_airline_windows():
+    import western_feed as west
+
+    def sample(t, **extra):
+        return live.timed_western_sample(fix(t, **extra), AIRFRAMES, START + timedelta(seconds=t))
+
+    first = sample(0)
+    second = sample(7200, hex="7817B6", registration="B-30AK", source="adsb_fi")
+    later = sample(7800, hex="7817B6", registration="B-30AK", source="adsb_fi")
+    assert first["captured_at"] == (START - timedelta(seconds=2)).isoformat()
+    assert not {"lat", "lon", "track"}.intersection(first)
+    by_key = {}
+    samples = [first, second, later]
+    assert live.preserve_western_samples(by_key, samples) == 3
+    assert live.preserve_western_samples(by_key, samples) == 0
+    row, = by_key.values()
+    assert row["status"] == PENDING and not row["origin"] and not row["destination"]
+    old, = row["prior_observations"]
+    assert old["registration"] == "B-30AK" and len(old["radar_times"]) == 1
+    assert row["registration"] == REG and "radar_times" not in row
+
+    seen = west.radar_index(by_key.values())
+    tails = {reg: (model, hx) for hx, (reg, model) in AIRFRAMES.items()}
+
+    def leg(a, b, dep, arr):
+        at = START + timedelta(minutes=dep)
+        return west.Leg("airline_cz", "CZ6966", a, b, at, at, START + timedelta(minutes=arr))
+
+    now = START + timedelta(hours=4)
+    assert west.identify(leg("CAN", "URC", -70, 35), seen, tails, now)["registration"] == REG
+    assert west.identify(leg("URC", "KHG", 60, 180), seen, tails, now)["registration"] == "B-30AK"
+    assert not west.identify(leg("CAN", "KHG", -70, 180), seen, tails, now)
+    assert not west.identify(leg("URC", "KHG", 36, 59), seen, tails, now)
+
+
+@pytest.mark.parametrize("extra", [
+    {"registration": "B-30AK"}, {"hex": "7817B6"}, {"aircraft_icao": "B738"},
+    {"source": "opensky"}, {"callsign": "AAL6966"}, {"callsign": "TBA6966A"},
+    {"position_type": "mlat"}, {"nic": 4}, {"seen_pos": 90}, {"snapshot_time": None},
+    {"lat": 5}, {"lon": 10}, {"ground_speed": 0}, {"alt_baro": "ground"},
+])
+def test_timed_western_sample_rejects_invalid_fix(extra):
+    assert not live.timed_western_sample(fix(0, **extra), AIRFRAMES, START)
+
+
+def test_western_sample_does_not_cross_dates_or_modify_manual_rows():
+    edge = START.replace(hour=0, minute=0, second=0)
+    assert not live.timed_western_sample(fix(0, snapshot_time=edge.timestamp()), AIRFRAMES, edge)
+    sample = live.timed_western_sample(fix(0), AIRFRAMES, START)
+    prior = {sample["flight_no"] + "|": dict(pending(), source="manual_import")}
+    before = json.dumps(prior)
+    assert live.preserve_western_samples(prior, [sample]) == 0
+    assert json.dumps(prior) == before
+
+
 def test_resolve_one_leg_without_guessing_other_or_recording_track():
     first = fix(0)
     rows, state = run(0, [first, fix(0, source="adsb_fi")])

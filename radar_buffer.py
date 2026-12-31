@@ -177,7 +177,13 @@ EXTRA_POINTS = [(38.4, 77.5), (41.7, 82.9), (43.9, 93.5), (39.8, 98.3),
                 (37.5, 112.6), (47.3, 119.7), (23.3, 108.2), (27.8, 114.9)]
 
 
-async def regional_recheck(provider, aircraft, zones):
+# These four are queried last, so slow feeds cannot displace existing coverage.
+# They close gaps along the sampled BPX/YUS, Qinghai, Hexi and Inner Mongolia
+# corridors. An empty response is not evidence of a cancellation or a movement.
+WESTERN_POINTS = [(30.5, 97.6), (35.0, 98.0), (38.7, 91.6), (42.3, 104.8)]
+
+
+async def regional_recheck(provider, aircraft, zones, *, on_fix=None, stats=None):
     """Bounded second pass. A failed point must not discard earlier observations."""
     points = [point[:2] for zone in zones if zone.startswith("cn_")
               for point in RADAR_ZONES[zone]["points"]]
@@ -185,15 +191,22 @@ async def regional_recheck(provider, aircraft, zones):
     if not points:
         return samples
     deadline = asyncio.get_running_loop().time() + 60
-    for lat, lon in dict.fromkeys(EXTRA_POINTS + points):
+    supplemental = set(WESTERN_POINTS) - set(EXTRA_POINTS + points)
+    if stats is not None:
+        stats.update(western_points_attempted=0, western_points_with_fixes=0)
+    for lat, lon in dict.fromkeys(EXTRA_POINTS + points + WESTERN_POINTS):
         left = deadline - asyncio.get_running_loop().time()
         if left <= 0:
             break
+        western = (lat, lon) in supplemental
+        if western and stats is not None:
+            stats["western_points_attempted"] += 1
         try:
             batch = await asyncio.wait_for(provider.lookup_by_point_fi_only(lat, lon, 250, timeout=5), left)
         except (TimeoutError, asyncio.TimeoutError, httpx.HTTPError):
             continue
         rows = []
+        has_fix = False
         for ac in batch:
             aircraft.enrich_aircraft(ac)
             altitude, speed, seen = ac.get("alt_baro"), ac.get("ground_speed"), ac.get("seen_sec")
@@ -201,7 +214,15 @@ async def regional_recheck(provider, aircraft, zones):
                     and isinstance(speed, (int, float)) and speed > 60
                     and isinstance(seen, (int, float)) and 0 <= seen < 90):
                 continue
+            if on_fix is not None and on_fix(ac):
+                has_fix = True
+            if western:
+                # Use these extra circles for timed fixes only. A callsign's
+                # standing route cannot assign the observed aircraft to a leg.
+                continue
             rows.append([ac["callsign"], ac["aircraft_icao"], ac["registration"], ac["hex"]])
+        if western and has_fix and stats is not None:
+            stats["western_points_with_fixes"] += 1
         if rows:
             samples.append((datetime.now(BJT).timestamp(), rows, "adsb_fi"))
     return samples

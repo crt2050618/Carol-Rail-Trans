@@ -192,11 +192,25 @@ def _groups(legs, size):
         yield [leg for number in numbers[offset:offset+size] for leg in by_flight[number]]
 
 
+def _ages(hour):
+    """Use spare night hours and reserve some retries even on very busy days."""
+    # With new receipts every hour a strict age-zero-first scan never revisits
+    # delayed archives. There is still at most one HTTP request per hour.
+    if hour in (5, 17):
+        return (*range(14, 2, -1), 1, 2, 0)
+    if hour % 4 == 1:
+        return (1, 2, 0, *range(3, 15))
+    return range(15)
+
+
+def _signature(age, size, legs):
+    raw = json.dumps([min(age, 2), size, [west.receipt(leg) for leg in legs]])
+    return hashlib.sha256(raw.encode()).hexdigest()[:20]
+
+
 def _next(directory, now, airports, reviewed, current, limits, paused):
     today = now.date()
-    # Recheck each service date on the next two days, and whenever the
-    # airline adds new receipts. Older completed queries cost no HTTP call.
-    for age in range(15):
+    for age in _ages(now.hour):
         day = (today - timedelta(days=age)).isoformat()
         path = directory / (day + ".json")
         if age and not path.is_file():
@@ -204,20 +218,25 @@ def _next(directory, now, airports, reviewed, current, limits, paused):
         legs = receipts(directory, day, airports, now)
         if not legs:
             continue
-        rows = None
         size = limits.get(day, CALLSIGN_BATCH)
-        for i, group in enumerate(_groups(legs, size)):
+        stamp = _signature(age, size, legs)
+        if reviewed.get(day) == stamp:
+            continue  # Avoid reading the full snapshot of a completed date.
+        rows = current if not age else json.loads(path.read_bytes())
+        groups = list(_groups(unresolved(legs, rows), size))
+        delayed = False
+        for i, group in enumerate(groups):
             key = day if not i else f"{day}/{i+1}"
-            raw = json.dumps([min(age, 2), [west.receipt(leg) for leg in group]])
-            signature = hashlib.sha256(raw.encode()).hexdigest()[:20]
-            if reviewed.get(key) == signature or key in paused:
+            if key in paused:
+                delayed = True
                 continue
-            if rows is None:
-                rows = current if not age else json.loads(path.read_bytes())
-            targets = unresolved(group, rows)
-            if targets:
-                return key, signature, targets
-            reviewed[key] = signature
+            # When all pending aircraft fit, a new confirmation alone must
+            # not invalidate the checkpoint. New receipts and D+1/D+2 do.
+            signature = stamp if len(groups) == 1 else _signature(age, size, group)
+            if reviewed.get(key) != signature:
+                return key, signature, group
+        if not delayed:
+            reviewed[day] = stamp
     return None
 
 
@@ -229,7 +248,7 @@ async def review(now, state, directory, current, airports, positions, tails, eve
     if (not positions or not airports or not tails or track.get("hour") == hour
             or track.get("retry_at", "") > now.isoformat()):
         return
-    track.update(hour=hour, matched=0, requested=0)
+    track.update(hour=hour, matched=0, requested=0, points=0)
     cutoff = str(now.date() - timedelta(days=14))
     checked = {d: v for d, v in track.get("reviewed", {}).items() if d >= cutoff}
     track["reviewed"] = checked
@@ -250,7 +269,8 @@ async def review(now, state, directory, current, airports, positions, tails, eve
         result = match(legs, points, tails, positions, sightings, now)
         events.extend(result)
         checked[key] = signature
-        track.update(last_ok=now.isoformat(timespec="seconds"), matched=len(result), failures=0)
+        track.update(last_ok=now.isoformat(timespec="seconds"), matched=len(result),
+                     points=len(points), failures=0)
         track.pop("retry_at", None)
         track.pop("error", None)
     except ArchiveLimit:

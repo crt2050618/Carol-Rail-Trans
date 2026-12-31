@@ -237,6 +237,39 @@ def test_cloud_reuses_type_batches_and_stops_on_429(monkeypatch):
     assert len(seen) == 4
 
 
+def test_cloud_point_connection_is_scoped_and_keeps_pacing_and_timeout(monkeypatch):
+    clients, waits, timeouts = [], [], []
+    now = NOW.timestamp()
+
+    async def get(self, url, timeout):
+        assert url.startswith("https://opendata.adsb.fi/api/v3/")
+        clients.append(self)
+        timeouts.append(timeout)
+        if len(clients) == 1:
+            return httpx.Response(429, headers={"Retry-After": "4"})
+        return httpx.Response(200, json={"now": now, "ac": [{"flight": "TBA6010", "seen": 1}]})
+
+    async def wait(seconds):
+        waits.append(seconds)
+
+    async def run():
+        async with AdsbLolProvider.cloud_points() as radar:
+            for lat, timeout in [(31, 10), (35, 5)]:
+                one, = await radar.lookup_by_point_fi_only(lat, 98, 250, timeout=timeout)
+                assert one["snapshot_time"] == now and one["source"] == "adsb_fi"
+            assert not clients[0].is_closed
+        assert clients[0].is_closed and radar._point_client is None
+
+    monkeypatch.setattr(AdsbLolProvider, "_fi_last_ts", 0.)
+    monkeypatch.setattr(AdsbLolProvider, "_fi_lock", None)
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    monkeypatch.setattr("backend.services.providers.time.time", lambda: now)
+    monkeypatch.setattr("backend.services.providers.asyncio.sleep", wait)
+    asyncio.run(run())
+    assert len(set(clients)) == 1 and timeouts == [10, 10, 5]
+    assert waits[0] == 4 and 0 < waits[1] <= 1.15
+
+
 def test_old_payload_cannot_look_like_a_live_fix(monkeypatch):
     stamp = NOW.timestamp()
     async def get(self, url):

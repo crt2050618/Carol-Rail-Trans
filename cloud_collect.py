@@ -236,12 +236,13 @@ async def run_cloud_collection() -> dict[str, Any]:
 
     async def _run_fi_and_hub_sweeps() -> list[tuple[str, bool, list[dict[str, Any]]]]:
         out: list[tuple[str, bool, list[dict[str, Any]]]] = []
-        for zid in zone_ids:
-            zcfg = RADAR_ZONES[zid]
-            keep_all = bool(zcfg.get("keep_all", True))
-            for lat, lon, dist in zcfg["points"]:
-                batch = await adsb_lol.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
-                out.append((zid, keep_all, batch))
+        async with AdsbLolProvider.cloud_points() as points:
+            for zid in zone_ids:
+                zcfg = RADAR_ZONES[zid]
+                keep_all = bool(zcfg.get("keep_all", True))
+                for lat, lon, dist in zcfg["points"]:
+                    batch = await points.lookup_by_point_fi_only(lat, lon, dist, timeout=10.0)
+                    out.append((zid, keep_all, batch))
         return out
 
     lol_fleet, opensky_list, al_list, fi_hub_results = await asyncio.gather(
@@ -280,6 +281,20 @@ async def run_cloud_collection() -> dict[str, Any]:
     zone_counts: dict[str, int] = {z: 0 for z in zone_ids}
     source_counts: dict[str, int] = {}
 
+    western_samples = []
+
+    def _record_fix(ac):
+        # Keep the original fields together, before cross-provider deduplication.
+        cs = ac.get("callsign") or ""
+        if not cs or ac.get("source") not in live_segments.PROVIDERS:
+            return False
+        if len(vrs_index.itinerary(cs) or ()) >= 3:
+            stopover_samples.append(ac.copy())
+        sample = live_segments.timed_western_sample(ac, tar1090_index.aircraft, now_bjt)
+        if sample:
+            western_samples.append(sample)
+        return bool(sample)
+
     def _ingest_ac(ac: dict[str, Any], zid: str, keep_all: bool, require_cn: bool = False) -> None:
         tar1090_index.enrich_aircraft(ac)
         cs = (ac.get("callsign") or "").strip().upper()
@@ -297,10 +312,7 @@ async def run_cloud_collection() -> dict[str, Any]:
         if not ac_type or ac_type == "UNKNOWN":
             return
         src = ac.get("source") or "adsb_lol"
-        if src in live_segments.PROVIDERS and len(vrs_index.itinerary(cs) or ()) >= 3:
-            # Cross-feed dedupe below can combine fields. Keep the original
-            # normalized time, location, and identity together for this test.
-            stopover_samples.append(ac.copy())
+        _record_fix(ac)
         if cs not in unique_planes:
             unique_planes[cs] = ac
             plane_keep_all[cs] = keep_all
@@ -473,12 +485,15 @@ async def run_cloud_collection() -> dict[str, Any]:
     else:
         buffer_stats.update(radar_buffer.replay(samples, FLIGHTS_DIR, today_str, by_key,
                                                 vrs_index, airports, route_cache))
-        checks = await radar_buffer.regional_recheck(adsb_lol, tar1090_index, zone_ids)
+        async with AdsbLolProvider.cloud_points() as points:
+            checks = await radar_buffer.regional_recheck(points, tar1090_index, zone_ids,
+                                                         on_fix=_record_fix, stats=buffer_stats)
         # The next day's collector handles observations crossing the BJT date boundary.
         checks = [s for s in checks if datetime.fromtimestamp(s[0], BJT).date() == now_bjt.date()]
         extra = radar_buffer.replay(checks, FLIGHTS_DIR, today_str, by_key, vrs_index, airports, route_cache)
         buffer_stats["regional_recheck_added"] = extra["buffer_added"]
         buffer_stats["regional_recheck_hits"] = len(checks)
+    buffer_stats["western_timed_updates"] = live_segments.preserve_western_samples(by_key, western_samples)
     print(f"[Radar buffer] samples={len(samples)}, added={buffer_stats.get('buffer_added')}, "
           f"failed_hours={buffer_stats['buffer_failed_hours']}")
     airport_rows = await airport_feed.fetch(now_bjt, airports)
