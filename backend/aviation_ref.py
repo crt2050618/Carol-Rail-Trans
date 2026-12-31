@@ -928,7 +928,11 @@ _FLEET_CX = ("https://flyteam.jp/airline/cathay-pacific-airways/aircrafts/curren
 # Corrections require the registration, ICAO24 and the specific conflicting
 # type. A future reassignment or a different reported model is not a match.
 # B-30D8 is also confirmed as A321-271N at flightradar24.com/data/aircraft/b-30d8.
+_AIRFRAME_SINCE = {("B-228T", "78240B", "B77L"): "2026-06-01"}
 _AIRFRAME_CORRECTIONS = {
+    # MSN 66424, also confirmed at https://www.airnavradar.com/data/mode-s/78240B
+    ("B-228T", "78240B", "B77L"): ("B38M",
+        "https://www.planespotters.net/airframe/boeing-737-max-8-b-228t-china-southern-airlines/e0vyym"),
     ("B-32LD", "782213", "A319"): ("A19N", _FLEET_CA),
     ("B-32M1", "782259", "A319"): ("A19N", _FLEET_CA),
     ("B-32NG", "7822DB", "A319"): ("A19N", _FLEET_CA),
@@ -1055,18 +1059,18 @@ def airframe_correction(registration, icao_hex, reported, flight_date=""):
             and flight_date >= "2026-01-01"):
         return ("BCS3", "https://www.planespotters.net/airframe/airbus-a220-300-c-fhpe-air-canada/e9xxyq")
     key = (registration, icao_hex, reported)
-    if key in US_CORRECTIONS:
-        # N-numbers (including their derived Mode S addresses) can be reused.
-        # Undated lookups refer to the current fleet, never older observations.
-        if flight_date:
-            from datetime import date
-            try:
-                if date.fromisoformat(flight_date).isoformat() != flight_date or flight_date < LABELS_SINCE:
-                    return None
-            except (TypeError, ValueError):
+    # N-numbers (including their derived Mode S addresses) can be reused.
+    # B-228T arrived in May 2026. Use only the first full month onwards.
+    # Undated lookups refer to the current fleet.
+    since = LABELS_SINCE if key in US_CORRECTIONS else _AIRFRAME_SINCE.get(key)
+    if since and flight_date:
+        from datetime import date
+        try:
+            if date.fromisoformat(flight_date).isoformat() != flight_date or flight_date < since:
                 return None
-        return US_CORRECTIONS[key]
-    return _AIRFRAME_CORRECTIONS.get(key)
+        except (TypeError, ValueError):
+            return None
+    return US_CORRECTIONS.get(key) or _AIRFRAME_CORRECTIONS.get(key)
 
 
 def verified_airframe_variants():

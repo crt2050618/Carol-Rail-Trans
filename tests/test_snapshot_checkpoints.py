@@ -67,6 +67,57 @@ def test_verified_fleet_label_migration_ignores_custom_and_manual_rows(tmp_path)
         assert (r["livery_name"], r["photo_url"], r["notes"]) == ("custom", "photo", "note")
 
 
+def test_cz_max_identity_updates_old_radar_only_on_matching_hex_and_dates(tmp_path, monkeypatch):
+    import hashlib
+    from backend.aviation_ref import airframe_correction, get_aircraft_info
+    from backend.flight_dedupe import deduplicate
+
+    day = "2026-12-20"
+    db, files = tmp_path / "local.sqlite", tmp_path / "flights"
+    files.mkdir()
+    init_db(db)
+    monkeypatch.setattr(sync, "load_settings", lambda: {"collector": {"retention_days": 0}})
+    row = dict(flight_no="CZ6981", callsign="CSN6981", flight_date=day, origin="URC",
+               destination="SHA", registration="B-228T", icao_hex="78240B",
+               actual_aircraft="B77L", source="adsb_lol")
+    identity = ("B-228T", "78240B", "B77L")
+    expected = airframe_correction(*identity, "2026-12-22")
+    assert expected[0] == "B38M" and "b-228t" in expected[1]
+    assert airframe_correction(*identity) == expected
+    for change in (dict(registration="B-228P"), dict(icao_hex="78240C"), dict(source="manual_import"),
+                   dict(actual_aircraft="B77W"), dict(flight_date="2026-05-31"), dict(flight_date="2026-12-32")):
+        other = dict(row, **change)
+        assert deduplicate([other]) == [other]
+    confirmed, = deduplicate([row])
+    assert confirmed["actual_aircraft"] == "B38M" and confirmed["prior_observations"] == [row]
+    assert deduplicate([confirmed]) == [confirmed]
+
+    raw = json.dumps([row]).encode()
+    (files / (day + ".json")).write_bytes(raw)
+    with get_conn(db) as c:
+        c.execute("DELETE FROM migration_history WHERE name='fleet_labels_20261231b'")
+        upsert_flight_record(c, dict(row, icao_hex=""))
+        saved = dict(c.execute("SELECT * FROM flight_records").fetchone())
+        c.execute("INSERT INTO snapshot_checkpoints VALUES (?,?,1,1)",
+                  (day, "10:" + hashlib.sha256(raw).hexdigest()))
+        c.execute("""INSERT OR REPLACE INTO aircraft_fleet
+                     (registration,icao_hex,aircraft_icao,aircraft_name,is_widebody,notes,source,updated_at)
+                     VALUES ('B-228T','78240B','B77L','B77L',1,'keep','adsb_lol','day')""")
+    init_db(db)
+    with get_conn(db) as c:
+        meta = c.execute("SELECT aircraft_icao, aircraft_name, is_widebody, notes FROM aircraft_fleet "
+                         "WHERE registration='B-228T'").fetchone()
+        assert tuple(meta) == ("B38M", get_aircraft_info("B38M")["name"], 0, "keep")
+    assert sync._sync_snapshots(db, files, automatic=True)["updated"] == 1
+    assert sync._sync_snapshots(db, files, automatic=True)["cached_days"] == 1
+    with get_conn(db) as c:
+        result = c.execute("SELECT id,actual_aircraft,is_widebody FROM flight_records "
+                           "WHERE registration='B-228T'").fetchone()
+        assert tuple(result) == (saved["id"], "B38M", 0)
+        history, = c.execute("SELECT prior_json FROM flight_record_history")
+        assert json.loads(history[0]) == saved
+
+
 def test_reapply_new_type_references_once_even_if_snapshot_bytes_are_unchanged(snapshots):
     import hashlib
     db, files = snapshots

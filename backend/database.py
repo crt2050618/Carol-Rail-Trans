@@ -309,8 +309,9 @@ def init_db(db_path: Path = DB_PATH) -> None:
             conn.executemany("INSERT OR IGNORE INTO migration_history VALUES (?,?)",
                              [(name, now_iso()) for name in ("operators_20261230c", "operators_20261231a")])
 
-        if conn.execute("SELECT COUNT(*) FROM migration_history WHERE name IN "
-                        "('fleet_labels_20261230','fleet_labels_20261231')").fetchone()[0] < 2:
+        fleet_labels = ("fleet_labels_20261230", "fleet_labels_20261231", "fleet_labels_20261231b")
+        if conn.execute("SELECT COUNT(*) FROM migration_history WHERE name IN (?,?,?)",
+                        fleet_labels).fetchone()[0] < len(fleet_labels):
             # Old automatic updates changed the code but retained a stale generated label.
             # Only repair recognized generated names on independently verified airframes.
             for reg, hx, reported, variant in verified_airframe_variants():
@@ -319,12 +320,13 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 conn.execute("""
                     UPDATE aircraft_fleet SET aircraft_name=?, aircraft_icao=?, is_widebody=?, updated_at=?
                     WHERE registration=? AND icao_hex=? AND aircraft_icao IN (?,?)
-                      AND aircraft_name IN (?,?,?) AND source NOT IN ('manual_import','ai_vision_import','demo')
+                      AND aircraft_name IN (?,?,?,?) AND source NOT IN ('manual_import','ai_vision_import','demo')
                       AND (aircraft_icao != ? OR aircraft_name != ?)
                 """, (info["name"], variant, int(info["is_widebody"]), now_iso(), reg, hx, reported, variant,
-                      old, info["name"], "空客 A319" if variant in ("A319", "A19N") else old, variant, info["name"]))
+                      old, info["name"], "空客 A319" if variant in ("A319", "A19N") else old,
+                      reported if reg == "B-228T" else old, variant, info["name"]))
             conn.executemany("INSERT OR IGNORE INTO migration_history VALUES (?,?)",
-                             [(name, now_iso()) for name in ("fleet_labels_20261230", "fleet_labels_20261231")])
+                             [(name, now_iso()) for name in fleet_labels])
 
 
 def _hold_unverified_cache_routes(conn):
