@@ -90,7 +90,8 @@ def get_cloud_status() -> dict[str, Any]:
         auto = json.loads((BASE_DIR / "data/auto_sync/status.json").read_bytes())
         if auto.get("last_run_bjt", "") > latest_status.get("last_run_bjt", ""):
             latest_status = {**latest_status, "last_run_bjt": auto["last_run_bjt"],
-                             "today_total_flights": auto["today_total_flights"]}
+                             "today_total_flights": auto["today_total_flights"],
+                             "western_today": auto.get("western_today")}
     except (OSError, ValueError, KeyError):
         pass
     daily_files = sorted(FLIGHTS_DIR.glob("*.json")) if FLIGHTS_DIR.exists() else []

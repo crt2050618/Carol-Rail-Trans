@@ -1306,7 +1306,9 @@
           return "";
         }).filter(Boolean).map(msg => `<div class="mt-6">${esc(msg)}</div>`).join("");
         const details = feeds ? `<details class="mt-6"><summary>数据源健康 · 归档至 ${esc(health.archive_day || "未知")} · ${health.alerts?.length || 0} 项提醒</summary>${alerts}${feeds}</details>` : "";
-        csBanner.innerHTML = `${remoteTag} <span class="muted">${runInfo}</span>${autoInfo}${quota}${details}`;
+        const overview = AeroLibrary.westernBrief(ls.western_today);
+        const west = overview ? `<div class="mt-6">${esc(overview)}</div>` : "";
+        csBanner.innerHTML = `${remoteTag} <span class="muted">${runInfo}</span>${autoInfo}${west}${quota}${details}`;
       }
 
       const logsEl = document.getElementById("collectLogsList");

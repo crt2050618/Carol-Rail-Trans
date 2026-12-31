@@ -239,6 +239,35 @@ def match(*points, seen=None):
     return tracks.match([LEG], points, TAILS, POSITIONS, seen or {}, NOW)
 
 
+def test_western_overview_counts_real_legs_once_and_rebuilds_on_merge(tmp_path):
+    from backend.services.cloud_git import refresh_status
+
+    directory = tmp_path / "flights"
+    directory.mkdir()
+    history.store(tmp_path / "movements", [CHECK, CHECK], NOW)
+    live = dict(day=DAY, checked=["CTULXA", "CTULXA", "BADBAD"], failed=["CTUBPX"])
+    feeds = {"airline_tv": dict(today_watch=live),
+             "airline_cz": dict(today_watch=dict(day="2026-12-28", checked=["URCKHG"]))}
+    status = {"movement_feed": feeds}
+    event, = match(POINT)
+    expected = dict(directions=44, checked=1, failed=1, arrivals=1, identified=0)
+    for change in (dict(status=PENDING), dict(source="demo"), dict(actual_aircraft="UNKNOWN"),
+                   dict(origin="LXA", destination="CTU"), dict(flight_date="2026-12-28")):
+        watch.update_overview(status, directory, DAY, [dict(event, **change)])
+        assert status["western_today"]["TV"] == expected
+        assert status["western_today"]["CZ"] == dict(directions=39, checked=0, failed=0,
+                                                     arrivals=0, identified=0)
+    save_rows(directory / (DAY+".json"), [event])
+    refresh_status(directory, [status])
+    merged = json.loads((tmp_path / "latest_status.json").read_bytes())
+    assert merged["western_today"]["TV"] == dict(expected, identified=1)
+    watch.update_overview(merged, directory, "2026-12-30", [event])
+    assert "western_today" not in merged
+    merged.update(western_today=expected, movement_feed={"airline_cz": None})
+    watch.update_overview(merged, directory, DAY, [event])
+    assert "western_today" not in merged
+
+
 def test_named_direct_fix_and_no_cross_stop_or_destructive_overwrite():
     onward = dataclasses.replace(LEG, origin="LXA", destination="CTU",
                                   departed=NOW, landed=NOW+timedelta(hours=2))

@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2026-12-31 — Same-day western collection progress (13:28 BJT)
+
+- Added western_today to the existing cloud status, desktop sync result and both clients. Specific airport directions successfully searched, failed checks, airline-confirmed arrivals and identified aircraft are separate counts. Recalculate from deduplicated visible flight legs on a Git merge. Ignore earlier-day counters and comparisons. No extra API, D1 or KV reads.
+- The 13:19 BJT feed had checked 17/39 CZ and 17/44 TV directions. The saved airline data held 38 unique completed legs on these routes with six identified types. Both yesterday gap queues had made their first successful check. This is an interim figure, not a measure of total regional traffic.
+- 576 Python and 54 JS tests passed. The existing Starlette warning remains. Verified pure stdlib Pages build, stale-day reset, missing status, failed checks, demo, conflicting directions and duplicate receipts.
+
 ## 2026-12-31 — Prioritize missing western arrivals on the next day (13:17 BJT)
 
 - Data release 7722a3c added six dated TV airframes to the fixed set and five other CZ identifications outside it. All 150 confirmed aircraft in the original 683 were verified against the live desktop SQLite view and the 13:10 Pages build. 62 CZ and 88 TV resolved, 291 CZ and 242 TV remaining. Overall 1,187 / 1,720 (69.01%). Additional receipts are not counted twice. 783,150 original SQLite IDs retained and a second import changed zero records.

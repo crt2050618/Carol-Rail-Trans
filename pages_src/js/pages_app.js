@@ -1012,6 +1012,8 @@
 
     const cov = state.bundle.archive_coverage || {};
     const lines = [];
+    const western = AeroLibrary.westernBrief(cs.western_today);
+    if (western) lines.push(western);
     const verified = state.bundle.movement_coverage;
     if (verified?.arrivals) {
       lines.push(`近 14 个完整自然日 · 航司动态抽查的 ${verified.arrivals} 个实际到达航段中，${verified.identified} 个已核实机型，${verified.arrivals - verified.identified} 个待核实。仅统计抽查样本。`);

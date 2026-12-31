@@ -22,6 +22,7 @@ import global_feed
 import live_segments
 import movement_feed
 import western_tracks
+import western_watch
 from backend import cz_context
 from backend.flight_legs import PENDING, EVIDENCE, conflicts, global_counts, keep_radar_times, merge_radar_times, remember
 import radar_buffer
@@ -606,6 +607,7 @@ async def run_cloud_collection() -> dict[str, Any]:
         status["radar_health"]["alerts"].append(f"western aircraft history unavailable: {history_error}")
     for alert in status["radar_health"]["alerts"]:
         print(f"::warning::{alert}")
+    western_watch.update_overview(status, FLIGHTS_DIR, now_bjt.date().isoformat(), sorted_rows)
     _save_json(STATUS_PATH, status)
 
     print(

@@ -8,6 +8,22 @@ const context = {window: {}, URL, document: {currentScript: {src: "https://examp
 vm.runInNewContext(readFileSync(new URL("../frontend/js/library.js", import.meta.url), "utf8"), context);
 const {todayRecord} = context.window.AeroLibrary;
 
+test("western status uses dated arrival evidence and hides missing or invalid counts", () => {
+  const {westernBrief} = context.window.AeroLibrary;
+  const CZ = {directions:39, checked:17, failed:0, arrivals:17, identified:4};
+  const TV = {directions:44, checked:16, failed:1, arrivals:21, identified:2};
+  const summary = {day:"2026-12-31", CZ, TV};
+  const line = westernBrief(summary);
+  assert.match(line, /12-31 西部跟踪 .*南航 17\/39、藏航 16\/44 .*1 个方向待重试/);
+  assert.match(line, /到达 38 个航段，机型已核实 6 个，待核 32 个/);
+  for (const bad of [null, {}, {...summary, day:"<script>"}, {...summary, CZ:{...CZ, identified:18}},
+                      {...summary, TV:{...TV, checked:45}}, {...summary, TV:{...TV, checked:"16"}}]) {
+    assert.equal(westernBrief(bad), "");
+  }
+  const empty = {...CZ, arrivals:0, identified:0};
+  assert.match(westernBrief({...summary, CZ:empty, TV:empty}), /暂未收到实际到达记录/);
+});
+
 test("shared ICAO labels expand only for the exact registration, date and type", () => {
   const api = context.window.AeroLibrary;
   api.setModels({

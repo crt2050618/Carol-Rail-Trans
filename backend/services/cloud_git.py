@@ -103,6 +103,7 @@ def save_rows(path, rows):
 
 
 def refresh_status(directory, versions=None):
+    from western_watch import update_overview
     path = directory.parent / "latest_status.json"
     if versions is None:
         versions = [json.loads(path.read_text(encoding="utf-8"))] if path.exists() else []
@@ -125,6 +126,7 @@ def refresh_status(directory, versions=None):
     status.update(today_date=daily.stem, today_total_flights=len(rows), today_with_route=routed,
                   today_route_pct=round(100 * routed / max(1, len(rows)), 1),
                   china_flights_today=china, days_stored=len(files))
+    update_overview(status, directory, daily.stem, rows)
     write_snapshot(path, json.dumps(status, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
 
 

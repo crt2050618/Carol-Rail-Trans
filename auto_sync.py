@@ -55,6 +55,7 @@ def synchronize(home=HOME, remote=REMOTE, db=DB_PATH):
         status = json.loads((root / "cloud_data/latest_status.json").read_bytes())
         return {"ok": True, "summary": result["summary"], "records": result["stats"]["real_records"],
                 "radar_health": status.get("radar_health", {}),
+                "western_today": status.get("western_today"),
                 "revision": git.run("rev-parse", "--short", "HEAD"),
                 **{key: status[key] for key in ("last_run_bjt", "today_total_flights", "days_stored") if key in status}}
 

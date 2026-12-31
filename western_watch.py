@@ -173,6 +173,42 @@ def due(watch, now):
     return ready[:max(0, min(2, LIMIT - watch["used"]))]
 
 
+def update_overview(status, directory, day, rows):
+    """Show completed directions separately from real arrivals and identified types."""
+    from backend.aviation_ref import AIRCRAFT_TYPES, flight_identity
+    from backend.flight_dedupe import client_records
+    from backend.flight_legs import visible_rows
+
+    # A status merge can cross midnight. Never carry yesterday's counts forward.
+    status.pop("western_today", None)
+    feeds = status.get("movement_feed") or {}
+    try:
+        watches = {name: feeds.get(name, {}).get("today_watch") or {} for name in PAIRS}
+        if not any(w.get("day") == day for w in watches.values()):
+            return
+        _, saved = history.read_day(directory.parent / "movements", day)
+        arrivals = history.unambiguous(saved)
+        candidates = [r for r in rows if r.get("flight_date", day) == day and
+                      (r.get("flight_no") or "").startswith(("CZ", "TV", "CSN", "TBA"))]
+        typed = {(flight_identity(r["flight_no"]), r.get("origin"), r.get("destination"))
+                 for r in visible_rows(client_records(candidates, day), day)
+                 if r.get("source") != "demo" and r.get("actual_aircraft") in AIRCRAFT_TYPES}
+        summary = {"day": day}
+        for source, w in watches.items():
+            carrier = source[-2:].upper()
+            pairs = {entry[:6] for entry in PAIRS[source].split()}
+            legs = {r[:3] for r in arrivals if r[0][:2] == carrier and r[1]+r[2] in pairs}
+            live = w if w.get("day") == day else {}
+            summary[carrier] = dict(directions=len(pairs),
+                                    checked=len(pairs.intersection(live.get("checked", ()))),
+                                    failed=len(pairs.intersection(live.get("failed", ()))),
+                                    arrivals=len(legs), identified=len(legs & typed))
+        status["western_today"] = summary
+    except (AttributeError, OSError, KeyError, ValueError, TypeError, OverflowError):
+        # Optional counters must never prevent collection or a conflict-free rebase.
+        return
+
+
 def pending_times(source, payload, pair, day):
     """Expected or scheduled clocks are polling hints only, never proof of flight."""
     clocks = []
