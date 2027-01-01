@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Check the Dec 23 CZ6832 ground signal separately
+
+- The scheduled check correctly held CZ6832 TWC–URC out because its final signal exceeded the post-arrival limit by 40 seconds. Kept all production thresholds. The single [aircraft observation](https://asemanjoo.ir/en/flight/1125719126) was checked separately for the air movement in the 13:20–14:32 CZ interval and the stationary endpoint at the actual arrival airport. Discarded the trail. B-226K (78213C, 737 MAX 8) also agrees with two registry snapshots, CZ6831 landing in TWC at 12:25 and the later CZ6820 identification. The seat code did not determine the aircraft.
+- 46a00783 concurrently added CZ6868. Rebased before staging and replayed with the new day. One addition, 70,167 existing rows unchanged, 912,782 PC IDs and 69,697 prior history IDs retained in a copy. Second import wrote nothing and Pages matched. Candidate 639/683 with 510 registrations. No collector changes since the 918 + 62 test run.
+
 ## 2027-01-02 — Recheck inconsistent western stopover labels within the existing airline queue
 
 - [17dcf547 ran successfully](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53208158856). In 597feec8, CZ6894 URC–HTN (Dec 25) kept the carrier B738 and clocks, gained B-1236 with separate [aircraft evidence](https://asemanjoo.ir/en/flight/1126103579) and retained the complete original. CZ6920 Jan 1 at URC confirmed B-229G on two independent legs (separate radar fix and [onward interval](https://asemanjoo.ir/en/flight/1127594277)). The open mobile layout and local desktop automatically refreshed the URC–AKU segment to 737 MAX 8, preserving 23:34–00:39 (+1).
