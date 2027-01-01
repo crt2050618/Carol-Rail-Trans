@@ -46,7 +46,7 @@ def test_today_does_not_confirm_an_empty_search_or_future_leg(tmp_path):
     assert not history.local_pending([store], LEG.number, DAY, DAY, {(DAY, "CTU", "LXA")})
 
 
-@pytest.mark.parametrize("source,count", [("airline_cz", 39), ("airline_tv", 44)])
+@pytest.mark.parametrize("source,count", [("airline_cz", 43), ("airline_tv", 57)])
 @pytest.mark.parametrize("interval", [10, 15, 20])
 def test_same_day_budget_over_restarts_and_delays(source, count, interval, tmp_path, monkeypatch):
     pairs = {v[:6] for v in watch.PAIRS[source].split()}
@@ -475,12 +475,12 @@ def test_western_overview_counts_real_legs_once_and_rebuilds_on_merge(tmp_path):
              "airline_cz": dict(today_watch=dict(day="2026-12-28", checked=["URCKHG"]))}
     status = {"movement_feed": feeds}
     event, = match(POINT)
-    expected = dict(directions=44, checked=1, failed=1, arrivals=1, identified=0)
+    expected = dict(directions=57, checked=1, failed=1, arrivals=1, identified=0)
     for change in (dict(status=PENDING), dict(source="demo"), dict(actual_aircraft="UNKNOWN"),
                    dict(origin="LXA", destination="CTU"), dict(flight_date="2026-12-28")):
         watch.update_overview(status, directory, DAY, [dict(event, **change)])
         assert status["western_today"]["TV"] == expected
-        assert status["western_today"]["CZ"] == dict(directions=39, checked=0, failed=0,
+        assert status["western_today"]["CZ"] == dict(directions=43, checked=0, failed=0,
                                                      arrivals=0, identified=0)
     save_rows(directory / (DAY+".json"), [event])
     refresh_status(directory, [status])

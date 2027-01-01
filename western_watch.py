@@ -28,6 +28,7 @@ URCAAT/0850/2300 URCAKU/1020/2140+ URCCKG/1330/1950 URCCTU/1540 URCHET/1920 URCH
 URCKCA/1630 URCKHG/1100/2300+ URCKMG/2300 URCKRL/2300 URCKWE/1410 URCLHW/2010
 URCQSZ/2230 URCTCG/0950 URCTFU/1250 URCTWC/1250 URCYIN/1030/2110+ URCYTW/1520
 XNNKWE/1840 YINURC/0930/2300 YTWURC/1750
+ACFURC/1950 URCACF/1730 URCXIY/2220+ XIYURC/2210+
 """,
     "airline_tv": """
 BPXCTU/1120 BPXKMG/1350 BPXLXA/1120 CKGLXA/1710 CKGRKZ/1000 CTUBPX/0920
@@ -38,9 +39,13 @@ LXAMIG/0920 LXANAO/1450 LXAXNN/1350 LXAYBP/1750 LZOLXA/2250 LZYCTU/1140
 MIGDLU/1520 MIGLXA/1930 NAOLXA/2300+ RKZCKG/1310 RKZCTU/1210 SYMZAT/2000
 TCZLJG/1510 XNNCTU/1720/2020 XNNGOQ/1630 XNNLXA/2300+ XNNYUS/0940/1410 YBPLXA/1550
 YUSXNN/1130/1600 ZATSYM/1810
+BPXXIY/1240 DLUYBP/1320 LXAXIY/1510 NGQTFU/1550 TFUNGQ/1150 XIYBPX/1010
+XIYLXA/2300+ XIYXNN/1650 XNNXIY/1930 XUZYBP/2000 YBPDLU/2150 YBPKMG/2250+ YBPXUZ/1645
 """,
 }
 LIMIT = 144
+BASE_HISTORY = 10 + 16 + 8  # core, gap review and rotating discovery
+DELAY_RETRIES = 8
 EVENING_RETRIES = 2
 AIRBORNE_RETRIES = 2
 LAST_RECHECK = 23 * 60 + 30
@@ -134,7 +139,7 @@ def _checkpoints(recent, pending, budget, *, long_gaps=False):
 
 def _reserved(follow):
     # Ten core jobs, late pairs, gap review, discovery and delay retries.
-    return 10 + len(follow) + 16 + 8 + 8
+    return BASE_HISTORY + len(follow) + DELAY_RETRIES
 
 
 def _closing_pairs(source, now, airports, previous, night, *, stopovers=False):
@@ -155,9 +160,11 @@ def _closing_pairs(source, now, airports, previous, night, *, stopovers=False):
     follow = set(previous.get("late", ())) | set(previous.get("failed", ()))
     follow.update(pair for _, pair in previous.get("pending", ()))
     windows = dict((pair, slots) for pair, slots, _ in _windows(source, airports))
-    # Retain the full daytime plan, including optional earlier visits. Reserve
-    # both attempts for this number. Count them against the same daily cap.
-    optional = 8 + 4 + AIRBORNE_RETRIES + EVENING_RETRIES + 6
+    # Protect all fixed polls and retries plus the first two long-gap visits.
+    # The four extra long-gap visits are optional. Give confirmed overnight
+    # departures and stopovers priority over those, reserving both attempts.
+    early = 2 if source in ("airline_cz", "airline_tv") else 6
+    optional = 8 + 4 + AIRBORNE_RETRIES + EVENING_RETRIES + early
     needed = sum(map(len, windows.values())) + _reserved(follow) + optional
     if stopovers:
         # Keep both attempts for every outstanding airline takeoff notice.
@@ -304,6 +311,33 @@ def start(source, today, directory, airports, previous, used):
     return result
 
 
+def extend_before_first_poll(source, watch, airports, cursor):
+    """Adopt newly monitored directions on an existing early-morning plan.
+
+    Do not rebuild the queue or forget overnight attempts on a deploy. Once
+    today's airline polls have begun, let the next daily plan take over.
+    """
+    if not watch.get("total") or watch.get("checked") or watch.get("failed"):
+        return
+    windows = list(_windows(source, airports))
+    if len(windows) <= watch["total"]:
+        return
+    scheduled = {p for _, p in watch["pending"]}
+    new = [(p, times, late) for p, times, late in windows if p not in scheduled]
+    # Keep the base history queue, all existing repeat visits and delay retries.
+    protect = max(0, BASE_HISTORY + len(watch.get("follow", ())) - cursor)
+    protect += DELAY_RETRIES + len(watch.get("earlier", ())) + 4 + AIRBORNE_RETRIES + EVENING_RETRIES
+    available = capacity(source) - watch["used"] - len(watch["pending"]) - protect
+    if sum(len(times) for _, times, _ in new) > available:
+        return
+    for pair, times, late in new:
+        watch["pending"].extend([minute, pair] for minute in times)
+        if late and pair not in watch["late"]:
+            watch["late"].append(pair)
+    watch["pending"].sort()
+    watch["total"] = len(windows)
+
+
 def promote(jobs, watch):
     """Keep previous-day catch-up work in the original queue, never request it twice."""
     follow = [[q, 1] for q in watch.get("follow", [])]
@@ -381,7 +415,7 @@ def _spare_today(watch):
     # yesterday reviews and at least four ordinary historical lookups.
     review = watch.get("gap_review", {})
     remaining = set(review.get("selected", ())) - set(review.get("checked", ()))
-    retries = max(0, 8 - len(watch.get("revisits", ())))
+    retries = max(0, DELAY_RETRIES - len(watch.get("revisits", ())))
     return max(0, LIMIT - watch["used"] - len(watch["pending"]) - retries - len(remaining) - 4)
 
 
@@ -610,7 +644,7 @@ def follow_delays(watch, now, pair, clocks, *, airborne=()):
                     or _spare_today(watch) <= _evening_room(watch, now)):
                 return
             bucket, clocks = "airborne_revisits", airborne
-    elif len(revisits) >= 8:
+    elif len(revisits) >= DELAY_RETRIES:
         if now.hour < 18 or not _evening_room(watch, now):
             return
         bucket, clocks = "evening_revisits", airborne

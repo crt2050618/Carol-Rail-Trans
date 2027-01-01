@@ -1257,6 +1257,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         if source != "airline_3u":
             # In-flight upgrades can inherit an older checkpoint with no carrier.
             watch["source"] = source
+            western_watch.extend_before_first_poll(source, watch, airports, state["cursor"])
             western_watch.review_gaps(source, today, directory, airports, state)
             prioritize_stopovers(source, state, now, directory, airports)
             western_watch.afternoon(source, directory, now, watch)
@@ -1271,10 +1272,22 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         due = western_watch.due(watch, now)
         # A live lookup replaces one historical slot, never both on a
         # two-query board. Reserve later polls even on push-triggered runs.
+        minute = now.hour * 60 + now.minute
+        gap = minute - watch.get("last_sweep_minute", minute)
+        watch["last_sweep_minute"] = minute
+        # On slow days a missed ten-minute sweep can starve yesterday's
+        # searches. Use the *second* board slot only behind a live check.
+        # Do not raise the per-sweep ceiling, accelerate retries or use
+        # tomorrow's allowance. On the normal cadence nothing changes.
+        if (limit == 1 and len(due) == 1 and gap >= 20 and now.hour >= 10
+                and start < western_watch.BASE_HISTORY and not queue.get("attempts")):
+            limit = 2
         spare = western_watch.history_room(watch, now)
         keep = max(0, min(limit - len(due), spare))
         jobs = [(query, 0) for query in due] + jobs[:keep]
     for query, age in jobs:
+        if age and watch is not None and not western_watch.history_room(watch, now):
+            break  # a live reply may just have reserved the last slot for a delay
         if state["checked"]:
             await asyncio.sleep(2)
         day = (today - timedelta(days=age)).isoformat()

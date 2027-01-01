@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Daily airline checks for 17 additional directions, including Ngari and Alar
+
+- [7eeea1f2 deployed](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53187056686). As of 03:26 BJT, scheduled PC sync and public Pages (390 px) agreed on all six new TV9867/8 legs, 598/683 (463 registrations), 1,037/1,037 prior controls and 6,276 typed western legs on Dec 20–31 (6,194 at 20154e9d). No change to an identified tail. The original 83 airline/direction pairs stay a separate fixed cohort.
+- Measured the new pairs with the public [CZ](https://www.csair.com/cn/status/) and [TV](https://www.tibetairlines.com.cn/stdair/homepage) forms. Jan 1 includes 8 completed URC–XIY legs in both directions, TFU–NGQ and back, and both halves of TV6049 and TV6050 at YBP. CZ5565 URC–ACF landed at 16:51 on Dec 26 versus 09:27 Dec 31. Empty results on Jan 1 do not imply cancellation.
+- Add 4 CZ and 13 TV directions (43 and 57, plus 18 3U). Keep independent actual times and aircraft per leg. A pre-poll deployment can add the missing directions once, subject to available capacity. Tracking retains earlier attempts, retries, overnight searches and active queues. Use the second slot for one history query behind a live check only after a 20+ minute lapse from 10:00 BJT within the initial 34 history slots. Recheck the remaining allowance after a delay. Protect overnight leads before allocating the last four optional early visits.
+- Full board simulation covered every pair at 10, 15 and 20 minute intervals with over 30 history checks under the unchanged 144/day per CZ/TV cap. 844 Python tests passed (existing Starlette warning) and 62 JS tests passed. Next verify the live checkpoint and real departures. Monitor stale radar labels on TV6049/50 where an airframe reference changes the radar model.
+
 ## 2027-01-02 — Separate the two TV9868 legs on Dec 27 and Dec 28
 
 - [6b89b949 published](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53183701116). PC auto-sync at 02:56 and the live mobile layout matched both aircraft at XNN on Dec 20 and both ZAT–SYM sectors on Dec 30. Both clients matched all 1,037 early controls, 596/683 targeted legs and the 6,269 typed west-to-west segments on Dec 20–31. These are fixed case counts, not network coverage.
