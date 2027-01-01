@@ -195,6 +195,27 @@ def test_selection_and_cooldown_prevent_repeated_lookups():
     assert wi.choose(groups, seen, NOW, 0) == CZ.number
 
 
+def test_pacing_keeps_capacity_through_the_last_evening_arrivals():
+    midnight = NOW.replace(hour=0, minute=0)
+    limits = [wi.budget(midnight + i*M) for i in range(1440)]
+    assert limits == sorted(limits)
+    assert (limits[0], limits[9*60+23], limits[9*60+24]) == (36, 36, 37)
+    assert (limits[12*60], limits[16*60], limits[20*60]) == (43, 53, 63)
+    assert limits[23*60+23] == 71 and limits[23*60+24] == limits[-1] == wi.MAX_DAILY
+    assert wi.budget(midnight + timedelta(days=1)) == 36
+
+
+def test_paced_choices_keep_both_old_and_new_arrivals_eligible():
+    age = timedelta(days=10)
+    old = replace(LEG, scheduled=LEG.scheduled - age, departed=LEG.departed - age, landed=LEG.landed - age)
+    groups = {LEG.number: [old], CZ.number: [CZ]}
+    assert [wi.choose(groups, {}, NOW, i) for i in range(36, 42)] == [LEG.number, LEG.number, CZ.number] * 2
+    # A recent slot cannot defeat cooldown. An empty fresh queue wastes no slot.
+    stamp = int(NOW.timestamp())
+    assert wi.choose(groups, {CZ.number: [stamp, stamp]}, NOW, 38) == LEG.number
+    assert wi.choose({LEG.number: [old]}, {}, NOW, 38) == LEG.number
+
+
 def run(tmp_path, state, now=NOW, events=None, rows=()):
     events = [] if events is None else events
     asyncio.run(wi.review(now, state, tmp_path / "flights", rows, APS, TAILS, events, 30))
@@ -204,6 +225,24 @@ def run(tmp_path, state, now=NOW, events=None, rows=()):
 def mock(monkeypatch, handler):
     real = httpx.AsyncClient
     monkeypatch.setattr(wi.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+
+def test_daily_allowance_does_not_consume_a_deferred_request(tmp_path, monkeypatch):
+    arrivals(tmp_path, LEG)
+    state = {"airframe_history": {"day": LEG.day, "used": 46}}
+    requests = []
+    def handler(request):
+        requests.append(request.url)
+        return httpx.Response(200, json=response())
+    mock(monkeypatch, handler)
+    # The 46th slot opened at 13:00. Do not advance last_check while waiting.
+    assert not run(tmp_path, state, NOW.replace(minute=23))
+    assert state["airframe_history"] == {"day": LEG.day, "used": 46} and not requests
+    assert len(run(tmp_path, state, NOW.replace(minute=24))) == 1
+    assert state["airframe_history"]["used"] == 47 and state["airframe_history"]["added"] == 1
+    assert len(requests) == 1
+    assert not run(tmp_path, state, NOW.replace(minute=53))
+    assert len(requests) == 1
 
 
 def test_one_request_then_idle_without_reprocessing_or_storing_response(tmp_path, monkeypatch):

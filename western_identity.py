@@ -263,10 +263,22 @@ def matches(legs, intervals, directory, current, events, tails, now, *, type_onl
     return [event for leg, event in possible.items() if leg not in blocked]
 
 
+def budget(now):
+    """Pace the same 72 calls across a Beijing day, including the late bank."""
+    minute = now.hour * 60 + now.minute
+    # Clear overnight arrivals first. Keep half for 09:24–23:24, releasing
+    # one every 24 minutes. Unused slots carry forward within the same day.
+    return min(MAX_DAILY, MAX_DAILY // 2 + max(0, minute - 9 * 60) // 24)
+
+
 def choose(groups, seen, now, used):
-    """Prefer expiring gaps, but reserve every sixth check for recent arrivals."""
+    """Prefer expiring gaps, leaving regular checks for newly landed legs."""
     candidates = []
     stamp = int(now.timestamp())
+    # In the paced half, one in three instead of one in six: an hour or so
+    # between fresh checks even if a large historical backlog remains.
+    cadence = 6 if used < MAX_DAILY // 2 else 3
+    recent = (used + 1) % cadence == 0
     for fn, legs in groups.items():
         latest = max(int(leg.landed.timestamp()) for leg in legs)
         if fn in seen:
@@ -275,7 +287,7 @@ def choose(groups, seen, now, used):
             if stamp - when < 16 * 3600 or latest <= last and when - last > 3 * 3600:
                 continue
         oldest = min(leg.day for leg in legs)
-        candidates.append(((-latest if used % 6 == 5 else oldest), -len(legs), fn))
+        candidates.append(((-latest if recent else oldest), -len(legs), fn))
     if candidates:
         return min(candidates)[2]
 
@@ -304,7 +316,7 @@ async def review(now, state, directory, current, airports, tails, events, retent
     today = str(now.date())
     if track.get("day") != today:
         track.update(day=today, used=0, added=0, tails_added=0)
-    if (not airports or not tails or track["used"] >= MAX_DAILY
+    if (not airports or not tails or track["used"] >= budget(now)
             or track.get("retry_at", "") > now.isoformat()
             or stamp - track.get("last_check", 0) < 8 * 60):
         return
@@ -343,7 +355,7 @@ async def review(now, state, directory, current, airports, tails, events, retent
     events.extend(result)
     missing_keys = {_key(leg) for leg in legs}
     filled = sum((r["flight_date"], r["flight_no"], r["origin"]) in missing_keys for r in result)
-    track.update(matched=filled, added=track["added"] + filled,
+    track.update(matched=filled, added=track.get("added", 0) + filled,
                  tails_added=track.get("tails_added", 0) + len(result) - filled,
                  last_ok=now.isoformat(timespec="seconds"), failures=0)
     track.pop("retry_at", None)

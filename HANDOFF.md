@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Reserve identity checks for afternoon and late arrivals
+
+- With 73694fe9 the [04:50 BJT collector](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53197722061) filled Dec 21 TV9845 CTU–LXA with B-8420, A330-200. Left the existing query open in Chrome. The public site at 390 px refreshed at 04:55 and the local FastAPI site at 1366 px at 04:57 without any clicks. Both kept the selected date and 16:51–19:05 clocks. Scheduled PC sync and Pages matched all 1,037 controls, 625/683 recovered types, 494 confirmed registrations and 6,321 western legs on Dec 20–31. The earlier 3U timeout recovered with both Jan 1 legs of 3U6089.
+- Keep the 72-per-day ceiling, one targeted aircraft lookup per eligible run and the existing cooldown. The first 36 are available from midnight. The rest unlock one at a time from 09:24 to 23:24 BJT. Prioritize new arrivals on one in three of the latter checks while older records remain eligible. No change to flight evidence, regular radar, airline boards or the collection interval.
+- Replayed Dec 31 and Jan 1 collector times and arrival receipts with the same backlog as of 1967c49c. Under saturation the old policy used the last slot at 13:56 and 11:55. The new one used it at 23:26 and 23:25 with 19 checks from 16:00 onward on each day. Both policies reached all 59 remaining target legs in the replay. This models query opportunities, not confirmed identities. 894 pytest and 62 JS tests passed.
+
 ## 2027-01-02 — Reuse an existing lookup to verify model-only registrations
 
 - At 04:31 BJT the [next autonomous run](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53195478768) found TV9976 CTU–RKZ for Dec 20 and Jan 1. e658fc33 also includes the Dec 28 aircraft change. Desktop and Pages matched 622/683 with 487 registrations, all 1,037 earlier identifications, 201 selected records and 6,317 western legs for Dec 20–31. Checked all five new and automatic records since 6cb6fc15 in both browser layouts. The extra collector that followed at 04:34 did not duplicate the identity request.
