@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Seven separately checked TV9874 departures at Xining
+
+- 50e84674 was live by 03:48 BJT. The matching 12 mainland service days now contained 6,285 typed western legs vs 6,194 at 20154e9d, 542 vs 536 directed pairs, 11 additional registrations and no lost western keys. All 6,285 matched PC and Pages. Only the two documented non-western XNN–NKG / reverse labels left the national visible set. The original radar observations remain in the snapshots. Checks on both clients included 13 dated UI cases and 168 individual observations.
+- Seven more TV9874 XNN–LXA legs passed a separate review. Each already had a [Tibet Airlines](https://www.tibetairlines.com.cn/stdair/homepage) arrival. Matched each individual departure to the aircraft registered at Xining, checked its unique address in two registry snapshots and excluded conflicting aircraft activity. Compared against three [dated controls](https://www.flightradar24.com/data/flights/tv9874) including Dec 24 when the two legs used B-6441 and B-6436. A matching earlier registration alone is insufficient. Each new record links to the specific departure observation. [Asemanjoo](https://asemanjoo.ir/en/data) was an individual noncommercial check only. No scheduled use, bulk import, or copying third-party routes, schedules, delays, or tracks.
+- Five in the fixed Dec 20–29 sample plus two on Dec 30–31. Candidate 603/683 (CZ 316, TV 287) with 468 registrations. All original 1,037 typed sectors retained. Seven-date replay preserved 491,045 existing rows. SQLite copy retained all 904,951 IDs and history with seven new rows then zero further writes, and Pages matched all seven. All 315 focused tests passed. Collector code is unchanged since the full 846 + 62 run.
+
 ## 2027-01-02 — Confirm Ngari and Alar equipment and retain superseded radar fixes
 
 - The 03:34 BJT cloud run picked up 43 CZ and 57 TV directions alongside the existing 18 for 3U. The scheduled public site showed the same counts at 03:37. Only verified aircraft enter analytics.
