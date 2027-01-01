@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Confirm four more western registrations on independently completed sectors
+
+- [B-6451](https://id.airnavradar.com/data/registration/B-6451) confirms TV9987 LXA–XNN on Dec 20 on its own completed segment. The old LXA–SJW observation remains as history, the second XNN–SJW leg stays separate. [B-1165](https://ru.airnavradar.com/data/registration/B-1165) independently lists CZ8896 URC–YTW Dec 22 and both CZ6827 URC–YIN and CZ6828 YIN–URC Dec 23. Matched exact day, number, airports, schedule, gate bounds and airborne duration (within two minutes) against airline receipts. Each aircraft page also matched three registered control flights on at least two dates. Kept the airline's actual flight times. No substitution of scheduled aircraft, estimates or adjacent tail numbers.
+- This moves the Dec 20–29 cohort to 593/683 (CZ 314/353, TV 279/330), 459 registered. Rebuilt Pages has all four, and a SQLite copy retained all 887,807 existing IDs and 66,450 history IDs, added three and revised one, with zero changes on repeat. All 203,149 other raw rows unchanged. Python 793 passed (one existing Starlette warning), JS 60 passed. The dated checks were a historical backfill. Daily collection is independent of these public pages.
+
 ## 2027-01-01 — Verify a second publisher-recommended pair while an archive release is overdue
 
 - [Year boundary fix](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53158693858) ran successfully. The production manifest is still missing for Dec 31 UTC. Normal live collection is independent. The official [preferred releases](https://github.com/adsblol/globe_history_2026/blob/main/PREFERRED_RELEASES.txt) list different, larger archives for several days of interest. On a read-only preflight, Dec 27 had 19 unresolved CZ/TV western arrivals (17 in the fixed cohort), with two recommended UTC releases, two digest-bound parts each.
