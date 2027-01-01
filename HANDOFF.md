@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Check late Sichuan flights after older night jobs
+
+- [Independent histories](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53169236164) and [late takeoffs](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53168447110) deployed. Checked 119 changed keys against 12 published daily files and desktop SQLite. All 119 agreed on type and registration. Frozen coverage is 594/683 plus all 1,037 earlier confirmed keys. Browser checks used the desktop and the published page at a 390 px viewport.
+- By 00:56 BJT the prior-day airline follow-up had recovered 5/7 targeted CZ/TV departures and one separate leg of TV9990. Keep NAO–LXA (arrived Jan 2 at 00:13) on Jan 1 without copying the first leg's equipment.
+- Extend the same spare 00:15–02:00 BJT slots to airline_3u only after its existing night queue. Charge the existing 288/day budget, expire carryover at 06:00, use the operating flight number and keep real timestamps only. A public status check returned Jan 1 3U6136 LXA–XIY 21:22–23:47 A319 B-6445. It already had a radar type. Validate the automated receipt separately.
+- 802 pytest passed with the existing Starlette warning and 61 JavaScript tests passed. No runtime state or provider replies committed.
+
 ## 2027-01-02 — Reconcile two China Southern service dates against actual clocks
 
 - The public 00:52 snapshot shows the three still-recent departures on Jan 1, while the recovered TV9924 receipt now has a landing and no takeoff notice. [Night collector](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53168041545) recovered TV9924 CTU–LXA at 00:45. It belongs to Jan 1.

@@ -63,6 +63,50 @@ def test_day_restarts_share_limit_with_overnight_and_preserve_history(tmp_path, 
     assert dated == [(q, str(NOW.date() - timedelta(days=a))) for q, a in state["jobs"][:len(dated)]]
 
 
+def test_sichuan_late_departure_follows_old_stopovers_without_borrowing_their_slots(tmp_path, monkeypatch):
+    airports = {"CTU", "LXA"}
+    directory = tmp_path / "flights"
+    previous = dict(day=YESTERDAY, late=["CTULXA"], failed=[], pending=[], used=264,
+                    departures={"CTULXA": [["3U8695", YESTERDAY + "T21:10:00+08:00",
+                                             YESTERDAY + "T22:50:00+08:00"]]})
+    state = dict(day=YESTERDAY, today_watch=previous, cursor=210,
+                 overnight=dict(day=DAY, jobs=[["3U9999", 8]], cursor=0, requests=0))
+    events, calls = [], []
+
+    async def request(client, source, query, day):
+        calls.append((source, query, day))
+        if query != "3U8695":
+            return []
+        return [dict(FLYING, std="21:05", atd="21:10", deptFlightDate=day, actualDeptDate=day,
+                     flightStatus="到达", actualDestDate=DAY, ata="00:11")]
+
+    async def skip(*args):
+        pass
+
+    async def poll(hour, minute):
+        state.update(checked=0, received=0)
+        await feed.collect(None, SOURCE, state, NOW.replace(hour=hour, minute=minute),
+                           directory, None, airports, TAILS, events)
+
+    monkeypatch.setattr(feed, "request_status", request)
+    monkeypatch.setattr(feed, "plan", lambda *_: [[f"3U{i}", 2] for i in range(1000, 1288)])
+    monkeypatch.setattr(asyncio, "sleep", skip)
+    asyncio.run(poll(1, 0))
+    assert len(calls) == 1 and calls[0][1] == "3U9999" and not events
+    asyncio.run(poll(1, 10))
+    asyncio.run(poll(1, 20))
+    assert len(calls) == 2 and calls[-1] == (SOURCE, "3U8695", YESTERDAY)
+    assert state["cursor"] == 210 and state["overnight"]["requests"] == 2
+    assert [(ev["flight_date"], ev["arr_date_actual"], ev["registration"], ev["actual_aircraft"])
+            for ev in events] == [(YESTERDAY, DAY, "B-6410", "A319")]
+    asyncio.run(poll(2, 5))
+    live = state["today_watch"]
+    assert live["used"] == 2 + state["checked"] and "CTULXA" in live["follow"]
+    assert "previous_departures" in live
+    asyncio.run(poll(6, 0))
+    assert "previous_departures" not in live
+
+
 def test_airborne_then_landed_one_leg_no_estimates_in_history(tmp_path, monkeypatch):
     airports = {"CTU", "LXA"}
     directory = tmp_path / "flights"

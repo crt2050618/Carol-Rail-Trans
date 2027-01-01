@@ -139,7 +139,7 @@ def _reserved(follow):
 
 def closing_flight(source, now, directory, airports, previous, night):
     """Use a vacant night slot to ask about an observed, still-unresolved departure."""
-    if source not in ("airline_cz", "airline_tv") or not 15 <= now.hour * 60 + now.minute < 120:
+    if source not in PAIRS or not 15 <= now.hour * 60 + now.minute < 120:
         return None
     yesterday = str(now.date() - timedelta(days=1))
     if previous.get("day") != yesterday or not isinstance(previous.get("departures"), dict):
