@@ -139,11 +139,11 @@ def parse(page, number, today):
     return {day: item for day, item in found.items() if item}
 
 
-def _within(clock, actual):
+def _clock_error(clock, actual):
     if not isinstance(clock, str) or not CLOCK.fullmatch(clock):
-        return False
+        return 1440
     delta = int(clock[:2]) * 60 + int(clock[3:]) - actual.hour * 60 - actual.minute
-    return min(abs(delta), 1440 - abs(delta)) <= 1
+    return min(abs(delta), 1440 - abs(delta))
 
 
 def _region(leg):
@@ -152,7 +152,7 @@ def _region(leg):
     return pair <= west.WEST and bool(pair & near)
 
 
-def confirm(leg, item, allowed, now):
+def confirm(leg, item, allowed, now, *, reference_days=()):
     """Use only the page's explicit code. Fleet context may veto it."""
     if not item or not allowed:
         return None
@@ -163,24 +163,37 @@ def confirm(leg, item, allowed, now):
             or not re.fullmatch(r"(CZ|TV)[0-9]{3,4}", leg.number)
             or leg.registration or leg.model or (leg.origin, leg.destination) != (a, b)
             or not _region(leg) or not history.valid(leg.day, west.receipt(leg))
-            or leg.landed > now - timedelta(minutes=5)
-            or not _within(off, leg.departed) or not _within(on, leg.landed)):
+            or leg.landed > now - timedelta(minutes=5)):
         return None
+    evidence = {}
+    offsets = sorted((_clock_error(off, leg.departed), _clock_error(on, leg.landed)))
+    if offsets[1] > 1:
+        # One exact time plus one two-minute difference needs a second,
+        # independently identified date on this very table and sector.
+        dates = sorted(d for d in set(reference_days)
+                       if 0 < abs((date.fromisoformat(d) - leg.scheduled.date()).days) <= DAYS)
+        if offsets != [0, 2] or not dates:
+            return None
+        evidence = dict(equipment_departure=off, equipment_arrival=on, date_crosschecks=dates)
     return observed(
         leg.number, leg.day, a, b, model, "trip_history", now, status="landed",
         movement_source=leg.source, model_source="trip_history", equipment_code=code,
         equipment_provider="Trip.com / VariFlight", equipment_edition="www", evidence_url=HOME,
         dep_time_sched=leg.scheduled.strftime("%H:%M"),
         dep_time_actual=leg.departed.strftime("%H:%M"), arr_time_actual=leg.landed.strftime("%H:%M"),
-        dep_date_actual=str(leg.departed.date()), arr_date_actual=str(leg.landed.date()))
+        dep_date_actual=str(leg.departed.date()), arr_date_actual=str(leg.landed.date()), **evidence)
 
 
-def _tv_reference(row, leg):
+def _reference(row, leg):
     """Only a dated, identified aircraft can be a control. Never use our own output."""
-    if (row.get("source") not in {"airline_tv", "verified_history"}
-            or row.get("movement_source", "airline_tv") != "airline_tv"
+    if (row.get("flight_date") != leg.day or flight_identity(row.get("flight_no", "")) != leg.number
+            or row.get("source") not in {leg.source, "verified_history"}
+            or row.get("movement_source", row.get("source")) != leg.source
+            or row.get("model_source") == "trip_history"
+            or (row.get("source") == "verified_history"
+                and row.get("model_source") not in {"tar1090", "airframe_reference"})
             or row.get("status") != "landed"
-            or (leg.model and leg.model != row.get("actual_aircraft"))
+            or (leg.model and west.FULL_TYPES.get(leg.model, leg.model) != row.get("actual_aircraft"))
             or not re.fullmatch(r"B-[0-9][0-9A-Z]{3}", row.get("registration") or "")
             or not re.fullmatch(r"[0-9A-F]{6}", row.get("icao_hex") or "")):
         return False
@@ -221,9 +234,16 @@ def eligible(directory, days, now, airports, current, events):
     # consulting the surrounding fleet sample (whose public times omit seconds).
     root = directory.parent
     layouts = set()
+
+    def add_control(day, row, model):
+        key = day, row[0]
+        value = tuple(row[:6]), model
+        # Never let iteration order choose between different legs or models.
+        controls[key] = value if controls.get(key, value) == value else None
+
     for day, row, identity in cz_context._samples([root], days[0], days[-1]):
         if identity:
-            controls[day, row[0]] = row, identity[1]
+            add_control(day, row, identity[1])
         else:
             layouts.add(row[:6])
     queued = {(e["flight_date"], flight_identity(e["flight_no"])) for e in events}
@@ -237,9 +257,10 @@ def eligible(directory, days, now, airports, current, events):
         if not legs:
             continue
         counts = Counter(leg.number for leg in legs)
-        tv = {(leg.number, leg.origin): leg for leg in legs if leg.source == "airline_tv"}
-        for leg in tv.values():
-            tv_routes[leg.number].add((leg.origin, leg.destination))
+        by_origin = {(leg.number, leg.origin): leg for leg in legs}
+        for leg in legs:
+            if leg.source == "airline_tv":
+                tv_routes[leg.number].add((leg.origin, leg.destination))
         # Even an unassigned aircraft, a pending route or an ICAO alias
         # blocks a type-only addition for this number and day.
         rows = current if today else read_rows(path.read_bytes(), day)
@@ -247,12 +268,13 @@ def eligible(directory, days, now, airports, current, events):
         for r in rows:
             fn = flight_identity(r["flight_no"])
             known.add(fn)
-            leg = tv.get((fn, r.get("origin")))
-            if leg and _tv_reference(r, leg):
+            leg = by_origin.get((fn, r.get("origin")))
+            if leg and _reference(r, leg):
                 model = r.get("actual_aircraft")
-                tv_samples[model].add((leg.scheduled.date(), fn, r["registration"], r["icao_hex"]))
+                if leg.source == "airline_tv":
+                    tv_samples[model].add((leg.scheduled.date(), fn, r["registration"], r["icao_hex"]))
                 if counts[fn] == 1:
-                    controls[day, fn] = tuple(west.receipt(leg)[:6]), model
+                    add_control(day, west.receipt(leg), model)
         for leg in legs:
             fn = leg.number
             if (counts[fn] != 1 or fn in known or (day, fn) in queued or leg.model or not _region(leg)):
@@ -280,15 +302,31 @@ def eligible(directory, days, now, airports, current, events):
 
 def matches(number, facts, gaps, controls, now):
     """A contradiction with a known in-flight identity vetoes the whole lookup."""
+    references = defaultdict(set)
     for day, (a, b, code, off, on) in facts.items():
-        ref = controls.get((day, number))
-        if ref:
-            row, model = ref
-            if (row[1:3] == (a, b) and _within(off, datetime.fromisoformat(row[4]))
-                    and _within(on, datetime.fromisoformat(row[5])) and MODELS[number[:2]].get(code) != model):
+        if (day, number) not in controls:
+            continue
+        ref = controls[day, number]
+        if not ref:
+            return []
+        row, model = ref
+        if (row[0] != number or tuple(row[1:3]) != (a, b) or row[3][:10] != day):
+            continue
+        offsets = sorted((_clock_error(off, datetime.fromisoformat(row[4])),
+                          _clock_error(on, datetime.fromisoformat(row[5]))))
+        if offsets[1] <= 1 or offsets == [0, 2]:
+            if MODELS[number[:2]].get(code) != model:
                 return []
-    return [event for leg, sample in gaps.get(number, ())
-            if leg.number == number and (event := confirm(leg, facts.get(leg.day), sample, now))]
+            if offsets[1] <= 1:
+                references[a, b, code].add(day)
+    result = []
+    for leg, sample in gaps.get(number, ()):
+        item = facts.get(leg.day)
+        if item and leg.number == number:
+            event = confirm(leg, item, sample, now, reference_days=references[tuple(item[:3])])
+            if event:
+                result.append(event)
+    return result
 
 
 class Unavailable(ValueError):

@@ -123,6 +123,81 @@ def test_airline_clocks_and_control_are_both_required():
     assert not eq.matches(FN, {DAY: ITEM}, {FN: [(LEG, SAMPLE)]}, veto, NOW)
 
 
+def _earlier_flight(leg, days=1):
+    shift = timedelta(days=days)
+    return replace(leg, scheduled=leg.scheduled-shift, departed=leg.departed-shift, landed=leg.landed-shift)
+
+
+@pytest.mark.parametrize("off,on", [("22:58", "00:01"), ("23:00", "23:59"), ("23:00", "00:03")])
+def test_second_date_calibrates_one_exact_clock_and_keeps_the_official_times(tmp_path, off, on):
+    directory = seed(tmp_path)
+    earlier = _earlier_flight(LEG)
+    history.store(tmp_path / "movements", [(earlier.source, earlier.day, FN, [west.receipt(earlier)])], NOW)
+    reference = observed(FN, earlier.day, "URC", "YIN", "B38M", "verified_history", NOW, "B-1010", "782222",
+                         status="landed", movement_source="airline_cz", model_source="tar1090",
+                         dep_date_actual=earlier.day, dep_time_actual="23:00",
+                         arr_date_actual=DAY, arr_time_actual="00:01")
+    save_rows(directory / (earlier.day + ".json"), [reference])
+    gaps, refs = eq.eligible(directory, [earlier.day, DAY], NOW, AIRPORTS, [], [])
+    item = (*ITEM[:3], off, on)
+    assert not eq.matches(FN, {DAY: item}, gaps, refs, NOW)
+    event, = eq.matches(FN, {earlier.day: ITEM, DAY: item}, gaps, refs, NOW)
+    assert event["actual_aircraft"] == "B38M" and event["source"] == "trip_history"
+    assert not event["registration"] and not event["icao_hex"]
+    assert (event["dep_time_actual"], event["arr_time_actual"]) == ("23:00", "00:01")
+    assert event["arr_date_actual"] == str(NOW.date())
+    assert (event["equipment_departure"], event["equipment_arrival"]) == (off, on)
+    assert event["date_crosschecks"] == [earlier.day]
+    assert apply_evidence([event], [event]) == [event]
+
+
+@pytest.mark.parametrize("problem", ["wrong_code", "reversed", "no_exact_time", "over_two",
+                                     "second_loose", "mismatch", "missing_control", "same_day",
+                                     "expired", "different_number", "conflicting_control", "bad_clock"])
+def test_second_date_never_supplies_a_model_by_itself(problem):
+    earlier = _earlier_flight(LEG, 7 if problem == "expired" else 1)
+    row = tuple(west.receipt(earlier)[:6])
+    ctrl = {(earlier.day, FN): (row, "B38M")}
+    facts = {DAY: (*ITEM[:3], "23:02", "00:01"), earlier.day: ITEM}
+    if problem == "wrong_code":
+        facts[earlier.day] = ("URC", "YIN", "73H", *ITEM[3:])
+        ctrl[earlier.day, FN] = row, "B738"
+    elif problem == "reversed":
+        facts[earlier.day] = ("YIN", "URC", *ITEM[2:])
+    elif problem == "no_exact_time":
+        facts[DAY] = (*ITEM[:3], "23:02", "00:00")
+    elif problem == "over_two":
+        facts[DAY] = (*ITEM[:3], "23:03", "00:01")
+    elif problem == "second_loose":
+        facts[earlier.day] = facts[DAY]
+    elif problem == "mismatch":
+        facts[DAY] = ITEM
+        ctrl[earlier.day, FN] = row, "B738"
+    elif problem == "missing_control":
+        ctrl.clear()
+    elif problem == "same_day":
+        ctrl = {(DAY, FN): (west.receipt(LEG)[:6], "B38M")}
+    elif problem == "different_number":
+        ctrl[earlier.day, FN] = ("CZ6810", *row[1:]), "B38M"
+    elif problem == "conflicting_control":
+        ctrl[earlier.day, FN] = None
+    elif problem == "bad_clock":
+        facts[DAY] = (*ITEM[:3], "--", "00:01")
+    assert not eq.matches(FN, facts, {FN: [(LEG, SAMPLE)]}, ctrl, NOW)
+
+
+def test_evidence_from_other_operators_or_from_trip_cannot_calibrate():
+    reference = observed(FN, DAY, "URC", "YIN", "B38M", "verified_history", NOW, "B-1234", "780010",
+                         status="landed", movement_source="airline_cz", model_source="tar1090",
+                         dep_date_actual=DAY, dep_time_actual="23:00",
+                         arr_date_actual=str(LEG.landed.date()), arr_time_actual="00:01")
+    assert eq._reference(reference, LEG)
+    for change in ({"flight_date": "2026-12-30"}, {"flight_no": "CZ6810"}, {"registration": ""},
+                   {"source": "trip_history"}, {"model_source": "trip_history"},
+                   {"movement_source": "airline_tv"}, {"icao_hex": ""}, {"dep_time_actual": "23:01"}):
+        assert not eq._reference(dict(reference, **change), LEG)
+
+
 def test_fill_only_and_preserve_later_stronger_identification(tmp_path):
     directory = seed(tmp_path)
     gaps, refs = eq.eligible(directory, [DAY], NOW, AIRPORTS, [], [])
