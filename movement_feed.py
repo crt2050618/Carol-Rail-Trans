@@ -932,17 +932,11 @@ def _corrected_overlap(row, candidates):
 
 def _stopover_overlap(row, legs, receipts):
     """The airline establishes the route. The radar fix identifies only the aircraft."""
-    if len(receipts) != 2 or row.get("source") not in RADAR:
+    if row.get("source") not in RADAR:
         return None
     day, fn = row["flight_date"], row["flight_no"]
-    first, second = sorted(receipts, key=lambda r: r[4])
-    airports = {first[1], first[2], second[2]}
-    if (first[2] != second[1] or len(airports) != 3
-            or {row.get("origin"), row.get("destination")} & airports
-            or not any({r[1], r[2]} <= WEST for r in receipts)
-            or any(r[4][:10] != day or r[5][:10] != day for r in receipts)
-            or not timedelta(minutes=15) <= (datetime.fromisoformat(second[4])
-                                              - datetime.fromisoformat(first[5])) <= timedelta(hours=4)):
+    airports = western_feed.stopover_airports(receipts, day)
+    if not airports or {row.get("origin"), row.get("destination")} & airports:
         return None
     candidates, corrected = [], []
     for leg in legs:

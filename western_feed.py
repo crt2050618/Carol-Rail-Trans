@@ -802,6 +802,66 @@ def _outside_arrival(source, day, rows, saved, airports):
     return candidates
 
 
+def stopover_airports(receipts, day):
+    """Airports of exactly two consecutive, same-day legs including a western pair."""
+    if len(receipts) != 2:
+        return set()
+    first, second = sorted(receipts, key=lambda r: r[4])
+    airports = {first[1], first[2], second[2]}
+    if (first[0] != second[0] or first[2] != second[1] or len(airports) != 3
+            or not any({r[1], r[2]} <= WEST for r in receipts)
+            or any(r[4][:10] != day or r[5][:10] != day for r in receipts)
+            or not timedelta(minutes=15) <= (datetime.fromisoformat(second[4])
+                                              - datetime.fromisoformat(first[5])) <= timedelta(hours=4)):
+        return set()
+    return airports
+
+
+def _disjoint_leads(source, day, rows, saved, directory, airports, eligible):
+    """Only move an existing job. A previous itinerary cannot identify yesterday's flight."""
+    numbers = {fn for fn, age in eligible if age == 1 and fn.startswith(source[-2:].upper())}
+    numbers.difference_update(r[0] for r in saved)
+    signals = defaultdict(list)
+    for row in rows:
+        if row.get("flight_no") in numbers and row.get("flight_date") == day:
+            signals[row["flight_no"]].append(row)
+    pending = {}
+    for fn, items in signals.items():
+        if len(items) != 1:
+            continue
+        row = items[0]
+        pair = {row.get("origin"), row.get("destination")}
+        if (len(pair) != 2 or not pair <= airports or row.get("source") not in RADAR
+                or row.get("status") not in (None, "", "observed") or row.get("capture_method")
+                or row.get("prior_observations") or row.get("callsign") != flight_no_to_callsign(fn)
+                or not re.fullmatch(r"B-[0-9][0-9A-Z]{3}", row.get("registration") or "")
+                or not re.fullmatch(r"[A-F0-9]{6}", row.get("icao_hex") or "")):
+            continue
+        if any(str(at.astimezone(BJT).date()) == day for at, _ in radar_index(items).get(fn, ())):
+            pending[fn] = pair
+    suggested = set()
+    for offset in range(1, 8):
+        if not pending:
+            break
+        prior = str(datetime.fromisoformat(day).date() - timedelta(days=offset))
+        try:
+            _, entries = history.read_day(directory.parent / "movements", prior)
+        except (OSError, ValueError):
+            break
+        by_number = defaultdict(set)
+        for item in entries:
+            if item[0] in pending:
+                by_number[item[0]].add(item[:6])
+        # Use only the last day with a receipt. A conflicting or partial
+        # itinerary cannot be bypassed in favour of an older route.
+        for fn, receipts in by_number.items():
+            pair = pending.pop(fn)
+            route = stopover_airports(receipts, prior)
+            if route and route <= airports and pair.isdisjoint(route):
+                suggested.add(fn)
+    return suggested
+
+
 def prioritize_stopovers(source, state, now, directory, airports):
     """Reorder spare history slots once after the morning's overnight reviews."""
     watch = state["today_watch"]
@@ -832,15 +892,20 @@ def prioritize_stopovers(source, state, now, directory, airports):
             _, saved = history.read_day(directory.parent / "movements", day)
             rows = json.loads(path.read_bytes())
             leads = _outside_arrival(source, day, rows, saved, airports)
+            if age == 1:
+                for fn in _disjoint_leads(source, day, rows, saved, directory, airports, eligible):
+                    leads[fn] = -1
         except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
             continue
         # Rotate equal-priority leads. A busy airport must not always
         # displace the same high flight numbers. Reserve the last two
         # places for older sightings when yesterday is oversubscribed.
-        for rank in (0, 1):
+        for rank in (-1, 0, 1):
             group = sorted(fn for fn, r in leads.items() if r == rank and (fn, age) in eligible)
             offset = now.date().toordinal() % max(1, len(group))
             for i, fn in enumerate(group[offset:] + group[:offset]):
+                if rank == -1 and i >= 2:
+                    break  # Keep most slots for leads backed by same-day receipts.
                 tier = 2 if age == 1 and i >= max(1, budget - 2) else age - 1
                 ranked.append((rank, tier, i, fn, age))
     selected = [[fn, age] for _, _, _, fn, age in sorted(ranked)[:budget]]

@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Recheck inconsistent western stopover labels within the existing airline queue
+
+- [17dcf547 ran successfully](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53208158856). In 597feec8, CZ6894 URC–HTN (Dec 25) kept the carrier B738 and clocks, gained B-1236 with separate [aircraft evidence](https://asemanjoo.ir/en/flight/1126103579) and retained the complete original. CZ6920 Jan 1 at URC confirmed B-229G on two independent legs (separate radar fix and [onward interval](https://asemanjoo.ir/en/flight/1127594277)). The open mobile layout and local desktop automatically refreshed the URC–AKU segment to 737 MAX 8, preserving 23:34–00:39 (+1).
+- At 06:58 BJT both clients matched 637/683 including 508 with confirmed registrations, 1,037/1,037 controls and 6,342 western sectors dated Dec 20–31. Of 2,294 comparable arrivals, 2,165 now have an aircraft type. The 44 recent record tests and another 13 dated overnight/connecting cases passed on both.
+- Only advance existing by-number jobs. If a visible radar pair shares neither airport with any segment of the last confirmed two-leg western itinerary in seven days, give it up to two of the existing morning review slots. Exclude weak observations, prior attempts, pending labels and days already having an airline receipt. Preserve the daily budget, active retries, watchlist and full queue. No flight is inferred or changed by the heuristic. Label correction still needs the affected day's new receipts plus matching aircraft, callsign and in-flight times.
+- Simulation from the actual 06:45 queue with six more polls brought Jan 1 TV6050 and TV6049 forward from indexes 54/53 to 36/38. CZ6972 remained at index 44. This is queue order only. Check the real replies after 08:00. Full suite passed (918 pytest, 62 Node).
+
 ## 2027-01-02 — Keep China Southern's model and add an independently confirmed registration
 
 - [152d98d6 reached production](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53198695306). By 8e3a9ec3, ten automated calls had filled 21 aircraft types and four more registrations. Every matched result had a corresponding snapshot change. TV9844 (LXA–CKG, Dec 23) refreshed to B-6481 on the open 390 px public page at 05:50 and on the 1366 px local page at 05:57, keeping 21:54 and 00:03 (+1) on Dec 23.

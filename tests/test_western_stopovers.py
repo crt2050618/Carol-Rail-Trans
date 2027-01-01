@@ -150,6 +150,70 @@ def stopover():
     return raw, event, {arrival(), second}
 
 
+def prior_route(tmp_path, day, numbers, *, partial=False):
+    _, _, legs = stopover()
+    records = set()
+    for fn in numbers:
+        for row in legs:
+            if not partial or row[1] == "KHG":
+                records.add((fn, *(s.replace(DAY, day) for s in row[1:])))
+    history.write_day(tmp_path / "movements", day, set(), records)
+
+
+def test_disjoint_yesterday_labels_get_at_most_two_existing_slots_and_no_new_evidence(tmp_path):
+    numbers = [f"CZ{6100+i}" for i in range(6)]
+    path, state = setup_queue(tmp_path, numbers)
+    history.write_day(tmp_path / "movements", DAY, set(), set())
+    prior_route(tmp_path, "2026-12-29", numbers)
+    rows = [radar(fn, origin="CAN", destination="HPG") for fn in numbers]
+    target = path / (DAY+".json")
+    save_rows(target, rows)
+    before = target.read_bytes()
+    jobs = list(state["jobs"])
+    state.update(attempts=1)
+    feed.prioritize_stopovers(CZ, state, NOW, path, AIRPORTS | {"CAN", "HPG"})
+    selected = state["today_watch"]["stopover_review"]["selected"]
+    assert len(selected) == 2 and all(fn in numbers and age == 1 for fn, age in selected)
+    assert state["jobs"][:25] == jobs[:25] and state["jobs"][25:29:2] == selected
+    assert state["today_watch"]["pending"] == [[900, "KHGURC"]]
+    assert sorted(state["jobs"]) == sorted(jobs) and state["today_watch"]["used"] == 28
+    assert target.read_bytes() == before
+    assert history.read_day(tmp_path / "movements", DAY) == (set(), set())
+    assert movement_feed.isolate_stale_routes(rows, ()) == rows
+
+
+@pytest.mark.parametrize("changes", [
+    {"callsign": "CSN9999"}, {"status": PENDING}, {"source": "manual_import"},
+    {"registration": ""}, {"icao_hex": ""}, {"flight_date": "2026-12-30"},
+    {"captured_at": "2026-12-30T03:12+08:00"}, {"captured_at": DAY+"T12:37"},
+    {"origin": "KHG"}, {"destination": "SIN"}, {"capture_method": "archive_segment"},
+    {"prior_observations": [{"source": "adsb_fi"}]},
+])
+def test_disjoint_lead_rejects_weak_non_domestic_or_adjacent_fixes(tmp_path, changes):
+    directory, _ = setup_queue(tmp_path)
+    prior_route(tmp_path, "2026-12-29", ["CZ6683"])
+    raw = dict(stopover()[0], **changes)
+    raw.pop("radar_times", None)
+    assert not feed._disjoint_leads(CZ, DAY, [raw], [], directory, AIRPORTS | {"CAN", "HPG"}, {("CZ6683", 1)})
+
+
+def test_disjoint_lead_requires_an_unanswered_slot_and_the_latest_actual_itinerary(tmp_path):
+    folder, _ = setup_queue(tmp_path)
+    prior_route(tmp_path, "2026-12-28", ["CZ6683"])
+    raw = stopover()[0]
+
+    def find(saved=(), rows=(raw,), age=1, source=CZ):
+        return feed._disjoint_leads(source, DAY, rows, saved, folder, AIRPORTS | {"CAN", "HPG"}, {("CZ6683", age)})
+
+    assert find() == {"CZ6683"}
+    assert not find(saved=[arrival()]) and not find(rows=[raw, raw])
+    assert not find(age=2) and not find(source="airline_tv")
+    prior_route(tmp_path, "2026-12-29", ["CZ6683"], partial=True)
+    assert not find()
+    (folder.parent / "movements" / "2026-12-30.json").write_text("{", encoding="utf-8")
+    assert not find()
+
+
 def test_exact_fix_and_two_airline_legs_can_correct_disjoint_stale_route_losslessly(tmp_path):
     raw, event, receipts = stopover()
     assert event["registration_source"] == "adsb_fi" and event["radar_captured_at"][11:16] == "13:42"
