@@ -7,6 +7,7 @@ A second time covers busy routes. '+' reserves a next-day check for late legs.
 """
 from collections import defaultdict
 from datetime import datetime, timedelta
+import re
 from statistics import median
 
 from backend import movement_history as history
@@ -131,6 +132,77 @@ def _checkpoints(recent, pending, budget, *, long_gaps=False):
     return sorted(added)
 
 
+def _reserved(follow):
+    # Ten core jobs, late pairs, gap review, discovery and delay retries.
+    return 10 + len(follow) + 16 + 8 + 8
+
+
+def closing_flight(source, now, directory, airports, previous, night):
+    """Use a vacant night slot to ask about an observed, still-unresolved departure."""
+    if source not in ("airline_cz", "airline_tv") or not 15 <= now.hour * 60 + now.minute < 120:
+        return None
+    yesterday = str(now.date() - timedelta(days=1))
+    if previous.get("day") != yesterday or not previous.get("departures"):
+        return None
+    jobs = night.get("jobs", [])
+    if night.get("cursor", 0) != len(jobs):
+        return None  # Finish older stopovers and their retries first.
+    asked = {q for q, age in jobs if age == 1}
+    if len(asked) >= 4:
+        return None
+    follow = set(previous.get("late", ())) | set(previous.get("failed", ()))
+    follow.update(pair for _, pair in previous.get("pending", ()))
+    windows = dict((pair, slots) for pair, slots, _ in _windows(source, airports))
+    # Retain the full daytime plan, including optional earlier visits. Reserve
+    # both attempts for this number. Count them against the same daily cap.
+    optional = 8 + 4 + AIRBORNE_RETRIES + EVENING_RETRIES + 6
+    needed = sum(map(len, windows.values())) + _reserved(follow) + optional
+    if night.get("requests", len(jobs)) + 2 + needed > capacity(source):
+        return None
+    try:
+        _, saved = history.read_day(directory.parent / "movements", yesterday)
+    except (ValueError, OSError):
+        return None
+    completed = {r[:2] for r in saved}
+    candidates = {}
+    for pair in sorted(follow & windows.keys()):
+        for item in previous["departures"].get(pair, ()):
+            try:
+                fn, off, seen = item
+                if (not re.fullmatch(source[-2:].upper() + r"[0-9]{3,4}", fn)
+                        or fn in asked or (fn, pair[:3]) in completed):
+                    continue
+                off, seen = (datetime.fromisoformat(t) for t in (off, seen))
+                if (off.tzinfo != history.BJT or seen.tzinfo != history.BJT
+                        or str(off.date()) != yesterday or off.date() != seen.date()
+                        or not off <= seen < off + timedelta(hours=6)):
+                    continue
+                candidates[fn, pair[:3], pair[3:]] = off
+            except (TypeError, ValueError, OverflowError):
+                continue
+    if not candidates:
+        return None
+    # Historical durations only decide when to ask. A new dated airline
+    # response must still prove each landing through the regular parser.
+    durations = defaultdict(list)
+    for age in range(2, 9):
+        try:
+            _, rows = history.read_day(directory.parent / "movements", str(now.date() - timedelta(days=age)))
+        except (ValueError, OSError):
+            continue
+        for fn, a, b, _, dep, arr in history.unambiguous(rows):
+            if (fn, a, b) in candidates:
+                elapsed = datetime.fromisoformat(arr) - datetime.fromisoformat(dep)
+                durations[fn, a, b].append(elapsed.total_seconds() / 60)
+    ready = []
+    for key, off in candidates.items():
+        minutes = median(durations[key]) if durations[key] else 210
+        due_at = off + timedelta(minutes=minutes + 15)
+        if due_at <= now:
+            ready.append((due_at, key[0]))
+    return min(ready)[1] if ready else None
+
+
 def start(source, today, directory, airports, previous, used):
     recent = _recent(source, today, directory)
     pending, late = [], []
@@ -154,7 +226,7 @@ def start(source, today, directory, airports, previous, used):
                                       + [p for _, p in previous["pending"]]))
     # Keep the first ten history jobs, overnight work, sixteen gap queries,
     # eight regular searches and all eight delay retries ahead of extra polls.
-    reserved = 10 + len(result.get("follow", ())) + 16 + 8 + 8
+    reserved = _reserved(result.get("follow", ()))
     budget = capacity(source) - used - len(pending) - reserved
     if budget > 0:
         extra = _checkpoints(recent, pending, min(8, budget))

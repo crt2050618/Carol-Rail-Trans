@@ -1080,6 +1080,14 @@ async def collect(client, source, state, now, directory, index, airports, tails,
     if night.get("day") != str(today):
         night = {}
     early = now.hour < 2
+    if early:
+        number = western_watch.closing_flight(
+            source, now, directory, airports, state.get("today_watch") or {}, night)
+        if number:
+            # Copy the queue: the preceding status can still own its list.
+            night = dict(night, day=str(today), cursor=night.get("cursor", 0),
+                         attempts=0, jobs=[*night.get("jobs", []), [number, 1]])
+            state["overnight"] = night
     if early and not night.get("jobs"):
         return
     state.update(awaiting=0, matched=0)

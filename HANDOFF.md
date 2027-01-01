@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Check actual late departures during unused night slots
+
+- [d06ac6b8 deployment](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53162735356) published at 00:05 BJT. Verified 112/112 targeted changes across PC and Pages plus all six latest flights in desktop Chrome and a mobile viewport. At 00:02, the first Jan 2 snapshot also recovered Dec 31 CZ6870 with the hourly equipment check. Seven Jan 1 actual departures were still missing final airline receipts.
+- Before 02:00 the scheduled CZ and TV boards previously checked older stopovers or sat idle. Starting at 00:15 BJT, an unused slot can now check one of yesterday's still-unresolved operating numbers on a direction due for morning follow-up. Older jobs and their retries go first. Up to four numbers per carrier, at most one per sweep, reserving a retry and protecting the 144-request daily cap. Recent durations schedule lookups only. No fact is written without a dated airline response. An empty answer cannot establish a landing or cancellation. Replay with Jan 1 receipts selected four CZ and three TV numbers and left the morning follow-ups, mandatory timings and optional checks unchanged. Python 799 passed (one existing warning), JS 60 passed.
+- [CZ5558](https://www.flightradar24.com/data/flights/cz5558) AKU–URC on Dec 28 directly confirms B-5760 B738. The later URC–WUH leg remains separate. The 683 cohort reaches 594 types (315 CZ, 279 TV) and 460 registrations. Outside it, both [TV9965](https://www.flightradar24.com/data/flights/tv9965) sectors on Dec 31 gained explicit identities. Also added registrations for CZ6862, CZ6973 and CZ6810. Staged replay added three and enriched three, keeping all 892,947 IDs and 66,729 history IDs. Zero changes on repeat. Verified six in rebuilt Pages.
+
 ## 2027-01-02 — Verify the extra archive and separate missing types from missing tails
 
 - [Pages and collector](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53160881265) succeeded for 6ea9539e. Desktop and published data matched all 106 targeted changes, the four latest in Chrome desktop and a 390 px public mobile viewport. The original cohort is 593/683, the larger baseline is 1,630/1,720 with all 1,037 previously identified legs retained. 39 CZ and 51 TV sectors remained unidentified.
