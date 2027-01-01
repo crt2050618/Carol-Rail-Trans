@@ -18,7 +18,7 @@ import httpx
 import archive_regional
 from archive_terminal import TerminalIndex
 import western_feed
-from archive_schedule import VERSION, next_day, record_report, select_day
+from archive_schedule import VERSION, alternatives, next_day, publish_report, select_day, verified_ahead
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, extract_airline_iata, flight_identity,
                                   flight_no_to_callsign, get_airline_info, matching_airframe, normalize_aircraft_code,
                                   normalize_flight_no, normalize_registration)
@@ -269,7 +269,7 @@ class InvalidArchivePart(ValueError):
 
 def archive_parts(page, tag):
     """Pair each filename with the checksum in its own GitHub release row."""
-    pattern = re.compile(re.escape(tag) + r'\.tar\.a[a-z](?=")')
+    pattern = re.compile(re.escape(tag) + r'\.tar(?:\.a[a-z])?(?=")')
     expected = set(pattern.findall(page))
     parts = {}
     for block in re.findall(r"<li\b[^>]*>(.*?)</li>", page, re.S | re.I):
@@ -280,7 +280,9 @@ def archive_parts(page, tag):
         if len(names) != 1 or len(checksums) != 1 or names & parts.keys():
             raise InvalidArchivePart("Ambiguous archive manifest")
         parts[names.pop()] = checksums.pop()
-    if not expected or sorted(parts) != [f"{tag}.tar.a{chr(97 + i)}" for i in range(len(expected))]:
+    required = [tag + ".tar"] if expected == {tag + ".tar"} else [
+        f"{tag}.tar.a{chr(97 + i)}" for i in range(len(expected))]
+    if not expected or sorted(parts) != required:
         raise InvalidArchivePart("Missing archive parts or digests")
     return sorted(parts.items())
 
@@ -328,24 +330,82 @@ def download_part(client, url, expected, stream):
     _retry(receive)
 
 
-def daily(client, day, lookup, airports, aircraft=None):
-    path = CACHE / f"v{VERSION}-legs-{day}.json"
+def _release(client, day):
+    """The tag follows the UTC data day, the repository its closing date."""
+    def manifest(root, tag):
+        response = client.get(f"{root}/expanded_assets/{tag}")
+        response.raise_for_status()
+        return archive_parts(response.text, tag)
+
+    # Both the 2024 and 2025 Dec 31 releases were published in the next
+    # year's repo. Allow the original year only for the exact same UTC tag.
+    closing = (day + timedelta(days=1)).year
+    production = f"v{day:%Y.%m.%d}-planes-readsb-prod-0"
+    for year in dict.fromkeys((closing, day.year)):
+        root = f"https://github.com/adsblol/globe_history_{year}/releases"
+        try:
+            return root, production, _retry(lambda: manifest(root, production))
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            missing = exc
+
+    # Only use the publisher's alternate if the production tag is missing
+    # and the exact set of parts is recommended. Never follow supplied URLs.
+    root = f"https://github.com/adsblol/globe_history_{closing}/releases"
+    fallback = f"v{day:%Y.%m.%d}-planes-readsb-staging-0"
+    prefix = f"{root}/download/{fallback}/"
+    index = client.get(f"https://raw.githubusercontent.com/adsblol/globe_history_{closing}/main/PREFERRED_RELEASES.txt")
+    if index.status_code == 404:
+        raise missing
+    index.raise_for_status()
+    lines = [line.split(",") for line in index.text.splitlines() if line.startswith(prefix)]
+    if len(lines) != 1:
+        raise missing
+    parts = _retry(lambda: manifest(root, fallback))
+    if sorted(lines[0]) != [prefix + name for name, _ in parts]:
+        raise InvalidArchivePart("Preferred release does not match the manifest")
+    return root, fallback, parts
+
+
+def _cache_path(day):
+    return CACHE / f"v{VERSION}-legs-{day}.json"
+
+
+def ready_pair(client, first, now, ready, review):
+    """Check both UTC days before downloading gigabytes or touching the cache."""
+    releases = {}
+    choices = [first] if review else [first, *alternatives(now, first, ready)]
+    for day in choices:
+        for utc in (day, day - timedelta(days=1)):
+            if _cache_path(utc).is_file():
+                continue
+            if utc not in releases:
+                try:
+                    releases[utc] = _release(client, utc)
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 404:
+                        raise
+                    releases[utc] = None
+                    level = "notice" if utc == now.date() - timedelta(days=1) else "warning"
+                    print(f"::{level}::{utc} UTC archive unavailable. Keeping date queued for retry.")
+            if releases[utc] is None:
+                break
+        else:
+            return day, releases
+    return None, releases
+
+
+def daily(client, day, lookup, airports, aircraft=None, *, release=None):
+    path = _cache_path(day)
     if path.exists():
         return json.loads(path.read_bytes())
-    tag = f"v{day:%Y.%m.%d}-planes-readsb-prod-0"
-    root = f"https://github.com/adsblol/globe_history_{day.year}/releases"
-
-    def manifest():
-        res = client.get(f"{root}/expanded_assets/{tag}")
-        if res.status_code == 404 and day == datetime.now(BJT).date() - timedelta(days=1):
-            # The UTC day closes at 08:00 Beijing time. Publication can take hours.
+    try:
+        root, tag, parts = release or _release(client, day)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404 and day == datetime.now(BJT).date() - timedelta(days=1):
             return None
-        res.raise_for_status()
-        return archive_parts(res.text, tag)
-
-    parts = _retry(manifest)
-    if parts is None:
-        return None
+        raise
     with tempfile.TemporaryFile() as stream:
         for name, checksum in parts:
             print("Downloading", name, flush=True)
@@ -487,6 +547,12 @@ def main():
     day, review = select_day(now, previous, ROOT / "flights")
     if not day:
         return
+    ready = verified_ahead(previous, today, ROOT / "flights")
+    first = day
+    with httpx.Client(follow_redirects=True, timeout=30) as client:
+        day, releases = ready_pair(client, first, now, ready, review)
+    if not day:
+        return
     label = day.isoformat()
     print("Review" if review else "Daily", label, flush=True)
     keep = {str(day), str(day - timedelta(days=1)), previous.get("day")}
@@ -500,14 +566,15 @@ def main():
     tar = Tar1090AircraftIndex()
     if not asyncio.run(tar.load(timeout=60)):
         print("::warning::Aircraft registry unavailable. Retaining the original mainland archive pass.")
-        if review:
+        if review or first != day:
             raise RuntimeError("Registry required for replay")
     with httpx.Client(follow_redirects=True, timeout=90) as client:
-        candidates = daily(client, day, index.lookup, airports, tar.aircraft)
-        if candidates is None:
-            print(f"::notice::{day} UTC archive has not been published. Keeping coverage unchanged for retry.")
-            return
-        candidates += daily(client, day - timedelta(days=1), index.lookup, airports, tar.aircraft)
+        candidates = []
+        for utc in (day, day - timedelta(days=1)):
+            rows = daily(client, utc, index.lookup, airports, tar.aircraft, release=releases.get(utc))
+            if rows is None:
+                return
+            candidates.extend(rows)
         ref = set()
         if not review or label == previous.get("day"):
             try:
@@ -524,6 +591,8 @@ def main():
     if review and not before:
         raise ValueError("Missing snapshot during archive review")
     after = recover(path.parent, day, before, candidates, index, airports, tar.aircraft, now, review)
+    if first != day:
+        check_replay(before, after, label)
     baseline = deduplicate(before, label)
     stats = report(label, baseline, after, airports, ref)
     stats["leg_version"] = VERSION if tar.aircraft else 3
@@ -535,8 +604,10 @@ def main():
         stats[method] = sum(r.get("capture_method") == method for r in after)
     stats["traced_segments"] = sum(r.get("source") == "adsb_trace" for r in after)
     stats["added"] = len(after) - len(before)
+    ready = verified_ahead(previous, today, path.parent)
+    coverage = publish_report(previous, stats, review, today, ready)
     save_rows(path, after)
-    write_snapshot(dest, json.dumps(record_report(previous, stats, review, today), indent=2) + "\n")
+    write_snapshot(dest, json.dumps(coverage, indent=2) + "\n")
     print(stats)
 
 

@@ -1,6 +1,6 @@
 """Fail closed on damaged release parts without redownloading successful ones."""
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, timedelta
 import hashlib
 from io import BytesIO
 
@@ -8,18 +8,162 @@ import httpx
 import pytest
 
 import archive_collect as ac
+import archive_schedule as plan
 
 
 DAY = date(2026, 12, 20)
 TAG = "v2026.12.20-planes-readsb-prod-0"
 FIRST = b"verified part 1".ljust(512, b" ")
 LAST = b"verified part 2".ljust(512, b" ") + bytes(1024)
+DEC31 = date(2026, 12, 31)
+NEW_TAG = "v2026.12.31-planes-readsb-prod-0"
 
 
 def manifest(suffix, data):
     digest = hashlib.sha256(data).hexdigest()
     return (f'<li><a href="/download/{TAG}.tar.{suffix}">part</a>\n'
             f'<span>sha256:{digest}</span><b data-copy="sha256:{digest}"></b></li>')
+
+
+def complete_manifest(tag):
+    return (manifest("ab", LAST) + manifest("aa", FIRST)).replace(TAG, tag)
+
+
+@pytest.mark.parametrize("year", [2026, 2027])
+def test_dec31_uses_closing_year_and_same_tag_for_all_parts(tmp_path, monkeypatch, year):
+    calls = []
+    monkeypatch.setattr(ac, "CACHE", tmp_path)
+
+    def serve(req):
+        calls.append(req.url.path)
+        if f"/globe_history_{year}/" not in req.url.path:
+            return httpx.Response(404)
+        if "/expanded_assets/" in req.url.path:
+            return httpx.Response(200, text=complete_manifest(NEW_TAG))
+        return httpx.Response(200, content=FIRST if req.url.path.endswith(".aa") else LAST)
+
+    def verify(stream, *_):
+        assert stream.read() == FIRST + LAST
+        return [{"registration": "B-0000"}]
+
+    monkeypatch.setattr(ac, "read_archive", verify)
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        assert ac.daily(client, DEC31, None, set()) == [{"registration": "B-0000"}]
+    assert "/globe_history_2027/" in calls[0]
+    assert all(NEW_TAG in path for path in calls)
+    assert len(calls) == (3 if year == 2027 else 4)
+    assert all(f"/globe_history_{year}/" in path for path in calls[-2:])
+
+
+def test_one_file_release_requires_digest_and_cannot_mix_with_split_files():
+    whole = manifest("aa", LAST).replace(".tar.aa", ".tar")
+    assert ac.archive_parts(whole, TAG) == [(TAG + ".tar", hashlib.sha256(LAST).hexdigest())]
+    for invalid in (whole + manifest("aa", FIRST), whole.replace("sha256:", "unverified:")):
+        with pytest.raises(ac.InvalidArchivePart):
+            ac.archive_parts(invalid, TAG)
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_throttled_manifest_never_switches_repo_or_feed(status):
+    urls = []
+
+    def serve(req):
+        urls.append(req.url)
+        return httpx.Response(status)
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client, pytest.raises(httpx.HTTPStatusError):
+        ac._release(client, DEC31)
+    assert len(urls) == 1
+
+
+def test_only_exact_official_preferred_files_can_replace_missing_production():
+    tag = NEW_TAG.replace("prod", "staging")
+    base = f"https://github.com/adsblol/globe_history_2027/releases/download/{tag}/{tag}.tar."
+    parts = [base + "aa", base + "ab"]
+    line = ",".join(parts)
+    calls = []
+
+    def serve(req):
+        calls.append(req.url)
+        assert req.url.host in ("github.com", "raw.githubusercontent.com")
+        if req.url.path.endswith("PREFERRED_RELEASES.txt"):
+            return httpx.Response(200, text=line)
+        if req.url.path.endswith("/" + tag):
+            return httpx.Response(200, text=complete_manifest(tag))
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        root, chosen, files = ac._release(client, DEC31)
+        assert chosen == tag
+        assert [f"{root}/download/{chosen}/{name}" for name, _ in files] == parts
+        for line in (parts[0], parts[0] + ",https://example.invalid/other"):
+            with pytest.raises(ac.InvalidArchivePart):
+                ac._release(client, DEC31)
+        for line in (line.replace("staging", "mlatonly"), parts[0].replace("2027", "2026"), ""):
+            with pytest.raises(httpx.HTTPStatusError):
+                ac._release(client, DEC31)
+    assert not any("/download/" in url.path for url in calls)
+
+
+def test_preflight_checks_both_days_once_and_defers_without_touching_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(ac, "CACHE", tmp_path)
+    now = datetime(2027, 1, 2, 18, 5, tzinfo=ac.BJT)
+    calls = []
+    jan1 = DEC31 + timedelta(days=1)
+
+    def serve(req):
+        calls.append(req.url.path)
+        assert "/download/" not in req.url.path
+        if req.url.path.endswith("v2027.01.01-planes-readsb-prod-0"):
+            return httpx.Response(200, text=complete_manifest(req.url.path.split("/")[-1]))
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        day, releases = ac.ready_pair(client, DEC31, now, {}, False)
+        assert day is None and releases[DEC31] is None and releases[jan1]
+        assert sum(path.endswith(NEW_TAG) for path in calls) == 2  # once per possible year
+        assert not list(tmp_path.iterdir())
+        ac._cache_path(DEC31).write_bytes(b"[]")
+        day, _ = ac.ready_pair(client, jan1, now, {}, False)
+        assert day == jan1
+
+
+def test_hole_does_not_block_later_pair_or_advance_contiguous_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(ac, "CACHE", tmp_path)
+    now = datetime(2027, 1, 3, 14, 5, tzinfo=ac.BJT)
+    jan1, jan2 = (DEC31 + timedelta(days=i) for i in (1, 2))
+    previous = dict(day="2026-12-30", added=45, leg_version=plan.VERSION)
+
+    def stats(d):
+        return dict(day=str(d), leg_version=plan.VERSION, added=d.day, net_legs={"western": d.day})
+
+    def serve(req):
+        assert "/download/" not in req.url.path
+        tag = req.url.path.split("/")[-1]
+        if tag in (NEW_TAG, "PREFERRED_RELEASES.txt"):
+            return httpx.Response(404)
+        return httpx.Response(200, text=complete_manifest(tag))
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        day, releases = ac.ready_pair(client, DEC31, now, {}, False)
+        assert day == jan2 and releases[jan1] and releases[jan2]
+        assert ac.ready_pair(client, DEC31, now, {}, True)[0] is None
+        assert ac.ready_pair(client, DEC31, now.replace(hour=6), {}, False)[0] is None
+        with pytest.raises(ValueError):
+            plan.publish_report(previous, dict(stats(day), leg_version=3), False, now.date(), {})
+        ahead = plan.publish_report(previous, stats(day), False, now.date(), {})
+        assert previous == {k: ahead[k] for k in previous} and "verified_ahead" not in previous
+        assert not plan.verified_ahead(ahead, now.date(), tmp_path)
+        (tmp_path / f"{jan2}.json").write_bytes(b"[{}]")
+        ready = plan.verified_ahead(ahead, now.date(), tmp_path)
+        assert ready == {str(jan2): stats(jan2)}
+        assert ac.ready_pair(client, DEC31, now, ready, False)[0] is None
+    one = plan.publish_report(ahead, stats(DEC31), False, now.date(), ready)
+    assert one["day"] == str(DEC31) and one["verified_ahead"] == ready
+    both = plan.publish_report(one, stats(jan1), False, now.date(), ready)
+    assert both["day"] == str(jan2) and "verified_ahead" not in both
+    assert {d: v["western"] for d, v in both["reviews"].items()} == {
+        str(DEC31): 31, str(jan1): 1, str(jan2): 2}
 
 
 def test_digests_bound_to_each_filename_and_missing_part_rejected():

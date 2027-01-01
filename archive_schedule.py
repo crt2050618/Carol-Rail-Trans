@@ -56,6 +56,59 @@ def next_day(today, last):
     return start if start <= yesterday else None
 
 
+def verified_ahead(coverage, today, directory):
+    """Completed daily imports waiting for an earlier UTC release to appear."""
+    floor = max(str(today - timedelta(days=29)), coverage.get("day", ""))
+    ready = {}
+    for label, stats in coverage.get("verified_ahead", {}).items():
+        snapshot = directory / (label + ".json")
+        if (floor < label < str(today) and str(date.fromisoformat(label)) == label
+                and stats.get("day") == label and stats.get("leg_version") == VERSION
+                and snapshot.is_file() and snapshot.stat().st_size > 2):
+            ready[label] = stats
+    return ready
+
+
+def alternatives(now, first, ready):
+    """At most two other days per job, only after a missing release.
+
+    A missing UTC day affects two consecutive Beijing dates. Check the
+    most recent service day and an older outstanding one without launching
+    more jobs or downloading more than one complete pair.
+    """
+    latest = now.date() - timedelta(days=1 if now.hour >= 12 else 2)
+    days = (first + timedelta(days=i) for i in range(1, (latest - first).days + 1))
+    remaining = [d for d in days if str(d) not in ready]
+    if remaining:
+        yield remaining.pop()
+    if remaining:
+        yield remaining[(now.hour // 2 + now.date().toordinal()) % len(remaining)]
+
+
+def publish_report(previous, stats, review, today, ready):
+    """Keep the public watermark contiguous, even when recovery is out of order."""
+    base = {k: v for k, v in previous.items() if k != "verified_ahead"}
+    pending = dict(ready)
+    first = next_day(today, base.get("day"))
+    if not review and first and stats["day"] > str(first):
+        if stats["leg_version"] != VERSION:
+            raise ValueError("A complete registry is required for out-of-order recovery")
+        pending[stats["day"]] = stats
+        result = base
+    else:
+        result = record_report(base, stats, review, today)
+        # Never jump a second hole. Retain reports in the usual review
+        # history when the missing date and its successors are contiguous.
+        while not review:
+            following = str(date.fromisoformat(result["day"]) + timedelta(days=1))
+            if following not in pending:
+                break
+            result = record_report(result, pending.pop(following), False, today)
+    if pending:
+        result["verified_ahead"] = pending
+    return result
+
+
 def record_report(previous, stats, review, today):
     """Advance the normal watermark only for a successful daily run."""
     label = stats["day"]
