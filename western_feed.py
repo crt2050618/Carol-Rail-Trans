@@ -688,6 +688,103 @@ def _unconfirmed(numbers, directory, day, index):
     return remaining
 
 
+def _outside_arrival(source, day, rows, saved, airports):
+    """Find by-number leads when the route index misses an entire stopover.
+
+    The fix may be on either side of the confirmed western segment. Only
+    another dated airline reply can establish its route and actual times.
+    """
+    carrier = source[-2:].upper()
+    region = XINJIANG if carrier == "CZ" else PLATEAU
+    grouped = defaultdict(set)
+    for item in saved:
+        if item[0].startswith(carrier):
+            grouped[item[0]].add(item[:6])
+    windows = {}
+    for fn, group in grouped.items():
+        if len(group) != 1:
+            continue  # multiple segments or contradictory clocks
+        _, a, b, _, dep, arr = next(iter(group))
+        if {a, b} <= WEST and {a, b} <= airports and region.intersection((a, b)):
+            windows[fn] = datetime.fromisoformat(dep), datetime.fromisoformat(arr)
+    candidates = {}
+    subset = [r for r in rows if r.get("flight_no") in windows and r.get("flight_date") == day]
+    for fn, fixes in radar_index(subset).items():
+        if fn not in windows:
+            continue
+        dep, arr = windows[fn]
+        for at, row in fixes:
+            if (row.get("source") not in RADAR or row.get("callsign") != flight_no_to_callsign(fn)
+                    or at.astimezone(BJT).date().isoformat() != day
+                    or not re.fullmatch(r"B-[0-9][0-9A-Z]{3}", row.get("registration") or "")
+                    or not re.fullmatch(r"[A-F0-9]{6}", row.get("icao_hex") or "")):
+                continue
+            # Never use an overnight observation or a small clock difference
+            # as evidence of a second domestic leg.
+            gap = max(dep - at, at - arr)
+            if not timedelta(minutes=25) <= gap <= timedelta(hours=9):
+                continue
+            pair = {row.get("origin"), row.get("destination")} - {None, ""}
+            if not pair <= airports:
+                continue
+            # Review a potentially wrong published route before a blank one.
+            rank = int(row.get("status") == PENDING or len(pair) != 2)
+            candidates[fn] = min(rank, candidates.get(fn, rank))
+    return candidates
+
+
+def prioritize_stopovers(source, state, now, directory, airports):
+    """Reorder spare history slots once after the morning's overnight reviews."""
+    watch = state["today_watch"]
+    if (source not in ("airline_cz", "airline_tv") or "stopover_review" in watch
+            or not 8 <= now.hour < 16 or watch.get("day") != str(now.date())):
+        return
+    jobs = state["jobs"]
+    review = watch.get("gap_review", {})
+    remaining = set(review.get("selected", ())) - set(review.get("checked", ()))
+    if remaining:
+        return
+    # Do not interrupt an in-flight retry, the fixed first ten searches,
+    # overnight follow-ups, or the first four ordinary rotating lookups.
+    fixed = max(state["cursor"] + int(bool(state.get("attempts"))),
+                10 + len(watch.get("follow", ())) + len(review.get("selected", ())) + 4)
+    room = western_watch.history_room(watch, now) - (fixed - state["cursor"])
+    budget = min(6, room // 2, len(jobs) - fixed)
+    if budget <= 0:
+        return
+    eligible = {tuple(job) for job in jobs[fixed:]} - {tuple(job) for job in jobs[:fixed]}
+    ranked = []
+    for age in (1, 2):
+        day = str(now.date() - timedelta(days=age))
+        path = directory / (day + ".json")
+        if not path.is_file():
+            continue
+        try:
+            _, saved = history.read_day(directory.parent / "movements", day)
+            rows = json.loads(path.read_bytes())
+            leads = _outside_arrival(source, day, rows, saved, airports)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            continue
+        # Rotate equal-priority leads. A busy airport must not always
+        # displace the same high flight numbers. Reserve the last two
+        # places for older sightings when yesterday is oversubscribed.
+        for rank in (0, 1):
+            group = sorted(fn for fn, r in leads.items() if r == rank and (fn, age) in eligible)
+            offset = now.date().toordinal() % max(1, len(group))
+            for i, fn in enumerate(group[offset:] + group[:offset]):
+                tier = 2 if age == 1 and i >= max(1, budget - 2) else age - 1
+                ranked.append((rank, tier, i, fn, age))
+    selected = [[fn, age] for _, _, _, fn, age in sorted(ranked)[:budget]]
+    if selected:
+        rest = jobs[fixed:]
+        for job in selected:
+            rest.remove(job)
+        for i, job in enumerate(selected):
+            rest.insert(2 * i, job)
+        state["jobs"] = jobs[:fixed] + rest
+    watch["stopover_review"] = dict(selected=selected, checked=[])
+
+
 def tibet_pairs(day, index, airports):
     """Query both directions on busy routes, plus rotating high-altitude sectors."""
     fixed = [q for q in ("CTULXA", "LXACTU", "CTULZY", "LZYCTU", "XNNYUS", "YUSXNN")
@@ -1011,6 +1108,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
             # In-flight upgrades can inherit an older checkpoint with no carrier.
             watch["source"] = source
             western_watch.review_gaps(source, today, directory, airports, state)
+            prioritize_stopovers(source, state, now, directory, airports)
             western_watch.afternoon(source, directory, now, watch)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
     state["untyped"] = [_waiting(v) for v in pending.values()]
@@ -1058,6 +1156,9 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         save_check(state, source, day, query, legs, age)
         if watch is not None and age == 1:
             western_watch.record_gap(watch, query, day, legs)
+        if watch is not None and (review := watch.get("stopover_review")):
+            if [query, age] in review["selected"] and [query, age] not in review["checked"]:
+                review["checked"].append([query, age])
         if source == "airline_cz" and legs:
             state.setdefault("cz_codes", []).extend(fleet_codes(payload, legs))
         sightings = _sightings(directory, legs) if any(not leg.registration for leg in legs) else {}

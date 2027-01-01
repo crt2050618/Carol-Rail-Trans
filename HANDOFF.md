@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Morning checks for overlooked CZ/TV stopovers
+
+- Dec 31 closeout on Jan 1 at 08:28 BJT matched 140 completed CZ/TV legs on desktop and Pages across the daily monitor. All 83 monitored directions were checked, 60 of the 140 had types, and 16 arrivals appeared in the overnight catch-up. The morning plan includes an earlier URC–QSZ check at 10:50 BJT if capacity permits.
+- From 08:00 to 16:00 BJT the first eligible sweep can move up to six already queued number/date searches per carrier forward. Look for a domestic radar fix with the exact callsign, registration and ICAO address 25 minutes to nine hours outside a single western receipt. Protect same-day visits, gap checks, retries and regular rotation. No additional lookups, no change to the 144-request cap and no aircraft assignment from the hint. Inspect `today_watch.stopover_review` under each carrier in `movement_feed`.
+- Replayed the morning plan against actual radar snapshots. 738 Python and 60 JS tests passed with the existing Starlette warning. Check subsequent live replies and both clients before counting any recovery. Baseline still 580/683.
+
 ## 2026-12-31 — Western recovery checkpoint at 580/683, retain independent leg evidence
 
 - [6200284 published](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/52981334048). [Dec 29 CZ8895 YTW–URC](https://www.flightera.net/en/flight_details/China%2BSouthern%2BAirlines-Yutian%2BCounty-Urumqi/CZ8895/YTW/2026-12-29) explicitly identifies B-7970, B738. This manual landing check used the exact route, scheduled departure and actual arrival within one minute. Flightera reported 15:45–17:24, retained as separate evidence. Keep the airline's 15:57–17:25. The two aircraft references and 54 independent CZ observations across 15 tails corroborate the model. No relaxed automated matching. Verified the separate URC–PKX leg at 19:35–22:47 with its own source on both clients.
