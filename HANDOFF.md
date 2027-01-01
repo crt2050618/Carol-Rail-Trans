@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Check 18 dated sectors including two more of the original 683
+
+- Dec 24 CZ6815 URC–HTN and Dec 25 CZ6825 URC–YIN have explicit 7M8 in the completed [3U1841](https://sg.trip.com/flights/status-3u1841/) and [3U1849](https://au.trip.com/flights/status-3u1849/) tables. Both marketing numbers, routes and dated operating times agree within two minutes. Separate known dates and 56/57 CZ layout controls across 26 aircraft support these observations. Preserve the airline clocks and leave registrations empty. Do not infer a type from a layout or carry aircraft across stops.
+- Five-date dry run matched all 18 records in a regenerated Pages bundle and a SQLite copy. Two new airline receipts, 12 insertions, six earlier rows with their complete history retained, 339,903 unchanged rows and all 883,293 SQLite IDs preserved. Repeat import changed nothing. Includes [CZ6867](https://www.flightradar24.com/data/aircraft/b-323s) on Dec 30 with a five-minute arrival discrepancy. Kept 15:54 from CZ and 15:59 as independent evidence, checked the explicit inbound record and return separately against radar and CZ layout controls.
+- Fixed cohort goes from 587 to 589 of 683 recovered (311 CZ, 278 TV) and 1,626 of 1,720 typed. 94 still need direct proof. No same-day coverage claim from these historical additions. Public and local verification follows publication.
+
 ## 2027-01-01 — Keep the last successful PC snapshot visible across connection failures
 
 - A failed 21:46 BJT download initially cleared the last imported timestamp. Retrying at 21:48 imported 457 rows and updated 81. The Windows scheduled run at 21:56 succeeded with no further changes. Repeated failures now keep the last successful snapshot metadata separate from the failed check and visibly mark it as stale. A later success clears the fallback. No raw diagnostics, old quota estimates or arbitrary fields are replayed.
