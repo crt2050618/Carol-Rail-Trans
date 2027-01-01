@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Five more original sectors identified, 585/683
+
+- Added the actual equipment on CZ3182 CIF–HET for Dec 27 and 29 and CZ8235 URC–CKG for Dec 26, 27 and 29. Local frozen cohort now 1,622/1,720 including all 1,037 earlier identifications. 308/353 CZ and 277/330 TV recovered, 448 with registrations plus 137 types only. Remaining 45 CZ and 53 TV. Six additional Dec 28/30/31 sectors are outside the cohort, including both Dec 28 CZ3182 legs with new official airline times.
+- Checked individual completed sectors on [CZ3182](https://www.flightradar24.com/data/flights/cz3182) with [AirNav](https://ru.airnavradar.com/data/flights/CZ3182) and [CZ8235](https://www.flightradar24.com/data/flights/cz8235). Each sector has its own evidence. CZ8235 on Dec 27/29 had a respective five/four minute clock discrepancy on one end, independently corroborated by the aircraft index, two control dates and the same day's onward radar identity. Keep both clocks and retain the carrier's actuals for display. No change to the live matching thresholds.
+- Six-date dry run matched all 11 registrations and aircraft on the Pages build and a copy of SQLite. 424,020 unchanged observations, three retained in prior observations, eight new rows, all 871,431 database IDs preserved, no changes on repeat. Verify release and regenerate the point-in-time report before using old pending counts.
+
 ## 2027-01-01 — Desktop catch-up and verified deployment
 
 - The [43c11d2f deployment](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53120698881) succeeded. Checked 12 published daily hashes (817,900 records at 17:44 BJT), the local SQLite view and both real pages. All 23 stopover recoveries matched, the eight incorrect labels were absent and the 1,617 identified cohort legs agreed on type and registration. The browser test exercised all 23 with actual times at 1366 px on localhost and 390 px on public Pages in both themes. No physical Android test.
