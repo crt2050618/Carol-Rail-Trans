@@ -193,3 +193,87 @@ def test_closing_empty_airline_response_never_implies_arrival(tmp_path, monkeypa
     assert not events and state["checks"] == [("airline_cz", DAY, "CZ6870", [])]
     assert state["overnight"]["requests"] == 1
     assert state["today_watch"]["late"] == ["AKUURC"]
+
+
+def overnight_hint(path, days=2):
+    for age in range(2, 2 + days):
+        d = NOW.date() - timedelta(days=age)
+        r = ["CZ6920", "URC", "AKU", f"{d}T23:30:00+08:00", f"{d}T23:34:00+08:00",
+             f"{d + timedelta(days=1)}T00:39:00+08:00", "", ""]
+        h.store(path / "movements", [("airline_cz", str(d), "CZ6920", [r])], NOW)
+    directory = path / "flights"
+    directory.mkdir(exist_ok=True)
+    signal = dict(flight_no="CZ6920", callsign="CSN6920", flight_date=DAY, source="adsb_lol",
+                  captured_at=DAY + "T19:15:00+08:00", registration="B-1234", icao_hex="780001",
+                  actual_aircraft="A319", status=feed.PENDING, origin="", destination="")
+    (directory / (DAY + ".json")).write_text(json.dumps([signal]), encoding="utf-8")
+    return dict(day=DAY, late=["URCAKU"], failed=[], pending=[], used=144), signal
+
+
+def test_late_stopover_requires_recent_service_and_spare_budget(tmp_path):
+    now = NOW.replace(hour=1)
+    previous, _ = overnight_hint(tmp_path, 1)
+
+    def leads(night=None, prev=previous, stamp=now):
+        return watch.late_numbers("airline_cz", stamp, tmp_path / "flights", PORTS, prev, night or {})
+
+    assert not leads()
+    overnight_hint(tmp_path)
+    assert leads() == ["CZ6920"]
+    assert not leads(stamp=NOW) and not leads(stamp=now.replace(hour=2))
+    assert not leads(prev=dict(previous, late=[]))
+    assert not leads(prev=dict(previous, day="2026-12-30"))
+    assert not leads(prev=dict(previous, departures={"URCAKU": [["CZ6920", "", ""]]}))
+    assert not leads(prev=dict(previous, cancellations={"URCAKU": [["CZ6920", "", ""]]}))
+    assert not leads(dict(jobs=[["CZ7777", 8]], cursor=0, attempts=1))
+    assert not leads(dict(jobs=[["CZ6920", 1]], cursor=1))
+    assert not leads(dict(requests=143))
+    checked = ["CZ0001", "CZ0002", "CZ0003"]
+    night = dict(jobs=[[q, 1] for q in checked + ["CZ1234"]], cursor=4, radar_checks=checked)
+    assert not leads(night)
+    assert choose(tmp_path, checkpoint(), night, now) == "CZ6870"
+    h.store(tmp_path / "movements", [("airline_cz", DAY, "CZ6920",
+            [leg(number="CZ6920", origin="URC", dest="AKU")])], now)
+    assert not leads()
+
+
+def test_pending_radar_only_prompts_a_number_lookup(tmp_path):
+    _, signal = overnight_hint(tmp_path)
+    path = tmp_path / "flights"
+    for change in (dict(source="demo"), dict(flight_date="2026-12-30"), dict(callsign="CSN6921"),
+                   dict(captured_at=DAY + "T10:50:00+08:00"), dict(captured_at=DAY + "T18:00:00"),
+                   dict(status="landed"), dict(registration="")):
+        (path / (DAY + ".json")).write_text(json.dumps([dict(signal, **change)]))
+        assert not feed._late_stopover(path, DAY, ["CZ6920"])
+    (path / (DAY + ".json")).write_text("incomplete")
+    assert not feed._late_stopover(path, DAY, ["CZ6920"])
+
+
+def test_night_stopover_collects_two_receipts_without_copying_first_tail(tmp_path, monkeypatch):
+    previous, _ = overnight_hint(tmp_path)
+    calls = []
+
+    async def request(client, source, query, day):
+        calls.append((source, query, day))
+        def movement(a, b, dep, arr):
+            return dict(fltNr=query, ocFltNr=query, fltSts="ARR", depArp=a, actDepArp=a,
+                        arvArp=b, actArvArp=b, schDepDt=day + " " + dep,
+                        actDepDt=day + " " + dep, actArvDt=arr)
+        return [movement("CTU", "URC", "17:40", day + " 21:15"),
+                movement("URC", "AKU", "23:34", "2027-01-01 00:39")]
+
+    monkeypatch.setattr(feed, "request_status", request)
+    state = dict(day=DAY, cursor=55, today_watch=previous)
+    events = []
+    collect(tmp_path, state, events, NOW.replace(hour=1))
+    assert calls == [("airline_cz", "CZ6920", DAY)]
+    assert state["overnight"]["radar_checks"] == ["CZ6920"]
+    assert state["overnight"]["requests"] == 1 and state["cursor"] == 55
+    assert len(state["checks"][0][3]) == 2
+    assert [(e["origin"], e["registration"]) for e in events] == [("CTU", "B-1234")]
+    assert [e[:4] for e in state["untyped"]] == [[DAY, "CZ6920", "URC", "AKU"]]
+    collect(tmp_path, state, events, NOW.replace(hour=1, minute=45))
+    assert len(calls) == 1
+    collect(tmp_path, state, events, NOW.replace(hour=2, minute=5))
+    watch_state = state["today_watch"]
+    assert watch_state["used"] == 1 + state["checked"] and "URCAKU" in watch_state["follow"]

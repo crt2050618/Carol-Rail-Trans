@@ -137,19 +137,21 @@ def _reserved(follow):
     return 10 + len(follow) + 16 + 8 + 8
 
 
-def closing_flight(source, now, directory, airports, previous, night):
-    """Use a vacant night slot to ask about an observed, still-unresolved departure."""
+def _closing_pairs(source, now, airports, previous, night, *, stopovers=False):
+    """Only use spare slots after retries, regular checks and daytime reservations."""
     if source not in PAIRS or not 15 <= now.hour * 60 + now.minute < 120:
-        return None
+        return set()
     yesterday = str(now.date() - timedelta(days=1))
-    if previous.get("day") != yesterday or not isinstance(previous.get("departures"), dict):
-        return None
+    if previous.get("day") != yesterday:
+        return set()
     jobs = night.get("jobs", [])
     if night.get("cursor", 0) != len(jobs):
-        return None  # Finish older stopovers and their retries first.
+        return set()
     asked = {q for q, age in jobs if age == 1}
-    if len(asked) >= 4:
-        return None
+    extra = asked.intersection(night.get("radar_checks", ()))
+    remaining = 4 - len(asked - extra)
+    if (stopovers and len(extra) >= 3) or (not stopovers and remaining <= 0):
+        return set()
     follow = set(previous.get("late", ())) | set(previous.get("failed", ()))
     follow.update(pair for _, pair in previous.get("pending", ()))
     windows = dict((pair, slots) for pair, slots, _ in _windows(source, airports))
@@ -157,15 +159,28 @@ def closing_flight(source, now, directory, airports, previous, night):
     # both attempts for this number. Count them against the same daily cap.
     optional = 8 + 4 + AIRBORNE_RETRIES + EVENING_RETRIES + 6
     needed = sum(map(len, windows.values())) + _reserved(follow) + optional
+    if stopovers:
+        # Keep both attempts for every outstanding airline takeoff notice.
+        needed += 2 * max(remaining, 0)
     if night.get("requests", len(jobs)) + 2 + needed > capacity(source):
+        return set()
+    return follow & windows.keys()
+
+
+def closing_flight(source, now, directory, airports, previous, night):
+    """Use a vacant night slot to ask about an observed, still-unresolved departure."""
+    pairs = _closing_pairs(source, now, airports, previous, night)
+    if not pairs or not isinstance(previous.get("departures"), dict):
         return None
+    yesterday = str(now.date() - timedelta(days=1))
+    asked = {q for q, age in night.get("jobs", ()) if age == 1}
     try:
         _, saved = history.read_day(directory.parent / "movements", yesterday)
     except (ValueError, OSError):
         return None
     completed = {r[:2] for r in saved}
     candidates = {}
-    for pair in sorted(follow & windows.keys()):
+    for pair in sorted(pairs):
         reports = previous["departures"].get(pair)
         if not isinstance(reports, list):
             continue
@@ -204,6 +219,45 @@ def closing_flight(source, now, directory, airports, previous, night):
         if due_at <= now:
             ready.append((due_at, key[0]))
     return min(ready)[1] if ready else None
+
+
+def late_numbers(source, now, directory, airports, previous, night):
+    """Suggest numbers to check for an evening signal, never infer a flight."""
+    if source != "airline_cz" or now.hour != 1:
+        return []
+    pairs = _closing_pairs(source, now, airports, previous, night, stopovers=True)
+    if not pairs:
+        return []
+    root = directory.parent / "movements"
+    try:
+        _, saved = history.read_day(root, previous["day"])
+    except (ValueError, OSError):
+        return []
+    done = {r[:2] for r in saved}
+    skip = {q for q, age in night.get("jobs", ()) if age == 1}
+    for field in ("departures", "cancellations"):
+        reports = previous.get(field, {})
+        if not isinstance(reports, dict):
+            return []
+        for pair, entries in reports.items():
+            if pair in pairs and isinstance(entries, list):
+                skip.update(row[0] for row in entries
+                            if isinstance(row, list) and row and isinstance(row[0], str))
+    times = defaultdict(list)
+    for age in range(2, 9):
+        day = now.date() - timedelta(days=age)
+        try:
+            _, rows = history.read_day(root, str(day))
+        except (ValueError, OSError):
+            continue
+        for fn, a, b, _, _, arr in history.unambiguous(rows):
+            if (re.fullmatch(r"CZ[0-9]{3,4}", fn) and fn not in skip and (fn, a) not in done
+                    and a+b in pairs and arr[:10] == str(day + timedelta(days=1))):
+                t = datetime.fromisoformat(arr)
+                times[fn, a, b].append(t.hour * 60 + t.minute)
+    due = [(median(values), fn) for (fn, _, _), values in times.items()
+           if len(values) >= 2 and median(values) + 15 <= 60 + now.minute]
+    return list(dict.fromkeys(fn for _, fn in sorted(due)))
 
 
 def start(source, today, directory, airports, previous, used):

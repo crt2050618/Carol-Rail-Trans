@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Look up late CZ stopovers that lack a takeoff notice
+
+- [Automated run](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53170416646) confirmed 3U6136 on Jan 1 as A319 B-6445 at 21:22–23:47. It also identified CZ6820 on two dates, TV9924 B-6440 and the NAO–LXA leg of TV9990 via its independent 22:14 radar hit. The desktop's 01:16 scheduled sync and the published mobile-width page agreed on those flights and CZ6870. Next, [9d283815](https://github.com/crt2050618/Carol-Rail-Trans/commit/9d283815) recovered both legs of CZ6974 including 22:23–00:45 (+1).
+- Three more pending signals on Jan 1 were not in the airline takeoff notices. CZ6920, CZ6952 and CZ6972 would have ranked 86th, 100th and 117th by number in the next queue, though airport pairs can still recover some arrivals earlier. From 01:00 to 02:00 BJT use up to three vacant CZ slots to ask about an exact, unresolved evening callsign where the monitored route landed after midnight on at least two recent days. Wait until 15 minutes after its median landing time. Keep earlier night jobs and airline takeoffs ahead of these, reserve both attempts, retain daytime work and count all requests against the original 144/day.
+- Local replay of the six public airline segments matched three earlier legs with their own radar and a type-only 737-800 for URC–YIN. No aircraft was assigned to URC–AKU or URC–HTN. Monitor overnight.radar_checks on the next live pass. The matching code still requires fresh airline receipts for the exact service day. No API keys, extra service or scheduled task involved.
+- 805 pytest passed (existing Starlette warning) and 61 JS tests passed.
+
 ## 2027-01-02 — Check late Sichuan flights after older night jobs
 
 - [Independent histories](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53169236164) and [late takeoffs](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53168447110) deployed. Checked 119 changed keys against 12 published daily files and desktop SQLite. All 119 agreed on type and registration. Frozen coverage is 594/683 plus all 1,037 earlier confirmed keys. Browser checks used the desktop and the published page at a 390 px viewport.

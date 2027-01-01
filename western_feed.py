@@ -1071,6 +1071,37 @@ def retry_waiting(source, state, now, directory, airports, tails, events):
     return pending
 
 
+def _late_stopover(directory, day, numbers):
+    """An unresolved signal on an earlier leg can prompt a lookup, never a tail transfer."""
+    if not numbers:
+        return None
+    try:
+        rows = json.loads((directory / (day + ".json")).read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    seen = set()
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("flight_date") != day or row.get("source") not in RADAR
+                or row.get("status") != PENDING or row.get("flight_no") not in numbers):
+            continue
+        fn = row["flight_no"]
+        if (row.get("callsign") != flight_no_to_callsign(fn)
+                or not re.fullmatch(r"B-[0-9][0-9A-Z]{3}", str(row.get("registration")))):
+            continue
+        try:
+            at = datetime.fromisoformat(row["captured_at"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not at.tzinfo:
+            continue
+        local = at.astimezone(BJT)
+        if str(local.date()) == day and local.hour >= 16:
+            seen.add(fn)
+    return next((fn for fn in numbers if fn in seen), None)
+
+
 async def collect(client, source, state, now, directory, index, airports, tails, events):
     """Retain successful checks and rows even if a later query times out."""
     if not tails or not directory:
@@ -1081,8 +1112,13 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         night = {}
     early = now.hour < 2
     if early:
-        number = western_watch.closing_flight(
-            source, now, directory, airports, state.get("today_watch") or {}, night)
+        previous = state.get("today_watch") or {}
+        number = western_watch.closing_flight(source, now, directory, airports, previous, night)
+        if not number:
+            leads = western_watch.late_numbers(source, now, directory, airports, previous, night)
+            number = _late_stopover(directory, str(today - timedelta(days=1)), leads)
+            if number:
+                night = dict(night, radar_checks=[*night.get("radar_checks", []), number])
         if number:
             # Copy the queue: the preceding status can still own its list.
             night = dict(night, day=str(today), cursor=night.get("cursor", 0),
