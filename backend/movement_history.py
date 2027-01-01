@@ -160,6 +160,59 @@ def _day_cache(path, modified_ns, size):
     return frozenset(read_day(path.parent, path.stem)[1])
 
 
+def _from_mirrors(roots, day):
+    rows = set()
+    for directory in roots:
+        path = directory / (day + ".json")
+        if path.is_file():
+            stat = path.stat()
+            rows.update(_day_cache(path, stat.st_mtime_ns, stat.st_size))
+    return rows
+
+
+def connections(roots, cutoff, today, fn=None):
+    """Return extra CZ landings with their own local date, separate from any evening flight.
+
+    Recheck the inbound arrival after merging mirrors. Never present a
+    duplicate or resolve disagreeing clocks by choosing the latest file.
+    """
+    if fn and not fn.startswith("CZ"):
+        return
+    folders = [r.parent / "connections" for r in roots]
+    days = {p.stem for folder in folders for p in folder.glob("????-??-??.json")
+            if cutoff <= p.stem <= today}
+    for day in sorted(days):
+        try:
+            extras = _from_mirrors(folders, day)
+            if fn and not any(r[0] == fn for r in extras):
+                continue
+            previous = str(date.fromisoformat(day) - timedelta(days=1))
+            incoming = unambiguous(_from_mirrors(roots, previous))
+            normal = _from_mirrors(roots, day)
+        except (OSError, ValueError, OverflowError):
+            continue
+        for item in sorted(extras):
+            number, a, b, sched, dep, arr, _, tail = item
+            if ((fn and fn != number) or not number.startswith("CZ") or tail
+                    or sched[11:13] >= "04" or dep[:10] != day or dep[11:13] >= "06"
+                    or any(r != item and r[:2] == item[:2] for r in extras)):
+                continue
+            off = datetime.fromisoformat(dep)
+            if not any(r[0] == number and r[2] == a and r[1] != b
+                       and timedelta(minutes=10) <= off - datetime.fromisoformat(r[5]) <= timedelta(hours=6)
+                       for r in incoming):
+                continue
+            regular = [r for r in normal if r[:2] == item[:2]]
+            if regular:
+                # A supplementary flight must be clearly separated from a
+                # different, uniquely timed evening departure at this stop.
+                if (len(unambiguous(regular)) != 1 or any(
+                        r[2] != b or datetime.fromisoformat(r[4]) - datetime.fromisoformat(arr)
+                        < timedelta(hours=12) for r in regular)):
+                    continue
+            yield day, item, bool(regular)
+
+
 def _local_arrivals(roots, cutoff, today, fn=None):
     """Resolve conflicts across mirrors before filtering by destination."""
     dated = defaultdict(set)
@@ -184,6 +237,8 @@ def local_times(roots, fn, cutoff, today, typed):
     for day, item in _local_arrivals(roots, cutoff, today, fn):
         group = landed if (day, item[1], item[2]) in typed else pending
         group.append(compact(day, item))
+    for day, item, _ in connections(roots, cutoff, today, fn):
+        pending.append(compact(day, item[:6]))
     return sorted(pending), sorted(landed)
 
 
@@ -287,4 +342,7 @@ def route_pending(roots, pairs, cutoff, today, typed):
     for day, item in _local_arrivals(roots, cutoff, today):
         if item[1:3] in pairs and (day, *item[:3]) not in typed:
             pending[item[0]].append(compact(day, item))
+    for day, item, _ in connections(roots, cutoff, today):
+        if item[1:3] in pairs:
+            pending[item[0]].append(compact(day, item[:6]))
     return {fn: sorted(rows) for fn, rows in sorted(pending.items())}

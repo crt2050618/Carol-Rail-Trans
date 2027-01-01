@@ -168,11 +168,11 @@ def test_rebase_two_commits_and_retry_pending_push(repos):
     assert_clean(pc)
 
 
-def test_ci_rebase_unions_dated_airline_checks_and_preserves_ambiguous_times(repos):
+@pytest.mark.parametrize("directory", ["cloud_data/movements", "cloud_data/connections"])
+def test_ci_rebase_unions_dated_airline_checks_and_preserves_ambiguous_times(repos, directory):
     from backend import movement_history as mh
     from cloud_gate import publish
     pc, cloud = repos
-    directory = "cloud_data/movements"
     def receipt(number, destination, arrival="09:00"):
         return (number, "LXA", destination, DAY+"T07:30:00+08:00", DAY+"T07:45:00+08:00",
                 DAY+"T"+arrival+":00+08:00", "A319", "")

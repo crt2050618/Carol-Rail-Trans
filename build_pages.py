@@ -337,6 +337,10 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
             group[item[0]].append(history.compact(p.stem, item))
         movement_days.append(history.summarize(p.stem, checked, arrivals, typed))
 
+    for day, item, _ in history.connections(
+            [flights_dir.parent / "movements"], cutoff_str, str(now_bjt.date())):
+        awaiting[item[0]].append(history.compact(day, item[:6]))
+
     # 3. Build reference dictionaries (include ALL airports present in records via 6,415 global fallback!)
     airports_map = {code: {"name": val[1], "city": val[2]} for code, val in AIRPORTS.items()}
     for rec in records_compact:

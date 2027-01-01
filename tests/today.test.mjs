@@ -152,6 +152,26 @@ test("default leg favors complete, recent, frequent routes and keeps both airpor
   assert.equal(choose(rows, {origin:"INC", destination:"TFU"}).rows.length, 0);
 });
 
+test("same date early CZ connection never lends its clocks to an evening aircraft", () => {
+  const view = {window: {}, HTMLElement: class {}, customElements: {define() {}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {dayAt, landingClocks} = view.window.AeroView;
+  const day = dayAt(-1);
+  const early = [day, "URC", "AKU", "00:39", "01:44"];
+  const late = [day, "URC", "AKU", "23:42", "00:51(+1)"];
+  const other = [day, "URC", "HTN", "00:20", "01:10"];
+  const trip = {origin:"URC", destination:"AKU", days:7, landingTimes:[late]};
+  const aircraft = new Map([[day, {registration:"B-228N"}]]);
+  let {timed, extra} = landingClocks(trip,[other, early],aircraft);
+  assert.equal(timed.get(day),late);
+  assert.equal(extra.get(day),early);
+  trip.landingTimes = [];
+  assert.equal(landingClocks(trip,[early],aircraft).timed.size,0);
+  assert.equal(landingClocks(trip,[early],new Map()).timed.get(day),early);
+  assert.equal(landingClocks(trip,[early, late],new Map()).timed.get(day),late);
+  assert.equal(landingClocks(trip,[other],new Map()).extra.size,0);
+});
+
 test("background refresh retains only the chosen flight leg, date and calendar page", () => {
   const view = {window: {}, HTMLElement: class {}, customElements: {define() {}}};
   vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);

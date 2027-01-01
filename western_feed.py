@@ -169,6 +169,55 @@ def parse(source, payload, query, day, airports, now):
             for leg in unique]
 
 
+def cz_connection(payload, query, legs, airports, now):
+    """A CZ number lookup can return a completed connection scheduled after midnight.
+
+    The through entry proves how the two operating legs are linked, never
+    a third flight. Both legs must independently pass the ordinary parser.
+    """
+    if not re.fullmatch(r"CZ[0-9]{3,4}", query) or len(legs) != 1:
+        return None
+    first = legs[0]
+    if first.number != query or first.source != "airline_cz":
+        return None
+    following = str(first.scheduled.date() + timedelta(days=1))
+    if following > str(now.date()):
+        return None
+    rows = [row for row in payload if isinstance(row, dict) and row.get("fltNr") == query]
+    if len(rows) != 3 or any(row.get("ocFltNr") != query or row.get("fltSts") not in ("ONN", "ARR")
+                             for row in rows):
+        return None
+    other = parse("airline_cz", rows, query, following, airports, now)
+    if len(other) != 1:
+        return None
+    onward = other[0]
+    if (onward.origin != first.destination or onward.destination == first.origin
+            or onward.scheduled.hour >= 4 or onward.landed > now or onward.departed.hour >= 6
+            or onward.departed.date() != onward.scheduled.date()
+            or not timedelta(minutes=10) <= onward.departed - first.landed <= timedelta(hours=6)):
+        return None
+    # Demand the exact ordered pair of carrier leg IDs as well as the route
+    # and end clocks. A co-listed flight on the next date is not sufficient.
+    by_id = {str(row.get("soflSeqNr")): row for row in rows}
+    for ids, through in by_id.items():
+        if not re.fullmatch(r"[0-9]+_[0-9]+", ids):
+            continue
+        left, right = ids.split("_")
+        try:
+            if (left != right and by_id[left]["depArp"] == first.origin
+                    and by_id[right]["depArp"] == onward.origin
+                    and through["depArp"] == through["actDepArp"] == first.origin
+                    and through["transArp"] == onward.origin
+                    and through["arvArp"] == through["actArvArp"] == onward.destination
+                    and _stamp(through["schDepDt"]) == first.scheduled
+                    and _stamp(through["actDepDt"]) == first.departed
+                    and _stamp(through["actArvDt"]) == onward.landed):
+                return onward
+        except (ValueError, TypeError, KeyError):
+            return None
+    return None
+
+
 def _note_cz_cancellations(watch, payload, pair, now):
     """Only an explicit same-day cancellation on a direct operating flight is displayable."""
     if not re.fullmatch('[A-Z]{6}', pair) or pair[:3] == pair[3:]:
@@ -1032,6 +1081,41 @@ def save_check(state, source, day, query, legs, age):
         del jobs[288 if source == "airline_3u" else 144:]
 
 
+def review_connections(directory, now, airports, tails, retention):
+    """Index an early connection only after the same date's late flights could arrive.
+
+    The daily observation key cannot distinguish two same-number departures
+    from the same airport. Keep both clocks, but never replace the evening
+    sample or attach its aircraft to the early one.
+    """
+    root = directory.parent / "movements"
+    cutoff = str(now.date() - timedelta(days=retention)) if retention > 0 else ""
+    closed = str((now - timedelta(days=1, hours=6)).date())
+    ready = defaultdict(list)
+    for day, item, separate in history.connections([root], cutoff, closed):
+        if not separate and set(item[1:3]) <= airports:
+            ready[day].append(item)
+    checks, events = [], []
+    for day, rows in ready.items():
+        path = directory / (day + ".json")
+        if not path.is_file():
+            continue
+        snapshot = json.loads(path.read_bytes())
+        occupied = {(flight_identity(r["flight_no"]), r.get("origin")) for r in snapshot
+                    if r.get("origin") and r.get("source") != "demo" and r.get("status") != PENDING}
+        sightings = radar_index(snapshot)
+        for row in rows:
+            if row[:2] in occupied:
+                continue
+            fn, a, b, sched, off, on, model, _ = row
+            leg = Leg("airline_cz", fn, a, b, *map(datetime.fromisoformat, (sched, off, on)), model)
+            checks.append((leg.source, day, fn, [receipt(leg)]))
+            if event := identify(leg, sightings, tails, now):
+                events.append(event)
+    history.store(root, checks, now, retention)
+    return events
+
+
 def review_saved(directory, day, airports, tails, now, extra_sightings=()):
     """Revisit dated receipts after the short public lookup window closes."""
     _, receipts = history.read_day(directory.parent / "movements", day)
@@ -1227,6 +1311,9 @@ async def collect(client, source, state, now, directory, index, airports, tails,
                 review["checked"].append([query, age])
         if source == "airline_cz" and legs:
             state.setdefault("cz_codes", []).extend(fleet_codes(payload, legs))
+            if onward := cz_connection(payload, query, legs, airports, now):
+                state.setdefault("connections", []).append(
+                    (source, onward.day, query, [receipt(onward)]))
         sightings = _sightings(directory, legs) if any(not leg.registration for leg in legs) else {}
         for leg in legs:
             event = identify(leg, sightings, tails, now)

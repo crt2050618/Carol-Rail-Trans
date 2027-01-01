@@ -20,7 +20,7 @@ from backend.services.collector import is_china_related
 STATUS = "cloud_data/latest_status.json"
 CACHE_REF = "refs/aeropattern/catch-up"
 DAILY = re.compile(r"cloud_data/flights/(\d{4}-\d{2}-\d{2})\.json")
-MOVEMENTS = re.compile(r"cloud_data/movements/(\d{4}-\d{2}-\d{2})\.json")
+MOVEMENTS = re.compile(r"cloud_data/(?:movements|connections)/(\d{4}-\d{2}-\d{2})\.json")
 CZ_FLEET = re.compile(r"cloud_data/cz_fleet/(\d{4}-\d{2}-\d{2})\.json")
 
 

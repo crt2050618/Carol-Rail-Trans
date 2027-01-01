@@ -70,6 +70,20 @@ window.AeroView = (() => {
       (!selected || (item[1] === selected.origin && item[2] === selected.destination)) &&
       item[0] >= earliest && item[0] <= last).sort((a,b) => b[0].localeCompare(a[0]) || a[3].localeCompare(b[3]));
   }
+  function landingClocks(d, pending, records) {
+    // One analytics row per day. A separate early connection must never
+    // supply the clocks for the aircraft on the regular evening flight.
+    const match = r => r[1] === d.origin && r[2] === d.destination;
+    const timed = new Map(movements(d.landingTimes, d.days).filter(match).map(r => [r[0], r]));
+    const extra = new Map();
+    for (const r of pending.filter(match).reverse()) {
+      const day = r[0];
+      const primary = timed.get(day);
+      if (!primary && !records.has(day)) timed.set(day, r);
+      else if (r[3] < "06:00" && (!primary || primary[3] >= "18:00")) extra.set(day, r);
+    }
+    return {timed, extra};
+  }
   function boardReports(items, selected, now, cancelled) {
     const bjt = new Date(now + 28800000);
     const day = bjt.toISOString().slice(0,10);
@@ -268,9 +282,9 @@ window.AeroView = (() => {
     title.append(el("b","","执飞日历"),period,prev,today,next);
     const box = hero.querySelector(".today-plane");
     const arrivals = movements(d.awaiting, d.days);
-    const timed = new Map([...arrivals, ...movements(d.landingTimes, d.days)]
-      .filter(item => item[1]===d.origin && item[2]===d.destination)
-      .map(item => [item[0],item]));
+    const records = new Map(d.rows.map(r=>[r.flight_date,r]));
+    const {timed, extra} = landingClocks(d, arrivals, records);
+    const second = el("div", "av-takeaway av-connection");
     const takeoffs = departures(d.departures);
     const matches = item => item[1] === d.origin && item[2] === d.destination;
     const takeoffOn = date => departures(takeoffs).find(item => item[0] === date && matches(item));
@@ -279,8 +293,15 @@ window.AeroView = (() => {
     function photo() {
       cursor.selected = selected;
       AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected,timed.get(selected),takeoffOn(selected),notice());
+      const early = extra.get(selected);
+      second.remove();
+      if (early) {
+        const [, a, b, off, on] = early;
+        second.replaceChildren(el("strong", "", "同日另有凌晨航段 · 机型待核"),
+          el("span", "", a+" → "+b+"　实际起飞 "+off+" · 到达 "+on+"（北京时间）"));
+        calendar.after(second);
+      }
     }
-    const records = new Map(d.rows.map(r=>[r.flight_date,r]));
     function draw() {
       cursor.offset = offset;
       prev.disabled = offset+7 >= d.days;
@@ -330,5 +351,5 @@ window.AeroView = (() => {
     draw();
     photo();
   }
-  return {mount,choose,dayAt,leg,legKey,movements,departures,cancellations,arrivalsOnly,routeMovements,routeArrivals,calendarState};
+  return {mount,choose,dayAt,leg,legKey,movements,departures,cancellations,arrivalsOnly,routeMovements,routeArrivals,calendarState,landingClocks};
 })();

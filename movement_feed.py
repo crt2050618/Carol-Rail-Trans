@@ -800,11 +800,12 @@ def track_arrivals(now, previous, directory, batch, airports, aircraft, retentio
     """Cache validated movements and retry one service date per hour without network I/O."""
     events, _, stats = batch
     checks = [item for state in stats.values() for item in state.pop("checks", [])]
+    connections = [item for state in stats.values() for item in state.pop("connections", [])]
     state = dict(previous.get("movement_review") or {})
     state.pop("error", None)
+    hour = now.strftime("%Y-%m-%dT%H")
     try:
         history.store(directory.parent / "movements", checks, now, retention)
-        hour = now.strftime("%Y-%m-%dT%H")
         if state.get("hour") != hour and airports and aircraft:
             age = state.get("age", 0) % 14 + 1
             day = str(now.date() - timedelta(days=age))
@@ -815,6 +816,18 @@ def track_arrivals(now, previous, directory, batch, airports, aircraft, retentio
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
         # A damaged receipt must not block publication of real radar flights.
         state["error"] = type(exc).__name__
+    # Isolate these receipts so an optional review cannot affect ordinary arrivals.
+    try:
+        folder = directory.parent / "connections"
+        if connections or folder.is_dir():
+            history.store(folder, connections, now, retention)
+            if airports and aircraft and (connections or state.get("connection_hour") != hour):
+                early = western_feed.review_connections(directory, now, airports, tail_index(aircraft), retention)
+                events.extend(early)
+                state.update(connection_hour=hour, connection_matches=len(early))
+                state.pop("connection_error", None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
+        state["connection_error"] = type(exc).__name__
     return state
 
 
