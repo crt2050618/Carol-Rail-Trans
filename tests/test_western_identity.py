@@ -1,0 +1,254 @@
+"""Identity checks require airline receipts and one unambiguous in-flight interval."""
+import asyncio
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+
+import httpx
+import pytest
+
+from backend import movement_history
+from backend.flight_legs import PENDING, apply_evidence, observed
+from backend.services.cloud_git import merge_rows, save_rows
+import western_feed as west
+import western_identity as wi
+
+M = timedelta(minutes=1)
+NOW = datetime(2027, 1, 2, 13, 10, tzinfo=west.BJT)
+LEG = west.Leg("airline_tv", "TV9312", "CTU", "LXA", NOW - 190*M, NOW - 180*M, NOW - 60*M)
+CZ = west.Leg("airline_cz", "CZ6309", "KHG", "URC", NOW - 328*M, NOW - 326*M, NOW - 220*M)
+APS = {"LXA", "CTU", "KHG", "URC", "XNN", "PEK"}
+TAILS = {"B-1234": ("A319", "780123"), "B-1235": ("A19N", "781234")}
+SEEN = wi.Interval(LEG.departed - 12*M, LEG.landed + 7*M, "B-1234", "A319", 101)
+
+
+def response(leg=LEG, **fields):
+    params = wi.query([leg])
+    row = dict(callsign=params["q"], reg="B-1234", aircraft_type="A319", flight_id=101,
+               first_seen=(leg.departed - 12*M).astimezone(timezone.utc).isoformat(),
+               last_seen=(leg.landed + 7*M).astimezone(timezone.utc).isoformat(),
+               # Deliberately unrelated. These fields cannot enter an event.
+               flight_number="WRONG", origin="WRONG", destination="WRONG", delay="WRONG")
+    row.update(fields)
+    return {"query": params["q"], "from": params["from"]+"T00:00:00", "to": params["to"]+"T00:00:00",
+            "flights": [row]}
+
+
+def arrivals(tmp_path, *legs):
+    directory = tmp_path / "flights"
+    directory.mkdir(exist_ok=True)
+    checks = [(leg.source, leg.day, leg.origin + leg.destination, [west.receipt(leg)]) for leg in legs]
+    movement_history.store(tmp_path / "movements", checks, NOW)
+    return directory
+
+
+def test_utc_query_does_not_lose_early_departures_and_ignores_external_routes():
+    assert wi.query([CZ]) == dict(q="CSN6309", **{"from": "2027-01-01", "to": "2027-01-03"}, limit=wi.LIMIT)
+    data = response(CZ)
+    data["flights"] += [dict(data["flights"][0], callsign="CSN6309A", reg="B-1235")]
+    hits = wi.parse(data, wi.query([CZ]))
+    assert len(hits) == 1
+    event = wi.confirm(CZ, wi.unique(CZ, hits, NOW), TAILS, NOW)
+    assert (event["flight_no"], event["origin"], event["destination"]) == ("CZ6309", "KHG", "URC")
+    assert event["flight_date"] == CZ.day and event["dep_time_actual"] == "07:44"
+    assert event["registration_source"] == "asemanjoo" and event["model_source"] == "tar1090"
+    assert event["movement_source"] == "airline_cz" and event["source"] == "verified_history"
+    assert event["evidence_url"] == "https://asemanjoo.ir/en/flight/101"
+    assert "WRONG" not in str(event)
+    assert not {"first_seen", "last_seen", "reg", "flight_id", "aircraft_type"} & event.keys()
+    with pytest.raises(ValueError):
+        wi.query([LEG, CZ])
+    with pytest.raises(ValueError):
+        wi.query([replace(LEG, number="3U1234")])
+
+
+@pytest.mark.parametrize("change", [
+    {"flight_id": 0}, {"flight_id": True}, {"flight_id": "10/path"}, {"last_seen": "2027-01-01T00:00:00"},
+    {"first_seen": "2027-01-02T23:00:00Z"}, {"first_seen": "yesterday"}, {"callsign": None},
+])
+def test_malformed_observation_is_not_evidence(change):
+    with pytest.raises(ValueError):
+        wi.parse(response(**change), wi.query([LEG]))
+
+
+def test_reject_truncation_wrong_queries_duplicate_ids_and_overlapping_unidentified_aircraft():
+    data, params = response(), wi.query([LEG])
+    row = data["flights"][0]
+    for bad in ([], dict(data, query="CSN6309"), dict(data, to=""), dict(data, flights=[row]*wi.LIMIT),
+                dict(data, flights=[row, dict(row, reg="B-1235")])):
+        with pytest.raises(ValueError):
+            wi.parse(bad, params)
+    assert wi.parse(dict(data, flights=[row, row]), params) == [SEEN]
+    unknown = dict(row, reg=None, flight_id=102)
+    assert wi.unique(LEG, wi.parse(dict(data, flights=[row, unknown]), params), NOW) is None
+
+
+@pytest.mark.parametrize("bad", [
+    replace(SEEN, first=LEG.departed - 41*M), replace(SEEN, last=LEG.landed + 26*M),
+    replace(SEEN, first=LEG.departed + 9*M), replace(SEEN, last=LEG.landed - 9*M),
+    replace(SEEN, tail="CN-123"), replace(SEEN, tail=""), replace(SEEN, last=SEEN.first),
+])
+def test_wrong_or_partial_observation_is_withheld(bad):
+    assert wi.unique(LEG, [bad], NOW) is None
+
+
+def test_no_stitching_or_transferring_the_previous_tail(tmp_path):
+    inbound = replace(LEG, origin="XNN", destination="CTU", scheduled=LEG.scheduled - 165*M,
+                      departed=LEG.departed - 165*M, landed=LEG.landed - 165*M)
+    before = wi.Interval(inbound.departed - 12*M, inbound.landed + 7*M, "B-1235", "A19N", 102)
+    folder = arrivals(tmp_path, LEG, inbound)
+    events = wi.matches([LEG, inbound], [SEEN, before], folder, [], [], TAILS, NOW)
+    assert [(r["origin"], r["registration"], r["actual_aircraft"]) for r in events] == [
+        ("CTU", "B-1234", "A319"), ("XNN", "B-1235", "A19N")]
+    assert wi.unique(LEG, [before], NOW) is None
+    long = replace(before, last=LEG.departed + 25*M)
+    assert wi.matches([LEG, inbound], [long, SEEN], folder, [], [], TAILS, NOW) == []
+    assert wi.unique(LEG, [replace(SEEN, first=LEG.departed + 45*M),
+                           replace(SEEN, last=LEG.departed + 35*M)], NOW) is None
+    assert wi.unique(LEG, [SEEN], LEG.landed + 20*M) is None
+    assert wi.unique(replace(LEG, landed=LEG.departed + 40*M),
+                     [replace(SEEN, first=LEG.departed + 7*M, last=LEG.departed + 33*M)], NOW) is None
+
+
+def test_registry_model_must_agree_and_a_unique_address_is_mandatory():
+    for mapping in ({}, {"B-1234": None}, {"B-1234": ("A319", "")}, {"B-1234": ("A19N", "780123")}):
+        assert wi.confirm(LEG, SEEN, mapping, NOW) is None
+    assert wi.confirm(LEG, replace(SEEN, model=""), TAILS, NOW) is None
+    assert wi.confirm(replace(LEG, model="A321NEO"), SEEN, TAILS, NOW) is None
+    assert wi.confirm(replace(CZ, model="A320NEO"), SEEN, TAILS, NOW) is None
+
+
+def test_midnight_uses_scheduled_date_and_checks_the_next_day_for_conflicts(tmp_path):
+    leg = replace(CZ, scheduled=NOW - 14*60*M, departed=NOW - 14*60*M, landed=NOW - 12*60*M)
+    hit = replace(SEEN, first=leg.departed - 10*M, last=leg.landed + 10*M)
+    folder = arrivals(tmp_path, leg)
+    assert wi.gaps(folder, [], APS, [], NOW, 30) == {}  # don't create missing snapshots
+    save_rows(folder / "2027-01-01.json", [])
+    assert wi.gaps(folder, [], APS, [], NOW, 30) == {leg.number: [leg]}
+    events = wi.matches([leg], [hit], folder, [], [], TAILS, NOW)
+    assert events[0]["flight_date"] == events[0]["dep_date_actual"] == "2027-01-01"
+    assert events[0]["arr_date_actual"] == "2027-01-02"
+    other = observed("CZ1234", "2027-01-02", "", "", "A319", "adsb_fi",
+                     leg.landed - 20*M, "B-1234", "780123")
+    assert wi.matches([leg], [hit], folder, [other], [], TAILS, NOW) == []
+    assert wi.matches([leg], [hit], folder, [dict(other, flight_no=leg.number, callsign="CSN6309",
+                                                   registration="B-1235", icao_hex="781234")], [], TAILS, NOW) == []
+
+
+def test_occupied_ambiguous_and_nonwestern_legs_are_excluded(tmp_path):
+    folder = arrivals(tmp_path, LEG, replace(CZ, destination="PEK"))
+    assert wi.gaps(folder, [], APS, [], NOW, 30) == {LEG.number: [LEG]}
+    competing = observed(LEG.number, LEG.day, "CTU", "XNN", "A319", "adsb_fi", NOW, "B-1234", "780123")
+    assert not wi.gaps(folder, [competing], APS, [], NOW, 30)
+    assert not wi.gaps(folder, [dict(competing, flight_no="TBA9312")], APS, [], NOW, 30)
+    assert not wi.gaps(folder, [], APS, [competing], NOW, 30)
+    assert not wi.gaps(folder, [dict(competing, status=PENDING, source="manual_import")], APS, [], NOW, 30)
+    arrivals(tmp_path, replace(LEG, landed=LEG.landed + M))
+    assert not wi.gaps(folder, [], APS, [], NOW, 30)
+
+
+def test_raw_and_prior_observations_are_vetoes_and_merge_is_lossless(tmp_path):
+    folder = arrivals(tmp_path, LEG)
+    original = observed(LEG.number, LEG.day, "CTU", "PEK", "A319", "adsb_lol",
+                        LEG.departed + 30*M, "B-1234", "780123", status=PENDING)
+    def attempt(row):
+        return wi.matches([LEG], [SEEN], folder, [row], [], TAILS, NOW)
+    assert wi.gaps(folder, [original], APS, [], NOW, 30) == {LEG.number: [LEG]}
+    for field, different in (("registration", "B-1235"), ("actual_aircraft", "A19N"), ("icao_hex", "780122")):
+        bad = dict(original, **{field: different})
+        assert not attempt(bad)
+        assert not attempt(dict(original, prior_observations=[bad]))
+    bad_time = dict(original, captured_at=(LEG.departed - M).isoformat(), registration="B-1235")
+    sample = [int((LEG.departed + 56*M).timestamp()), "adsb_lol"]
+    assert not attempt(dict(bad_time, radar_times=[sample]))
+    actual = wi.confirm(LEG, SEEN, TAILS, NOW)
+    assert not attempt(dict(actual, flight_no="TV9300", callsign="TBA9300"))
+    result = attempt(original)
+    merged = apply_evidence([original], result)
+    assert len(merged) == 1 and merged[0]["status"] == "landed" and original in merged[0]["prior_observations"]
+    assert apply_evidence(merged, result) == merged
+    for combined in (merge_rows(merged, [original]), merge_rows([original], merged)):
+        assert combined == merged
+
+
+def test_local_fleet_can_only_veto_and_never_infer_an_aircraft(tmp_path, monkeypatch):
+    folder = arrivals(tmp_path, CZ)
+    hit = replace(SEEN, first=CZ.departed, last=CZ.landed)
+    key = "/".join((CZ.number, CZ.day, CZ.origin, CZ.destination))
+    monkeypatch.setattr(wi.cz_context, "context", lambda *a: {key: ["736", "B738", 48, 17]})
+    assert wi.matches([CZ], [hit], folder, [], [], TAILS, NOW) == []
+    assert wi.matches([CZ], [], folder, [], [], TAILS, NOW) == []
+
+
+def test_selection_and_cooldown_prevent_repeated_lookups():
+    age = 5*24*60*M
+    old = replace(LEG, scheduled=LEG.scheduled - age, departed=LEG.departed - age, landed=LEG.landed - age)
+    groups = {LEG.number: [old], CZ.number: [CZ]}
+    assert wi.choose(groups, {}, NOW, 0) == LEG.number
+    assert wi.choose(groups, {}, NOW, 5) == CZ.number
+    previous = int(NOW.timestamp()) - 17*3600
+    seen = {LEG.number: [previous, int(old.landed.timestamp())]}
+    assert wi.choose(groups, seen, NOW, 0) == CZ.number
+    groups[LEG.number].append(LEG)
+    assert wi.choose(groups, seen, NOW, 0) == LEG.number
+    seen[LEG.number][0] = int(NOW.timestamp()) - 3600
+    assert wi.choose(groups, seen, NOW, 0) == CZ.number
+
+
+def run(tmp_path, state, now=NOW, events=None, rows=()):
+    events = [] if events is None else events
+    asyncio.run(wi.review(now, state, tmp_path / "flights", rows, APS, TAILS, events, 30))
+    return events
+
+
+def mock(monkeypatch, handler):
+    real = httpx.AsyncClient
+    monkeypatch.setattr(wi.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+
+def test_one_request_then_idle_without_reprocessing_or_storing_response(tmp_path, monkeypatch):
+    requests, state = [], {}
+    def handler(request):
+        requests.append(request.url)
+        assert request.method == "GET" and str(request.url).split("?")[0] == wi.API
+        assert set(request.url.params) == {"q", "from", "to", "limit"}
+        assert request.url.params["q"] == "TBA9312" and "authorization" not in request.headers
+        return httpx.Response(200, json=response())
+    mock(monkeypatch, handler)
+    assert run(tmp_path, state) == [] and not requests
+    arrivals(tmp_path, LEG)
+    assert not run(tmp_path, state, NOW + 7*M)
+    result = run(tmp_path, state, NOW + 10*M)
+    assert len(result) == 1 and state["airframe_history"]["matched"] == 1
+    assert not run(tmp_path, state, NOW + 20*M)
+    assert not run(tmp_path, state, NOW + 30*M, rows=result)
+    assert len(requests) == 1 and state["airframe_history"]["used"] == 1
+    assert "WRONG" not in str(state) and "flight_id" not in str(state) and "B-1234" not in str(state)
+    state["airframe_history"].update(used=wi.MAX_DAILY, seen={})
+    assert not run(tmp_path, state, NOW + 40*M) and len(requests) == 1
+
+
+@pytest.mark.parametrize("code", [401, 403, 429, 503, 302, 200])
+def test_unavailable_or_invalid_response_cant_damage_current_events(tmp_path, monkeypatch, code):
+    arrivals(tmp_path, LEG)
+    requests, state = [], {}
+    other = observed("CZ8888", LEG.day, "KHG", "URC", "B738", "airline_cz", NOW)
+    def handler(request):
+        requests.append(request.url)
+        return httpx.Response(code, text="not JSON", headers={"Retry-After": "172800",
+                                                              "Location": "https://example.invalid"})
+    mock(monkeypatch, handler)
+    events = run(tmp_path, state, events=[other])
+    assert events == [other] and state["airframe_history"]["failures"] == 1
+    retry = datetime.fromisoformat(state["airframe_history"]["retry_at"])
+    assert retry >= NOW + timedelta(hours=1 if code == 200 else 48)
+    assert not run(tmp_path, state, NOW + 35*M)
+    assert len(requests) == 1 and "example.invalid" not in str(state)
+
+
+def test_http_date_and_rate_limit_floor():
+    later = NOW + timedelta(days=3)
+    response = httpx.Response(429, headers={"retry-after": format_datetime(later)})
+    assert wi._retry(NOW, response, 1) == later
+    assert wi._retry(NOW, httpx.Response(429), 1) >= NOW + timedelta(days=1)
+    assert wi._retry(NOW, httpx.Response(403, headers={"retry-after": "bad"}), 1) >= NOW + timedelta(days=1)

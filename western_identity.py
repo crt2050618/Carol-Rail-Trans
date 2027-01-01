@@ -1,0 +1,300 @@
+"""Identify a missing aircraft on an already documented CZ/TV western leg.
+
+One targeted public-API check, never an airport/route feed or a table download.
+The carrier owns the flight number, airports and actual times. Only the aircraft
+match and its attribution link leave this module. See AIRCRAFT_SOURCES.md.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import json
+import re
+
+import httpx
+
+from backend import cz_context, movement_history
+from backend.aviation_ref import airframe_correction, flight_identity, flight_no_to_callsign
+from backend.flight_legs import PENDING, RADAR
+from backend.services.cloud_git import read_rows
+import western_feed as west
+import western_tracks
+
+API = "https://asemanjoo.ir/api/search/history"
+LIMIT = 80
+MAX_DAILY = 72
+UTC = timezone.utc
+MINUTE = timedelta(minutes=1)
+
+
+@dataclass(frozen=True)
+class Interval:
+    first: datetime
+    last: datetime
+    tail: str
+    model: str
+    link_id: int
+
+
+def query(legs):
+    """Bound to the UTC dates of a single callsign's missing, completed sectors."""
+    number, = {leg.number for leg in legs}
+    if not re.fullmatch(r"(?:CZ|TV)[1-9][0-9]{2,3}", number):
+        raise ValueError("Not a supported commercial flight")
+    start = min(leg.departed for leg in legs).astimezone(UTC) - 40 * MINUTE
+    end = max(leg.landed for leg in legs).astimezone(UTC) + 30 * MINUTE
+    return {"q": flight_no_to_callsign(number), "from": str(start.date()),
+            "to": str(end.date() + timedelta(days=1)), "limit": LIMIT}
+
+
+def parse(data, params):
+    """Fail closed on a partial or mismatched search. Ignore all route/track fields."""
+    if (not isinstance(data, dict) or data.get("query") != params["q"]
+            or any(data.get(k) != params[k] + "T00:00:00" for k in ("from", "to"))
+            or not isinstance(data.get("flights"), list) or len(data["flights"]) >= LIMIT):
+        raise ValueError("Incomplete callsign result")
+    items = {}
+    for row in data["flights"]:
+        if not isinstance(row, dict) or not isinstance(row.get("callsign"), str):
+            raise ValueError("Invalid callsign record")
+        if row["callsign"].strip() != params["q"]:
+            continue  # search can also return flights with suffixes
+        first, last = (datetime.fromisoformat(row[k]) for k in ("first_seen", "last_seen"))
+        uid = row["flight_id"]
+        if (not first.tzinfo or not last.tzinfo or first > last
+                or type(uid) is not int or not 0 < uid < 10**16):
+            raise ValueError("Invalid observation")
+        # Even a missing reg must be kept as a potential conflicting observation.
+        hit = Interval(first, last, row.get("reg") or "", row.get("aircraft_type") or "", uid)
+        if items.setdefault(uid, hit) != hit:
+            raise ValueError("Inconsistent observation")
+    return list(items.values())
+
+
+async def fetch(client, legs):
+    params = query(legs)
+    async with client.stream("GET", API, params=params) as response:
+        response.raise_for_status()
+        if response.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            raise ValueError("Expected JSON")
+        buf = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(buf) + len(chunk) > 192 * 1024:
+                raise ValueError("Unexpected response size")
+            buf.extend(chunk)
+    return parse(json.loads(buf), params)
+
+
+def unique(leg, intervals, now):
+    # Never stitch together fragments or attribute a through flight to both legs.
+    hits = [x for x in intervals if x.first <= leg.landed and x.last >= leg.departed]
+    if len(hits) != 1 or leg.landed > now - 30 * MINUTE:
+        return None
+    hit = hits[0]
+    covered = min(leg.landed, hit.last) - max(leg.departed, hit.first)
+    if (hit.last > now or not isinstance(hit.tail, str) or not re.fullmatch(r"B-[0-9][A-Z0-9]{3}", hit.tail)
+            or not -8 * MINUTE <= leg.departed - hit.first <= 40 * MINUTE
+            or not -8 * MINUTE <= hit.last - leg.landed <= 25 * MINUTE
+            or covered < max(20 * MINUTE, (leg.landed - leg.departed) * 0.8)):
+        return None
+    return hit
+
+
+def confirm(leg, hit, tails, now):
+    indexed = tails.get(hit.tail)
+    if not indexed or not re.fullmatch(r"[0-9A-F]{6}", indexed[1]):
+        return None
+    event = west.identify(replace(leg, registration=hit.tail), {}, tails, now)
+    if not event or not isinstance(hit.model, str) or not hit.model:
+        return None
+    corrected = airframe_correction(hit.tail, indexed[1], hit.model, leg.day)
+    if event["actual_aircraft"] != (corrected[0] if corrected else hit.model):
+        return None
+    event.update(source="verified_history", movement_source=leg.source,
+                 registration_source="asemanjoo", registration_observation="callsign_interval",
+                 evidence_url=f"https://asemanjoo.ir/en/flight/{hit.link_id}",
+                 crosscheck_url=(west.CZ + "/cn/status/" if leg.source == "airline_cz"
+                                 else west.TV + "/stdair/homepage"))
+    return event
+
+
+def _key(leg):
+    return leg.day, leg.number, leg.origin
+
+
+def _snapshot(directory, day, current, now):
+    if day == str(now.date()):
+        return current
+    path = directory / (day + ".json")
+    return read_rows(path.read_bytes(), day) if path.is_file() else None
+
+
+def gaps(directory, current, airports, events, now, retention):
+    """Only missing west-west legs. A protected row or an in-flight update wins."""
+    groups = defaultdict(list)
+    queued = {(r["flight_date"], flight_identity(r["flight_no"]), r["origin"]) for r in events}
+    for age in range(min(15, retention if retention > 0 else 15) + 1):
+        day = str(now.date() - timedelta(days=age))
+        legs = [leg for leg in western_tracks.receipts(directory, day, airports, now)
+                if leg.origin in west.WEST and leg.destination in west.WEST
+                and re.fullmatch(r"(?:CZ|TV)[1-9][0-9]{2,3}", leg.number)
+                and leg.landed <= now - 30 * MINUTE and _key(leg) not in queued]
+        if not legs:
+            continue
+        rows = _snapshot(directory, day, current, now)
+        if rows is None:
+            continue
+        occupied = set()
+        origins = {leg.origin for leg in legs}
+        for r in rows:
+            if r.get("origin") not in origins:
+                continue
+            if r.get("source") in RADAR and r.get("status") == PENDING:
+                continue  # original radar fix stays in prior_observations
+            occupied.add((flight_identity(r["flight_no"]), r.get("origin")))
+        for leg in legs:
+            if (leg.number, leg.origin) not in occupied:
+                groups[leg.number].append(leg)
+    return groups
+
+
+def conflicts(leg, event, rows):
+    """Veto a second in-air identity, or an aircraft identified elsewhere at this time."""
+    tail, hx = event["registration"], event["icao_hex"]
+    lo, hi = leg.departed + 2 * MINUTE, leg.landed - 2 * MINUTE
+    for row in rows:
+        for r in (row, *row.get("prior_observations", ())):
+            same_tail = r.get("registration") == tail or r.get("icao_hex") == hx
+            if not same_tail and r.get("callsign") != event["callsign"]:
+                continue
+            if r.get("status") == "landed" and all(r.get(k) for k in (
+                "dep_date_actual", "dep_time_actual", "arr_date_actual", "arr_time_actual"
+            )):
+                off, on = (datetime.fromisoformat(r[k + "_date_actual"] + "T" + r[k + "_time_actual"])
+                           .replace(tzinfo=west.BJT) for k in ("dep", "arr"))
+                if off <= hi and on >= lo:
+                    return True
+            if r.get("source") not in RADAR | {"adsb_trace", "radar_segment"}:
+                continue
+            for number, fixes in west.radar_index([dict(r, prior_observations=[])]).items():
+                if not any(lo <= when <= hi for when, _ in fixes):
+                    continue
+                if (number != leg.number or r.get("registration") != tail
+                        or r.get("icao_hex") and r["icao_hex"].upper() != hx):
+                    return True
+                model = r.get("actual_aircraft")
+                correction = airframe_correction(tail, hx, model, leg.day)
+                if (correction[0] if correction else model) not in (None, "", "UNKNOWN", event["actual_aircraft"]):
+                    return True
+    return False
+
+
+def matches(legs, intervals, directory, current, events, tails, now):
+    possible, pending = {}, defaultdict(list)
+    for leg in legs:
+        hit = unique(leg, intervals, now)
+        if hit is None:
+            continue
+        event = confirm(leg, hit, tails, now)
+        if event:
+            possible[leg] = event
+            if leg.source == "airline_cz":
+                pending[leg.number].append(movement_history.compact(leg.day, west.receipt(leg)[:6]))
+    # A unanimous local fleet sample is only a veto, never an identification.
+    sample = cz_context.context([directory.parent], pending, str(now.date()))
+    blocked = set()
+    days = defaultdict(list)
+    for leg, event in possible.items():
+        ctx = sample.get("/".join((leg.number, leg.day, leg.origin, leg.destination)))
+        if (ctx and ctx[1] != event["actual_aircraft"]
+                or any(other != leg and other.departed < leg.landed and leg.departed < other.landed
+                       for other in legs)):
+            blocked.add(leg)
+            continue
+        for day in {leg.day, str(leg.departed.date()), str(leg.landed.date())}:
+            days[day].append(leg)
+    for day, group in days.items():
+        rows = _snapshot(directory, day, current, now)
+        for leg in group:
+            event = possible[leg]
+            if rows is None or conflicts(leg, event, rows) or conflicts(leg, event, events):
+                blocked.add(leg)
+    return [event for leg, event in possible.items() if leg not in blocked]
+
+
+def choose(groups, seen, now, used):
+    """Prefer expiring gaps, but reserve every sixth check for recent arrivals."""
+    candidates = []
+    stamp = int(now.timestamp())
+    for fn, legs in groups.items():
+        latest = max(int(leg.landed.timestamp()) for leg in legs)
+        if fn in seen:
+            when, last = seen[fn]
+            # Revisit only on new arrivals or once after a very fresh miss.
+            if stamp - when < 16 * 3600 or latest <= last and when - last > 3 * 3600:
+                continue
+        oldest = min(leg.day for leg in legs)
+        candidates.append(((-latest if used % 6 == 5 else oldest), -len(legs), fn))
+    if candidates:
+        return min(candidates)[2]
+
+
+def _retry(now, response, failures):
+    resume = now + timedelta(hours=min(12, 2 ** min(4, failures - 1)))
+    if response is None:
+        return resume
+    if response.status_code in (401, 403, 429):
+        resume = max(resume, now + timedelta(days=1))
+    value = response.headers.get("Retry-After", "").strip()
+    if value:
+        try:
+            advised = (now + timedelta(seconds=int(value)) if value.isdecimal()
+                       else parsedate_to_datetime(value))
+            resume = max(resume, advised.astimezone(west.BJT))
+        except (ValueError, TypeError, OverflowError, OSError):
+            resume = max(resume, now + timedelta(days=1))
+    return resume
+
+
+async def review(now, state, directory, current, airports, tails, events, retention):
+    """At most one short public API request. No requests without missing arrivals."""
+    track = state.setdefault("airframe_history", {})
+    stamp = int(now.timestamp())
+    today = str(now.date())
+    if track.get("day") != today:
+        track.update(day=today, used=0, added=0)
+    if (not airports or not tails or track["used"] >= MAX_DAILY
+            or track.get("retry_at", "") > now.isoformat()
+            or stamp - track.get("last_check", 0) < 8 * 60):
+        return
+    track.update(last_check=stamp, matched=0)
+    seen = {key: value for key, value in track.get("seen", {}).items()
+            if stamp - value[0] < 17 * 86400}
+    track["seen"] = seen
+    groups = gaps(directory, current, airports, events, now, retention)
+    fn = choose(groups, seen, now, track["used"])
+    track["waiting"] = sum(map(len, groups.values()))
+    if not fn:
+        return
+    legs = groups[fn]
+    track.update(used=track["used"] + 1, number=fn, last_try=now.isoformat(timespec="seconds"))
+    try:
+        headers = {"Accept": "application/json", "User-Agent":
+                   "AeroPattern/1.0 noncommercial aircraft check (+https://github.com/crt2050618/Carol-Rail-Trans)"}
+        async with httpx.AsyncClient(headers=headers, timeout=8, follow_redirects=False) as client:
+            intervals = await fetch(client, legs)
+        result = matches(legs, intervals, directory, current, events, tails, now)
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError) as exc:
+        response = getattr(exc, "response", None)
+        failures = track.get("failures", 0) + 1
+        track.update(error=f"HTTP {response.status_code}" if response is not None else type(exc).__name__,
+                     failures=failures, retry_at=_retry(now, response, failures).isoformat(timespec="seconds"))
+        return
+    seen[fn] = [stamp, max(int(leg.landed.timestamp()) for leg in legs)]
+    events.extend(result)
+    track.update(matched=len(result), added=track["added"] + len(result),
+                 last_ok=now.isoformat(timespec="seconds"), failures=0)
+    track.pop("retry_at", None)
+    track.pop("error", None)

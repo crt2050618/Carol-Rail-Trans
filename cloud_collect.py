@@ -22,6 +22,7 @@ import global_feed
 import live_segments
 import movement_feed
 import western_equipment
+import western_identity
 import western_tracks
 import western_watch
 from backend import cz_context
@@ -570,6 +571,18 @@ async def run_cloud_collection() -> dict[str, Any]:
                 retention_days), timeout=16)
         except Exception as exc:
             review.setdefault("equipment_history", {})["error"] = type(exc).__name__
+    if asyncio.get_running_loop().time() - started < 192 and not review.get("cz_context_error"):
+        try:
+            await asyncio.wait_for(western_identity.review(
+                now_bjt, review, FLIGHTS_DIR, list(by_key.values()), airports,
+                movement_feed.tail_index(tar1090_index.aircraft), batch[0], retention_days), timeout=20)
+        except Exception as exc:
+            # A lookup or an invalid checkpoint cannot suppress airline arrivals.
+            review["airframe_history"] = {
+                **(review.get("airframe_history") if isinstance(review.get("airframe_history"), dict) else {}),
+                "error": type(exc).__name__,
+                "retry_at": (now_bjt + timedelta(hours=1)).isoformat(timespec="seconds"),
+            }
     reconciled, movements = movement_feed.reconcile(
         now_bjt, FLIGHTS_DIR, list(by_key.values()), vrs_index, batch, retention_days)
     print("[Movements]", {k: (s.get("checked"), s.get("written"), s.get("error")) for k, s in movements.items()})
