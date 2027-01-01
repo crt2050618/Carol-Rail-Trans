@@ -140,10 +140,22 @@ def _snapshot(directory, day, current, now):
 
 
 def _type_only(row, leg):
-    """The optional type feed must agree on this exact, complete airline leg."""
-    return (row.get("source") == row.get("model_source") == "trip_history"
-            and row.get("movement_source") == leg.source and row.get("status") == "landed"
-            and not any(row.get(k) for k in ("registration", "icao_hex", "prior_observations"))
+    """A confirmed type without an aircraft ID, on this exact airline leg."""
+    source = row.get("source")
+    if source == "trip_history":
+        if row.get("movement_source") != leg.source:
+            return False
+    elif source == leg.source == "airline_cz":
+        # The carrier already proved the type. Only enrich a plain board
+        # receipt, never replace another attribution or a disputed identifier.
+        if any(row.get(k) for k in ("evidence_url", "crosscheck_url", "movement_source",
+                                    "radar_captured_at", "split_registration", "route_review")):
+            return False
+    else:
+        return False
+    return (row.get("model_source") == source and row.get("status") == "landed"
+            and not any(row.get(k) for k in ("registration", "icao_hex", "prior_observations",
+                                              "registration_source", "registration_observation"))
             and row.get("flight_no") == leg.number and row.get("flight_date") == leg.day
             and row.get("callsign") == flight_no_to_callsign(leg.number)
             and row.get("actual_aircraft") in west.AIRCRAFT_TYPES
@@ -183,7 +195,7 @@ def gaps(directory, current, airports, events, now, retention, *, type_only=None
             if not rows_for_leg:
                 groups[leg.number].append(leg)
             elif type_only is not None and len(rows_for_leg) == 1 and _type_only(rows_for_leg[0], leg):
-                type_only[leg] = rows_for_leg[0]["actual_aircraft"]
+                type_only[leg] = rows_for_leg[0]
     return groups
 
 
@@ -227,7 +239,8 @@ def matches(legs, intervals, directory, current, events, tails, now, *, type_onl
         return []
     if type_only:
         params = query(legs)
-        extra = [leg for leg in type_only if leg.number == legs[0].number
+        extra = [leg for leg, row in type_only.items() if leg.number == legs[0].number
+                 and _type_only(row, leg)
                  and params["from"] <= str(leg.departed.astimezone(UTC).date())
                  and str(leg.landed.astimezone(UTC).date()) < params["to"]]
         legs = [*legs, *extra]
@@ -237,7 +250,15 @@ def matches(legs, intervals, directory, current, events, tails, now, *, type_onl
         if hit is None:
             continue
         event = confirm(leg, hit, tails, now)
-        if event and (not type_only or leg not in type_only or event["actual_aircraft"] == type_only[leg]):
+        base = type_only.get(leg) if type_only else None
+        if event and (not base or event["actual_aircraft"] == base["actual_aircraft"]):
+            if base and base["source"] == leg.source:
+                # The aircraft interval supplies only the registration. Keep
+                # the higher-priority carrier model, clocks and any layout note.
+                event = dict(base, **{k: event[k] for k in (
+                    "registration", "icao_hex", "captured_at", "movement_source",
+                    "registration_source", "registration_observation", "evidence_url", "crosscheck_url"
+                )})
             possible[leg] = event
             if leg.source == "airline_cz":
                 pending[leg.number].append(movement_history.compact(leg.day, west.receipt(leg)[:6]))

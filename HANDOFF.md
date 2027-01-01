@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Keep China Southern's model and add an independently confirmed registration
+
+- [152d98d6 reached production](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53198695306). By 8e3a9ec3, ten automated calls had filled 21 aircraft types and four more registrations. Every matched result had a corresponding snapshot change. TV9844 (LXA–CKG, Dec 23) refreshed to B-6481 on the open 390 px public page at 05:50 and on the 1366 px local page at 05:57, keeping 21:54 and 00:03 (+1) on Dec 23.
+- Verified both clients for all 34 recent cases. At 06:16 both matched 635/683 in the fixed sample (332 CZ, 303 TV, 506 with a tail), all 1,037 controls and all 6,335 Dec 20–31 western sectors. The common 2,294 airline-confirmed western arrivals improved from 2,044 to 2,159 typed, comparing to 20154e9d. No overlapping flights or physically implausible transfers in the timed registration controls.
+- Five more type-only CZ records fell within already required searches. Allow a registration on an unambiguous, exact, matching CZ receipt without widening or initiating a query. Keep the carrier model, clocks, source and complete earlier observation. Attribute the ID separately. Rejected conflicts and disputed/previously credited rows stay intact. In an isolated replay with eight masked known CZ6952 controls all eight IDs matched. Desktop import updated eight then zero, Pages matched all eight. This replay did not add live data. Full tests passed (904 pytest, 62 Node).
+
 ## 2027-01-02 — Reserve identity checks for afternoon and late arrivals
 
 - With 73694fe9 the [04:50 BJT collector](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53197722061) filled Dec 21 TV9845 CTU–LXA with B-8420, A330-200. Left the existing query open in Chrome. The public site at 390 px refreshed at 04:55 and the local FastAPI site at 1366 px at 04:57 without any clicks. Both kept the selected date and 16:51–19:05 clocks. Scheduled PC sync and Pages matched all 1,037 controls, 625/683 recovered types, 494 confirmed registrations and 6,321 western legs on Dec 20–31. The earlier 3U timeout recovered with both Jan 1 legs of 3U6089.

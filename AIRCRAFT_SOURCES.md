@@ -2,7 +2,7 @@
 
 航班号、始发地、目的地、服务日期及实际起降时间来自已保存的[中国南方航空](https://www.csair.com/cn/status/)或[西藏航空](https://www.tibetairlines.com.cn/stdair/homepage)到达记录。只有具备独立落地记录且缺少机型的航段才会触发查询。经停前后逐段核实，不能用另一段、上一次或计划中的飞机代替。未确认的记录继续显示为待核。
 
-同次查询如覆盖其他日期的同一呼号，可以为已有机型的 Trip.com 历史记录补全机号。要求对应航段的日期、起降时刻、机场及原机型全部相符，保留原记录。此项核对不扩大日期范围，不增加请求次数。补全机号与新增机型分别计数。
+同次查询如覆盖同一呼号的其他航段，可以为已有机型的 Trip.com 历史记录和南航实飞回执补全机号。要求对应航段的日期、起降时刻、机场及原机型全部相符，保留原记录。南航回执保留航司机型和实际起降时间，机号另标观测来源。此项核对不扩大日期范围，不增加请求次数。补全机号与新增机型分别计数。
 
 部分机号通过 [Asemanjoo (asemanjoo.ir)](https://asemanjoo.ir/en/data/license) 的历史观测核对。其观测数据包括来自 [adsb.lol](https://www.adsb.lol/) 和 [Airplanes.live](https://airplanes.live/) 的数据（[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)）以及 [adsb.fi](https://adsb.fi/)。机型还需与 tar1090 本地机队索引和适用的机型勘误相符。
 

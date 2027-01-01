@@ -381,10 +381,70 @@ def test_type_only_cannot_initiate_a_query_or_change_an_existing_type(tmp_path, 
     other = replace(LEG, origin="XNN", destination="CTU", scheduled=LEG.scheduled - 160*M,
                     departed=LEG.departed - 160*M, landed=LEG.landed - 160*M)
     assert wi.matches([other], [replace(SEEN, tail="B-1235", model="A19N")],
-                      folder, [row], [], TAILS, NOW, type_only={LEG: "A319"}) == []
+                      folder, [row], [], TAILS, NOW, type_only={LEG: row}) == []
     # Other numbers, dates outside the requested span and empty searches cannot match.
     yesterday = replace(LEG, scheduled=LEG.scheduled - timedelta(days=1),
                         departed=LEG.departed - timedelta(days=1), landed=LEG.landed - timedelta(days=1))
-    assert not wi.matches([yesterday], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: "A319"})
-    assert not wi.matches([CZ], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: "A319"})
-    assert not wi.matches([], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: "A319"})
+    assert not wi.matches([yesterday], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: row})
+    assert not wi.matches([CZ], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: row})
+    assert not wi.matches([], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: row})
+
+
+def _carrier_type(leg):
+    row = dict(_type_row(leg), source=leg.source, model_source=leg.source, actual_aircraft="B738")
+    del row["movement_source"]
+    return row
+
+
+def test_existing_cz_type_keeps_carrier_credit_and_clocks_when_a_tail_is_confirmed(tmp_path, monkeypatch):
+    onward = replace(CZ, origin="URC", destination="XNN", scheduled=CZ.landed + 35*M,
+                     departed=CZ.landed + 46*M, landed=NOW - 45*M)
+    arrivals(tmp_path, CZ, onward)
+    base = _carrier_type(onward)
+    monkeypatch.setitem(TAILS, "B-1235", ("B738", "781234"))
+    requests, state = [], {}
+
+    def handler(request):
+        requests.append(request.url.params)
+        data = response(CZ)
+        data["flights"].extend(response(onward, reg="B-1235", aircraft_type="B738", flight_id=102)["flights"])
+        return httpx.Response(200, json=data)
+
+    mock(monkeypatch, handler)
+    events = run(tmp_path, state, rows=[base])
+    assert requests == [httpx.QueryParams(wi.query([CZ]))]
+    assert state["airframe_history"]["added"] == state["airframe_history"]["tails_added"] == 1
+    merged = apply_evidence([base], events)
+    assert len(merged) == 2
+    second, first = merged
+    assert first["registration"] == "B-1234" and second["registration"] == "B-1235"
+    assert second["source"] == second["model_source"] == second["movement_source"] == "airline_cz"
+    assert second["registration_source"] == "asemanjoo" and second["evidence_url"].endswith("/102")
+    assert second["prior_observations"] == [base]
+    assert all(second[k] == v for k, v in base.items() if k not in {"registration", "icao_hex", "captured_at"})
+    assert apply_evidence(merged, events) == merged
+    assert merge_rows([base], merged) == merge_rows(merged, [base]) == [first, second]
+
+
+@pytest.mark.parametrize("change", [
+    {"movement_source": "airline_tv"}, {"evidence_url": "other"}, {"registration_source": "adsb_lol"},
+    {"model_source": "tar1090"}, {"split_registration": "B-1234"}, {"registration": "B-1234"},
+    {"arr_time_actual": "00:00"}, {"prior_observations": [{"source": "adsb_lol"}]},
+])
+def test_cz_type_enrichment_excludes_disputed_or_already_credited_rows(tmp_path, change):
+    folder = arrivals(tmp_path, CZ)
+    extra = {}
+    assert not wi.gaps(folder, [dict(_carrier_type(CZ), **change)], APS, [], NOW, 30, type_only=extra)
+    assert not extra
+
+
+def test_no_extra_cz_request_and_no_change_of_airline_type(tmp_path, monkeypatch):
+    onward = replace(CZ, origin="URC", destination="XNN", scheduled=CZ.landed + 35*M,
+                     departed=CZ.landed + 46*M, landed=NOW - 45*M)
+    folder = arrivals(tmp_path, onward)
+    row = _carrier_type(onward)
+    mock(monkeypatch, lambda req: pytest.fail("no lookup for a confirmed model alone"))
+    assert not run(tmp_path, {}, rows=[row])
+    interval = replace(SEEN, first=onward.departed, last=onward.landed)
+    assert wi.unique(onward, [interval], NOW) == interval
+    assert wi.matches([CZ], [interval], folder, [row], [], TAILS, NOW, type_only={onward: row}) == []
