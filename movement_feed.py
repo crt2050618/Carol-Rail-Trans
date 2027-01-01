@@ -883,21 +883,70 @@ def _overlap(row, authorities):
         return hits[0]
 
 
-def isolate_stale_routes(rows):
+def _stopover_overlap(row, legs, receipts):
+    """The airline establishes the route. The radar fix identifies only the aircraft."""
+    if len(receipts) != 2 or row.get("source") not in RADAR:
+        return None
+    day, fn = row["flight_date"], row["flight_no"]
+    first, second = sorted(receipts, key=lambda r: r[4])
+    airports = {first[1], first[2], second[2]}
+    if (first[2] != second[1] or len(airports) != 3
+            or {row.get("origin"), row.get("destination")} & airports
+            or not any({r[1], r[2]} <= WEST for r in receipts)
+            or any(r[4][:10] != day or r[5][:10] != day for r in receipts)
+            or not timedelta(minutes=15) <= (datetime.fromisoformat(second[4])
+                                              - datetime.fromisoformat(first[5])) <= timedelta(hours=4)):
+        return None
+    candidates = []
+    for leg in legs:
+        if (leg.get("status") != "landed" or leg.get("split_registration")
+                or leg.get("callsign") != flight_no_to_callsign(fn)
+                or leg.get("model_source") != "tar1090"
+                or leg.get("actual_aircraft") not in AIRCRAFT_TYPES
+                or not leg.get("icao_hex") or not leg.get("registration")
+                or leg.get("dep_date_actual") != day or leg.get("arr_date_actual") != day):
+            continue
+        for _, a, b, sched, off, on, _, tail in receipts:
+            if ((a, b) == (leg["origin"], leg["destination"]) and not tail
+                    and (sched[11:16], off[11:16], on[11:16]) ==
+                    (leg.get("dep_time_sched"), leg.get("dep_time_actual"), leg.get("arr_time_actual"))):
+                candidates.append((leg, (datetime.fromisoformat(off), datetime.fromisoformat(on))))
+    match = _overlap(row, candidates)
+    if match and any(fix.get("source") == match.get("registration_source")
+                     and fix.get("captured_at") == match.get("radar_captured_at")
+                     for _, fix in western_feed.radar_index([row]).get(flight_identity(fn), ())):
+        return match
+
+
+def isolate_stale_routes(rows, arrivals=()):
     """Retain each raw fix. Only disprove its route during a different confirmed flight."""
     from backend.flight_legs import remember
 
     by_flight = defaultdict(list)
+    receipts, stopovers = defaultdict(set), defaultdict(list)
+    for item in arrivals:
+        if item[0][:2] in {"CZ", "TV"}:
+            receipts[item[3][:10], item[0]].add(item)
     for row in rows:
         if window := _actual_window(row):
             by_flight[row["flight_date"], row["flight_no"]].append((row, window))
-    if not by_flight:
+        elif (receipts and row.get("registration_source") in RADAR
+              and row.get("source") == "airline_" + row["flight_no"][:2].lower()):
+            key = row.get("flight_date"), row["flight_no"]
+            if key in receipts:
+                stopovers[key].append(row)
+    if not by_flight and not stopovers:
         return rows
     result = list(rows)
     for i, row in enumerate(rows):
-        options = by_flight.get((row.get("flight_date"), row["flight_no"]))
-        if options and (leg := _overlap(row, options)):
-            result[i] = remember(dict(row, status=PENDING, route_review="airline_overlap",
+        key = row.get("flight_date"), row["flight_no"]
+        options = by_flight.get(key)
+        leg = _overlap(row, options) if options else None
+        if not options and key in stopovers:
+            leg = _stopover_overlap(row, stopovers[key], receipts[key])
+        if leg:
+            review = "airline_overlap" if options else "stopover_overlap"
+            result[i] = remember(dict(row, status=PENDING, route_review=review,
                                       confirmed_origin=leg["origin"],
                                       confirmed_destination=leg["destination"]), row)
     return result
@@ -931,7 +980,14 @@ def reconcile(now, directory, current, index, batch, retention=30):
             observations.extend(ctu)
             stats["airport_ctu"]["matched"] = len(ctu)
         updated = apply_evidence(mark_unresolved(rows, index), observations)
-        updated = isolate_stale_routes(updated)
+        arrivals = ()
+        if any(e.get("source") in {"airline_cz", "airline_tv"} and e.get("registration_source") in RADAR
+               for e in observations):
+            try:
+                _, arrivals = history.read_day(directory.parent / "movements", day)
+            except (ValueError, OSError):
+                pass  # Never invalidate a route without the independent receipts.
+        updated = isolate_stale_routes(updated, arrivals)
         if rows == updated:
             continue
         for i, row in enumerate(updated):

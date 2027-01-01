@@ -7,6 +7,10 @@ import json
 import pytest
 
 from backend import movement_history as history
+from backend.flight_legs import PENDING, visible_rows
+from backend.services.cloud_git import merge_rows, read_rows, save_rows
+from backend.services.providers import VrsBulkRouteIndex
+import movement_feed
 import western_feed as feed
 
 
@@ -133,3 +137,59 @@ def test_recheck_uses_real_clocks_and_does_not_transfer_plane_to_previous_leg(tm
         ("URC", "KHN", "B-1782")]
     assert events[0]["radar_captured_at"] == radar()["captured_at"]
     assert state["today_watch"]["used"] == 29
+
+
+def stopover():
+    raw = radar(origin="CAN", destination="HPG")
+    fix = int(datetime.fromisoformat(DAY+"T13:42+08:00").timestamp())
+    raw["radar_times"] = [[fix, "adsb_fi"]]
+    second = ("CZ6683", "URC", "KHN", DAY+"T11:00+08:00", DAY+"T11:10+08:00",
+              DAY+"T15:55+08:00", "", "")
+    leg = feed.Leg(CZ, *second[:3], *map(datetime.fromisoformat, second[3:6]))
+    event = feed.identify(leg, feed.radar_index([raw]), {"B-1782": ("B738", "780DAE")}, NOW)
+    return raw, event, {arrival(), second}
+
+
+def test_exact_fix_and_two_airline_legs_can_correct_disjoint_stale_route_losslessly(tmp_path):
+    raw, event, receipts = stopover()
+    assert event["registration_source"] == "adsb_fi" and event["radar_captured_at"][11:16] == "13:42"
+    directory = tmp_path / "flights"
+    path = directory / (DAY+".json")
+    save_rows(path, [raw])
+    history.store(tmp_path / "movements", [(CZ, DAY, "CZ6683", receipts)], NOW)
+    movement_feed.reconcile(NOW, directory, [], VrsBulkRouteIndex(), ([event], [], {CZ: {}}))
+    rows = read_rows(path.read_bytes(), DAY)
+    retained = next(r for r in rows if r["origin"] == "CAN")
+    assert retained["status"] == PENDING and retained["route_review"] == "stopover_overlap"
+    assert retained["prior_observations"] == [raw]
+    assert movement_feed.isolate_stale_routes(rows, receipts) == rows
+    for merged in (rows, merge_rows(rows, [raw]), merge_rows([raw], rows)):
+        assert len(merged) == 2
+        assert list(visible_rows(merged, DAY)) == [event]
+
+
+def test_stale_label_needs_matching_donor_and_two_unambiguous_consecutive_legs(tmp_path):
+    raw, event, receipts = stopover()
+    pair = [raw, event]
+    second = next(r for r in receipts if r[1] == "URC")
+    for clocks in ([], [second], [second, arrival(), (*arrival()[:5], DAY+"T10:00+08:00", "", "")],
+                   [second, ("CZ6683", "KHG", "KRY", *arrival()[3:])],
+                   [second, (*arrival()[:5], DAY+"T11:06+08:00", "", "")]):
+        assert movement_feed.isolate_stale_routes(pair, clocks) == pair
+    for change in ({"registration_source": "adsb_lol"}, {"radar_captured_at": DAY+"T13:07+08:00"},
+                   {"model_source": "airline_cz"}, {"dep_time_actual": "11:12"},
+                   {"source": "airline_tv"}, {"status": "scheduled"}, {"registration": "B-1001"},
+                   {"split_registration": "B-1782"}, {"icao_hex": "780DEF"}, {"actual_aircraft": "B38M"}):
+        pair = [raw, dict(event, **change)]
+        assert movement_feed.isolate_stale_routes(pair, receipts) == pair
+    for change in ({"origin": "KHG"}, {"destination": "URC"}, {"prior_observations": [radar()]},
+                   {"source": "manual_import"}, {"captured_at": DAY+"T11:11+08:00"},
+                   {"radar_times": []}, {"callsign": "CSN0001"}):
+        pair = [dict(raw, **change), event]
+        assert movement_feed.isolate_stale_routes(pair, receipts) == pair
+    path = tmp_path / "flights" / (DAY+".json")
+    save_rows(path, [raw])
+    (tmp_path / "movements").mkdir()
+    (tmp_path / "movements" / path.name).write_text("{}", encoding="utf8")
+    movement_feed.reconcile(NOW, path.parent, [], VrsBulkRouteIndex(), ([event], [], {CZ: {}}))
+    assert list(visible_rows(read_rows(path.read_bytes(), DAY), DAY)) == [raw, event]

@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Verified stopover recovery and correction of stale route labels
+
+- The 5ec3877 queue completed all 12 selected historical lookups in the scheduled sweeps. Comparing the pre-release Dec 30 and 31 files with fcc65177 shows ten additional confirmed legs with aircraft (six CZ and four TV). The two remaining TV searches had no qualifying additional mainland legs. TV9955 CTU–PEK on Dec 31 was airborne 14:21–16:33 BJT with B-8951 at 16:16:33. No inference about BPX–CTU.
+- Manually checked public CZ by-number responses for eight incorrectly labeled flights on Dec 25/27/28 and seven unqueued Dec 30 cases. Reconciled 15 new airline receipts with the radar fixes inside the actual windows. Corrected eight routes on CZ6683/6684 and CZ5557/5558, added five more on CZ6971, CZ8235/8236 and CZ8625/8626. Two SYX legs were already identified. These 13 and the ten scheduled recoveries are separate from the original 683.
+- For a disjoint radar label the new guard requires two unambiguous consecutive airline legs and the precise matching donor fix. All fixes must be inside the actual interval and match the aircraft. Never overwrite a manual record, invent a tail, or transfer a tail across legs. The eight original labels remain in prior observations. After merging all four dates with incoming afternoon data, 277,111 other rows were unchanged. Full offline Pages and database-copy checks matched all 13 legs. All 870,832 original IDs remained, integrity checks passed, and a repeat sync made no writes. 740 Python and 60 JS tests passed with the existing Starlette warning.
+- The PC checkout caught up at 17:37 BJT after a stalled Git fetch. Received 14,001 inserts and 1,411 updates, published 121 local rows in 64b488bb. All 1,037 original identified legs and 580/683 recoveries still matched the PC database.
+
 ## 2027-01-01 — Morning checks for overlooked CZ/TV stopovers
 
 - Dec 31 closeout on Jan 1 at 08:28 BJT matched 140 completed CZ/TV legs on desktop and Pages across the daily monitor. All 83 monitored directions were checked, 60 of the 140 had types, and 16 arrivals appeared in the overnight catch-up. The morning plan includes an earlier URC–QSZ check at 10:50 BJT if capacity permits.
