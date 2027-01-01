@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Distinguish the confirmed A320 on Dec 29 from Dec 28
+
+- [Late CZ deployment](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53173296504) succeeded. The 01:29 BJT run recovered both Jan 1 CZ6920 segments, including URC–AKU 23:34–00:39 (+1) without assigning the flight's earlier registration to the second leg.
+- [China Southern actual status](https://www.csair.com/cn/status/) returned **A320 and 32C on each individual completed leg** of Dec 29 CZ6182 URC–HET 16:03–18:46 and HET–CGQ 20:11–21:54. [Carrier layout](https://www.csair.com/sg/zh/tourguide/flight_service/cabin_layout/kongke/1cn6glc00sard.shtml) and five independently identified segments on two dates agree (B-6946, B-9951, B-2406). Both type-only rows keep the registration empty. Only URC–HET is in the fixed Dec 20–29 cohort, taking it to 595/683 (CZ 316, TV 279) once deployed. No global A320 alias or inference from cz_fleet. Require the explicit model and matching layout on the same completed carrier record. Reject mixed layouts, missing models and conflicting in-flight signals. A later verified radar registration can supersede it.
+- On Dec 28 the same number carried the ambiguous 32N code. Only add the missing dated HET–CGQ actual departure and landing, no type on either leg. Preserve the existing URC–HET movement and never carry over a type from Dec 29.
+- The two-day preflight kept all 143,731 earlier flight rows, checked the 141,982 published rows in a local Pages build and preserved 897,528 IDs and 67,133 history rows in a SQLite copy. Zero second-import writes. 807 pytest passed with the existing Starlette warning and 61 JS tests passed.
+
 ## 2027-01-02 — Look up late CZ stopovers that lack a takeoff notice
 
 - [Automated run](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53170416646) confirmed 3U6136 on Jan 1 as A319 B-6445 at 21:22–23:47. It also identified CZ6820 on two dates, TV9924 B-6440 and the NAO–LXA leg of TV9990 via its independent 22:14 radar hit. The desktop's 01:16 scheduled sync and the published mobile-width page agreed on those flights and CZ6870. Next, [9d283815](https://github.com/crt2050618/Carol-Rail-Trans/commit/9d283815) recovered both legs of CZ6974 including 22:23–00:45 (+1).

@@ -235,6 +235,45 @@ def test_cz_ambiguous_32n_needs_independent_registration():
     assert improved["actual_aircraft"] == "A20N" and improved["prior_observations"] == [old]
 
 
+def test_cz_32c_needs_the_actual_aircraft_and_one_exact_layout():
+    item = dict(CZ, acfleet="A320", smplAcfleet="32C")
+    leg, = parse("airline_cz", [item, item], "URCKHG")
+    out = w.identify(leg, {}, TAILS, NOW)
+    assert (out["actual_aircraft"], out["registration"], out["icao_hex"]) == ("A320", "", "")
+    assert out["model_source"] == "airline_cz" and out["airline_layout"] == "32C"
+    assert out["model_url"].startswith("https://www.csair.com/")
+    assert not w.identify(leg, {}, TAILS, leg.landed - timedelta(seconds=1))
+    assert w.receipt(leg) == w.receipt(w._leg("airline_cz", item))
+    assert not w.identify(w._leg("airline_cz", item), {}, TAILS, NOW)
+    for row in (dict(item, acfleet=""), dict(item, acfleet="A320NEO"), dict(item, smplAcfleet=None),
+                dict(item, smplAcfleet="32N"), dict(item, smplAcfleet="32X")):
+        unknown, = parse("airline_cz", [row], "URCKHG")
+        assert w.identify(unknown, {}, TAILS, NOW) is None
+    for mixed in ([item, dict(item, smplAcfleet="32X")], [dict(item, smplAcfleet=""), item]):
+        conflict, = parse("airline_cz", mixed, "URCKHG")
+        assert w.identify(conflict, {}, TAILS, NOW) is None
+        assert w.receipt(conflict) == w.receipt(leg)
+    assert not parse("airline_cz", [dict(item, transArp="KCA")], "URCKHG")
+    assert not parse("airline_cz", [dict(item, actArvDt="")], "URCKHG")
+
+
+def test_cz_32c_retains_direct_radar_priority_and_rejects_conflicts():
+    item = dict(CZ, acfleet="A320", smplAcfleet="32C")
+    leg, = parse("airline_cz", [item], "URCKHG")
+    hit = dict(HIT, callsign="CSN1234", flight_no="CZ1234", icao_hex="780001",
+               captured_at=DATE+"T23:31:00+08:00", registration="B-123A", actual_aircraft="A20N")
+    verified = w.identify(leg, w.radar_index([hit]), TAILS, NOW)
+    assert verified["registration"] == "B-123A" and verified["actual_aircraft"] == "A20N"
+    assert "airline_layout" not in verified
+    conflict = dict(hit, icao_hex="780002")
+    assert w.identify(leg, w.radar_index([conflict]), TAILS, NOW) is None
+    earlier = dict(hit, captured_at=DATE+"T20:31:00+08:00")
+    assert not w.identify(leg, w.radar_index([earlier]), TAILS, NOW)["registration"]
+    old = w.identify(leg, {}, TAILS, NOW)
+    improved, = apply_evidence([old], [verified])
+    assert improved["actual_aircraft"] == "A20N" and improved["prior_observations"] == [old]
+
+
 def test_cz_a320neo_label_needs_timed_variant_evidence():
     leg, = parse("airline_cz", [dict(CZ, acfleet="A320NEO")], "URCKHG")
     tails = {**TAILS, "B-8847": ("A320", "7803CC")}

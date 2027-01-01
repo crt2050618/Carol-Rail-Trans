@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import json
 import re
@@ -76,6 +76,9 @@ class Leg:
     landed: datetime
     model: str = ""
     registration: str = ""
+    # An additional field on the current operating carrier response only.
+    # Never change a saved movement or infer a variant on replay from its family.
+    layout: str = ""
 
     @property
     def day(self):
@@ -142,6 +145,7 @@ def parse(source, payload, query, day, airports, now):
                    for item in (group.get("FlightLegInfo") or [])]
     carrier = source.removeprefix("airline_").upper()
     legs = defaultdict(set)
+    layouts = defaultdict(set)
     for item in payload:
         try:
             leg = _leg(source, item)
@@ -156,9 +160,13 @@ def parse(source, payload, query, day, airports, now):
                     or leg.landed > now + timedelta(minutes=2)):
                 continue
             legs[leg.number, a].add(leg)
+            if source == "airline_cz" and leg.model == "A320":
+                layouts[leg].add(str(item.get("smplAcfleet") or ""))
         except (KeyError, ValueError, TypeError, AttributeError):
             continue
-    return [next(iter(group)) for group in legs.values() if len(group) == 1]
+    unique = (next(iter(group)) for group in legs.values() if len(group) == 1)
+    return [replace(leg, layout="32C") if layouts.get(leg) == {"32C"} else leg
+            for leg in unique]
 
 
 def _note_cz_cancellations(watch, payload, pair, now):
@@ -391,6 +399,18 @@ def identify(leg, sightings, tails, now):
     elif full:
         model, hx = full, ""
         extra["model_source"] = leg.source
+    elif (leg.source == "airline_cz" and leg.model == "A320" and leg.layout == "32C"
+          and leg.landed <= now):
+        # CZ publishes 32C as its 168-seat A320. Require the completed leg's
+        # explicit A320 as well. Never rescue a rejected in-flight identity
+        # with the layout, or apply this to 32N, a generic A320 or other airlines.
+        if any(leg.departed <= at <= leg.landed for at, _ in sightings.get(leg.number, ())):
+            return None
+        model, hx = "A320", ""
+        extra.update(model_source=leg.source, reported_aircraft=leg.model,
+                     airline_layout=leg.layout,
+                     model_url="https://www.csair.com/sg/zh/tourguide/flight_service/"
+                               "cabin_layout/kongke/1cn6glc00sard.shtml")
     else:
         return None
     if model not in AIRCRAFT_TYPES:
