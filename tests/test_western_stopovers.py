@@ -168,6 +168,60 @@ def test_exact_fix_and_two_airline_legs_can_correct_disjoint_stale_route_lossles
         assert list(visible_rows(merged, DAY)) == [event]
 
 
+def corrected_plateau_flight():
+    # TV6050 on Dec 30. The precise donor fix survives only in the earlier report.
+    day = "2026-12-30"
+    def receipt(a, b, sched, off, on):
+        clocks = [day + "T" + clock + "+08:00" for clock in (sched, off, on)]
+        return ("TV6050", a, b, *clocks, "", "")
+
+    first = receipt("XUZ", "YBP", "16:50", "16:52", "19:28")
+    second = receipt("YBP", "KMG", "20:10", "20:23", "22:25")
+    prior = radar("TV6050", day, origin="NKG", destination="XNN", registration="B-320G",
+                  icao_hex="7819DA", actual_aircraft="A19N", captured_at=day+"T17:57:53+08:00",
+                  radar_times=[[1798624739, "adsb_fi"]])
+    raw = dict(prior, actual_aircraft="A319", captured_at=day+"T18:23:01+08:00",
+               radar_times=[], prior_observations=[prior])
+    leg = feed.Leg("airline_tv", *first[:3], *map(datetime.fromisoformat, first[3:6]))
+    event = feed.identify(leg, feed.radar_index([raw]), {"B-320G": ("A19N", "7819DA")}, NOW)
+    return raw, event, {first, second}
+
+
+def test_verified_airframe_correction_preserves_all_fixes_and_stale_label():
+    raw, event, receipts = corrected_plateau_flight()
+    assert event["model_source"] == "airframe_reference" and event["actual_aircraft"] == "A319"
+    assert event["radar_captured_at"][11:19] == "17:58:59"
+    rows = movement_feed.isolate_stale_routes([raw, event], receipts)
+    retained = rows[0]
+    assert retained["status"] == PENDING and retained["route_review"] == "stopover_overlap"
+    assert (retained["confirmed_origin"], retained["confirmed_destination"]) == ("XUZ", "YBP")
+    assert retained["prior_observations"] == raw["prior_observations"] + [
+        {k: v for k, v in raw.items() if k != "prior_observations"}]
+    assert movement_feed.isolate_stale_routes(rows, receipts) == rows
+    for merged in (rows, merge_rows(rows, [raw]), merge_rows([raw], rows)):
+        assert list(visible_rows(merged, raw["flight_date"])) == [event]
+
+
+def test_corrected_overlap_rejects_uncorroborated_or_mixed_fixes():
+    raw, event, receipts = corrected_plateau_flight()
+    old = raw["prior_observations"][0]
+    for change in ({"source": "manual_import"}, {"origin": "URC"}, {"destination": "KMG"},
+                   {"callsign": "TBA6049"}, {"flight_no": "TV6049"}, {"icao_hex": "7819DB"},
+                   {"registration": "B-320F"}, {"flight_date": DAY}, {"actual_aircraft": "A319"},
+                   {"prior_observations": [old]}, {"status": "landed"}, {"dep_time_actual": "16:52"},
+                   {"captured_at": "2026-12-30T21:00:00+08:00"}, {"radar_times": []},
+                   {"radar_times": old["radar_times"] + [[1798635600, "adsb_lol"]]}):
+        pair = [dict(raw, prior_observations=[dict(old, **change)]), event]
+        assert movement_feed.isolate_stale_routes(pair, receipts) == pair
+    for change in ({"model_url": "unverified"}, {"model_source": "tar1090"}, {"actual_aircraft": "A19N"}):
+        pair = [raw, dict(event, **change)]
+        assert movement_feed.isolate_stale_routes(pair, receipts) == pair
+    for change in ({"model_url": "unverified"}, {"actual_aircraft": "A321"},
+                   {"prior_observations": [old, None]}, {"status": "scheduled"}):
+        pair = [dict(raw, **change), event]
+        assert movement_feed.isolate_stale_routes(pair, receipts) == pair
+
+
 def test_stale_label_needs_matching_donor_and_two_unambiguous_consecutive_legs(tmp_path):
     raw, event, receipts = stopover()
     pair = [raw, event]

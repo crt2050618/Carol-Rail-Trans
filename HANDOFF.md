@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Confirm Ngari and Alar equipment and retain superseded radar fixes
+
+- The 03:34 BJT cloud run picked up 43 CZ and 57 TV directions alongside the existing 18 for 3U. The scheduled public site showed the same counts at 03:37. Only verified aircraft enter analytics.
+- Added 36 distinct airline arrival receipts. Of 35 verified aircraft rows, 17 add visible legs and 18 confirm existing models and registrations with airline clocks. These are additional to the original 598/683. Includes TV9747/8 TFU–NGQ both ways on Dec 28, Dec 30 and Jan 1 (A319neo), CZ5565/6 URC–ACF Dec 31 (737 MAX 8) via explicit dated equipment codes and matched arrival clocks. Dec 26 URC–ACF remains a clock-only pair. TV9996 Jan 1 XIY–LXA morning B-32C1 is independent of the evening SHE–XIY B-32C0.
+- For Dec 30 TV6049 and TV6050, both sets of two consecutive airline arrivals disprove the disjoint XNN–NKG and reverse radar labels. Preserve both as route_pending with their originals. Recheck each historical fix, the exact donor, the dated B-320G / 7819DA A19N to A319 correction and its source before using the YBP–XUZ and XUZ–YBP intervals. Do not transfer the registration to the other legs. No relaxation for unrelated history, single receipts, or inconsistent observations.
+- 846 pytest and 62 JS passed. Six-date Pages test and two imports on a PC copy retained 903,792 IDs and 67,951 history IDs. The replay made zero inserts or updates. Verified 35 accepted records and both disjoint labels hidden on each copy.
+
 ## 2027-01-02 — Daily airline checks for 17 additional directions, including Ngari and Alar
 
 - [7eeea1f2 deployed](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53187056686). As of 03:26 BJT, scheduled PC sync and public Pages (390 px) agreed on all six new TV9867/8 legs, 598/683 (463 registrations), 1,037/1,037 prior controls and 6,276 typed western legs on Dec 20–31 (6,194 at 20154e9d). No change to an identified tail. The original 83 airline/direction pairs stay a separate fixed cohort.

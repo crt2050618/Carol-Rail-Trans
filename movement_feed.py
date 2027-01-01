@@ -19,8 +19,9 @@ from western_feed import PLATEAU, WEST
 from backend import movement_history as history
 from backend.flight_legs import PENDING, RADAR, observed
 
-from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, flight_identity, flight_no_to_callsign,
-                                  get_airport_info, normalize_aircraft_code, normalize_registration)
+from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, airframe_correction,
+                                  flight_identity, flight_no_to_callsign, get_airport_info,
+                                  normalize_aircraft_code, normalize_registration)
 
 BJT = timezone(timedelta(hours=8))
 HNA = "https://new.hnair.com/hainanair/ibe/common/flightDynamic"
@@ -896,6 +897,39 @@ def _overlap(row, authorities):
         return hits[0]
 
 
+def _corrected_overlap(row, candidates):
+    """Recheck all fixes on a documented type correction, including the original report."""
+    prior = row.get("prior_observations", [])
+    if not isinstance(prior, list) or not row.get("registration") or not row.get("icao_hex"):
+        return None
+    current = {k: v for k, v in row.items() if k != "prior_observations"}
+    identity = ("flight_date", "flight_no", "origin", "destination", "registration", "icao_hex", "callsign")
+    match = None
+    corrected = False
+    for fix in (current, *prior):
+        if (not isinstance(fix, dict) or any(fix.get(k) != row.get(k) for k in identity)
+                or "prior_observations" in fix or fix.get("route_review") or fix.get("registration_source")
+                or any(fix.get(k) for k in ("dep_time_actual", "arr_time_actual", "dep_time_sched"))
+                or not isinstance(fix.get("actual_aircraft"), str)):
+            return None
+        correction = airframe_correction(fix["registration"], fix["icao_hex"],
+                                         fix["actual_aircraft"], fix["flight_date"])
+        if correction:
+            corrected = True
+            fix = dict(fix, actual_aircraft=correction[0])
+        hit = _overlap(fix, candidates)
+        if not hit or (match and hit is not match):
+            return None
+        expected = hit["actual_aircraft"], hit.get("model_url")
+        if correction and correction != expected:
+            return None
+        if fix.get("model_source") or fix.get("model_url"):
+            if fix.get("model_source") != "airframe_reference" or fix.get("model_url") != expected[1]:
+                return None
+        match = hit
+    return match if corrected else None
+
+
 def _stopover_overlap(row, legs, receipts):
     """The airline establishes the route. The radar fix identifies only the aircraft."""
     if len(receipts) != 2 or row.get("source") not in RADAR:
@@ -910,11 +944,11 @@ def _stopover_overlap(row, legs, receipts):
             or not timedelta(minutes=15) <= (datetime.fromisoformat(second[4])
                                               - datetime.fromisoformat(first[5])) <= timedelta(hours=4)):
         return None
-    candidates = []
+    candidates, corrected = [], []
     for leg in legs:
         if (leg.get("status") != "landed" or leg.get("split_registration")
                 or leg.get("callsign") != flight_no_to_callsign(fn)
-                or leg.get("model_source") != "tar1090"
+                or leg.get("model_source") not in ("tar1090", "airframe_reference")
                 or leg.get("actual_aircraft") not in AIRCRAFT_TYPES
                 or not leg.get("icao_hex") or not leg.get("registration")
                 or leg.get("dep_date_actual") != day or leg.get("arr_date_actual") != day):
@@ -923,8 +957,11 @@ def _stopover_overlap(row, legs, receipts):
             if ((a, b) == (leg["origin"], leg["destination"]) and not tail
                     and (sched[11:16], off[11:16], on[11:16]) ==
                     (leg.get("dep_time_sched"), leg.get("dep_time_actual"), leg.get("arr_time_actual"))):
-                candidates.append((leg, (datetime.fromisoformat(off), datetime.fromisoformat(on))))
+                target = corrected if leg["model_source"] == "airframe_reference" else candidates
+                target.append((leg, (datetime.fromisoformat(off), datetime.fromisoformat(on))))
     match = _overlap(row, candidates)
+    if not match and corrected:
+        match = _corrected_overlap(row, corrected)
     if match and any(fix.get("source") == match.get("registration_source")
                      and fix.get("captured_at") == match.get("radar_captured_at")
                      for _, fix in western_feed.radar_index([row]).get(flight_identity(fn), ())):
