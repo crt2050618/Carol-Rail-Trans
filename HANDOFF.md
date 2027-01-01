@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Verify the aircraft change at Xining and two Zhaotong flights
+
+- [Archive #42](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53180589217) replayed Dec 20 without moving the Dec 30 normal cursor. d309623b retained all 63,544 keys, added 1,076 rows and resolved one additional segment. All 1,077 new typed legs (191 regional) were overseas, none of the three western gaps. [Pages](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53182000987) at 02:40 BJT and scheduled PC import at 02:46 matched every one. The separate 12-day western comparison 20154e9d to d309623b reached 6,266 (+72), all matched on PC and Pages.
+- Dec 20 TV9868 XNN–CTU 17:06–18:17 BJT has its own dated aircraft observation, B-6438, 7806DB, A319. The earlier YUS–XNN remains B-6436. The [carrier](https://www.tibetairlines.com.cn/stdair/homepage) supplies the flight, date, times and route. Manually checked aircraft against [Asemanjoo's operator listing](https://asemanjoo.ir/airline/TV) and [sector listing](https://asemanjoo.ir/en/route/XNN-CTU) as one source. Required both ends to enclose the airline movement, corroborating checks against FR24 on Dec 21 and AirNav on Dec 23, matching registry, earlier independent TBA6095 sighting inbound to XNN, and no conflicting use. Keep the carrier times. No scraping job, third-party route table, track, delay or schedule imported. Do not project the first leg's aircraft onto the second.
+- [B-6438 on Dec 30](https://www.flightradar24.com/data/aircraft/b-6438) also has separate completed records for TV6047 ZAT–SYM and TV6048 SYM–ZAT. Verify each against its own official clocks (including the 21:16 departure). These two are outside the 683. Trial import kept all 901,663 SQLite IDs and 67,603 history IDs, added three and repeated with zero changes. Verified all three against a two-day rebuild of 138,370 visible legs. 836 Python and 62 JS tests passed with one existing Starlette warning.
+- Expected frozen cohort is now 596/683 (CZ 316, TV 280), with 461 registrations. Check live snapshots after publication. No assignment for Dec 20 TV9702 or TV9976, and none for Dec 25/27 from the Dec 30 flight alone.
+
 ## 2027-01-02 — Review otherwise expired western receipts only during archive delays
 
 - [Date parser patch deployed](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53179534958). The catalog remains independently gated to its next eligible daily slot.
