@@ -168,9 +168,13 @@ class SnapshotGit:
                 remaining = timeout - (time.monotonic() - started)
                 error = (p.stderr or b"").lower()
                 transient = (b"operation too slow", b"connection reset", b"early eof",
-                             b"curl 18 ", b"curl 28 ", b"curl 56 ", b"curl 92 ")
+                             b"curl 18 ", b"curl 28 ", b"curl 56 ", b"curl 92 ",
+                             b"could not resolve host", b"failed to connect to ", b"connection timed out",
+                             b"failed to receive handshake", b"ssl_connect: ssl_error_syscall",
+                             b"remote end hung up unexpectedly")
                 refused = (b"authentication", b"permission denied", b"certificate", b"could not read username",
-                           b"returned error: 40", b"returned error: 429", b"repository not found")
+                           b"returned error: 4", b"repository not found", b"access denied", b"retry-after",
+                           b"sec_e_untrusted_root", b"sec_e_wrong_principal", b"rate limit")
                 if (remaining >= 60 and any(s in error for s in transient)
                         and not any(s in error for s in refused)):
                     retry_env = env.copy()

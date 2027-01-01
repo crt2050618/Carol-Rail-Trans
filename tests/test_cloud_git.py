@@ -64,6 +64,13 @@ def test_stalled_fetch_retries_once_inside_budget_without_changing_user_git_conf
 
 @pytest.mark.parametrize("args,diagnostic,elapsed,expected", [
     (("fetch", "origin", "main"), b"early EOF", 90, 2),
+    (("fetch", "origin", "main"), b"schannel: failed to receive handshake", 7, 2),
+    (("fetch", "origin", "main"), b"Failed to connect to example.org port 443", 7, 2),
+    (("fetch", "origin", "main"), b"could not resolve host: example.org", 7, 2),
+    (("fetch", "origin", "main"), b"OpenSSL SSL_connect: SSL_ERROR_SYSCALL", 7, 2),
+    (("fetch", "origin", "main"), b"SEC_E_UNTRUSTED_ROOT; failed to receive handshake", 7, 1),
+    (("fetch", "origin", "main"), b"remote end hung up unexpectedly; retry-after: 60", 7, 1),
+    (("fetch", "origin", "main"), b"rate limit; remote end hung up unexpectedly", 7, 1),
     (("fetch", "origin", "main"), b"connection reset", 315, 1),
     (("fetch", "origin", "main"), b"authentication failed; early EOF", 1, 1),
     (("fetch", "origin", "main"), b"returned error: 429; connection reset", 1, 1),
@@ -408,6 +415,39 @@ def test_background_sync_uses_separate_checkout_and_only_auto_sources(repos):
     assert git(pc, "diff", "--cached", "--name-only") == "notes"
     with get_conn(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0] == 6
+
+
+def test_failed_sync_keeps_only_last_successful_snapshot_and_does_not_advance_it(tmp_path, monkeypatch):
+    import auto_sync
+    import kv_usage
+
+    path = tmp_path / "status.json"
+    monkeypatch.setattr(auto_sync, "HOME", tmp_path)
+    monkeypatch.setattr(kv_usage, "usage", lambda home: None)
+    first = "2027-01-01T12:06:03+08:00"
+    times = iter([first, "2027-01-01T12:16:03+08:00", "2027-01-01T12:26:03+08:00",
+                  "2027-01-01T12:36:03+08:00"])
+    monkeypatch.setattr(auto_sync, "now_iso", lambda: next(times))
+    snapshot = dict(last_run_bjt=first, today_total_flights=160, days_stored=12,
+                    revision="abc1234", western_today={"day": DAY}, radar_health={"sources": {}})
+    monkeypatch.setattr(auto_sync, "synchronize", lambda: dict(snapshot, ok=True, summary="old", other="omit"))
+    assert auto_sync.main() == 0
+
+    def failed():
+        raise RuntimeError("private-detail")
+
+    monkeypatch.setattr(auto_sync, "synchronize", failed)
+    for minute in ("16", "26"):
+        assert auto_sync.main() == 1
+        status = json.loads(path.read_bytes())
+        assert not status["ok"] and status["last_success"] == first and status["checked"][14:16] == minute
+        assert snapshot.items() <= status.items()
+        assert "other" not in status and "private-detail" not in status["summary"]
+    monkeypatch.setattr(auto_sync, "synchronize", lambda: dict(snapshot, ok=True, summary="new"))
+    assert auto_sync.main() == 0 and "last_success" not in json.loads(path.read_bytes())
+    for raw in [b"{", b"[]", b'{"ok":true,"checked":"invalid"}']:
+        path.write_bytes(raw)
+        assert auto_sync._last_snapshot(path) == {}
 
 
 def test_scheduled_fetch_plans_only_from_main_and_resumes_at_a_completed_pack(tmp_path, monkeypatch):

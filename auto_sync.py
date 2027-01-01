@@ -5,6 +5,7 @@ import re
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 from backend.config import BASE_DIR
@@ -98,6 +99,27 @@ def synchronize(home=HOME, remote=REMOTE, db=DB_PATH):
                 **{key: status[key] for key in ("last_run_bjt", "today_total_flights", "days_stored") if key in status}}
 
 
+def _last_snapshot(path):
+    """Keep the last imported data timestamp distinct from the failed attempt."""
+    try:
+        saved = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(saved, dict):
+        return {}
+    when = saved.get("checked") if saved.get("ok") is True else saved.get("last_success")
+    try:
+        stamp = datetime.fromisoformat(when)
+    except (TypeError, ValueError):
+        return {}
+    if not (stamp.tzinfo and isinstance(saved.get("last_run_bjt"), str)
+            and isinstance(saved.get("today_total_flights"), int)):
+        return {}
+    fields = ("last_run_bjt", "today_total_flights", "days_stored", "revision", "records",
+              "western_today", "radar_health")
+    return {"last_success": stamp.isoformat(), **{key: saved[key] for key in fields if key in saved}}
+
+
 def main():
     os.environ["GCM_INTERACTIVE"] = "Never"
     HOME.mkdir(parents=True, exist_ok=True)
@@ -105,7 +127,12 @@ def main():
         result = synchronize()
     except Exception as exc:
         reason = str(exc) if isinstance(exc, SyncError) else type(exc).__name__
-        result = {"ok": False, "summary": f"自动同步未完成，下一轮重试（{reason}）"}
+        previous = _last_snapshot(HOME / "status.json")
+        note = ""
+        if previous:
+            stamp = previous["last_success"][:16].replace("T", " ")
+            note = f"。数据源状态沿用 {stamp} 上次同步结果"
+        result = {"ok": False, "summary": f"自动同步未完成，下一轮重试（{reason}）{note}", **previous}
     result["checked"] = now_iso()
     try:
         from kv_usage import usage

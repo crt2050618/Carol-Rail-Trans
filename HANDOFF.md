@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Keep the last successful PC snapshot visible across connection failures
+
+- A failed 21:46 BJT download initially cleared the last imported timestamp. Retrying at 21:48 imported 457 rows and updated 81. The Windows scheduled run at 21:56 succeeded with no further changes. Repeated failures now keep the last successful snapshot metadata separate from the failed check and visibly mark it as stale. A later success clears the fallback. No raw diagnostics, old quota estimates or arbitrary fields are replayed.
+- The existing single retry for a read-only fetch also handles transient DNS, connect and interrupted handshake errors, within its original time budget. Server refusal, authentication, certificate errors and rate limits still stop immediately. No retry of a rebase or write.
+- 762 Python tests and 60 Node tests passed. Local scheduled server restarted and health verified. No changes to the cloud collection interval or storage format.
+
 ## 2027-01-01 — Resume interrupted PC downloads and verify 587/683 on both clients
 
 - Desktop Git lagged by more than three hours while the hosted app stayed current. One transfer took ~14 minutes versus six minutes allowed for a fetch. The scheduled mirror now reads an optional temporary [treeless commit graph](https://github.blog/open-source/git/get-up-to-speed-with-partial-clone-and-shallow-clone/) after an hour offline. It retains packs every three commits in private refs/aeropattern/catch-up. Only a normal fetch and rebase from origin/main can advance the checkout. No GitHub REST requests, credentials, new services or extra background task. A cold sample of 160 commits was 56,335 bytes.
