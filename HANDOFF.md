@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Reconcile two China Southern service dates against actual clocks
+
+- The public 00:52 snapshot shows the three still-recent departures on Jan 1, while the recovered TV9924 receipt now has a landing and no takeoff notice. [Night collector](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53168041545) recovered TV9924 CTU–LXA at 00:45. It belongs to Jan 1.
+- [CZ6861](https://www.flightradar24.com/data/aircraft/B-1362) on Dec 22 URC–AKU already had a 737-800. Added B-1362 after matching the real 00:32–01:45 (+1) times and [AirNav's](https://www.airnavradar.com/data/registration/B-1362) 73 minutes airborne. The next morning's separate departure was not changed. For [CZ6895](https://www.flightradar24.com/data/aircraft/B-1736) Dec 23 URC–CAN, flight history and [Trip.com](https://in.trip.com/flights/status-cz6895/) both agree with 12:30–16:54. [Airportia](https://www.airportia.com/flights/cz6895/urumqi/guangzhou/) independently lists the departure and B-1736, its estimated arrival was excluded. Both records retain the airline schedule and separate historical schedule. No collector rules changed.
+- On a SQLite copy, one insert and one upgrade preserved all 894,759 record IDs and 66,821 history IDs, with zero changes on repeat. Verified both in a rebuilt Pages snapshot and 139,608 untouched raw rows. Neither changes the unresolved 89. Same code as [94d1f550](https://github.com/crt2050618/Carol-Rail-Trans/commit/94d1f550), Python 801 and JavaScript 61 passed.
+
 ## 2027-01-02 — Keep late takeoffs on the correct service day during refresh
 
 - [Overnight deployment](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53164529555) succeeded. Both clients agreed on all 117 reviewed changes and all six new identities, including CZ5558. By 00:35 BJT [bd00b381](https://github.com/crt2050618/Carol-Rail-Trans/commit/bd00b381) and [82acdbc1](https://github.com/crt2050618/Carol-Rail-Trans/commit/82acdbc1) recovered five Jan 1 sectors from four flight numbers. TV9990 has A319 B-320F for YTY–NAO only. Its separate NAO–LXA receipt arrived at 00:13 (+1) with no aircraft confirmed. Across the original 83 CZ/TV directions, Jan 1 now has 124 confirmed landings including 42 confirmed types, the same 124 on the PC mirror and the public site. The Dec 20–29 cohort remains 594/683.
