@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Two more dated western aircraft and six registrations
+
+- Confirmed Dec 25 [CZ6808 KHG–URC](https://www.flightradar24.com/data/aircraft/b-229g) and [TV9783 LXA–GYS](https://www.airnavradar.com/data/flights/TV9783). The latter has its own completed segment, gate interval, duration, two direct control dates and a separately observed onward leg. Keep the earlier pending radar observation. Counts after this patch are 587/683, CZ 309/353, TV 278/330. 455 have registrations and 132 are type-only. Fixed coverage 1,624/1,720, with 44 CZ and 52 TV still open.
+- Five earlier Dec 24–25 B38M determinations gained individually checked B-229G registrations. Outside the fixed sample, added three aircraft and the missing registration on [CZ6868](https://www.flightradar24.com/data/aircraft/b-323s). Kept airline actual times and independent clocks when they differ, with no change to automated tolerances.
+- Merged on top of eleven simultaneous automated additions and checked all eleven changes in a Pages build and a SQLite copy. All 872,888 prior IDs retained, seven old observations kept in history, no changes on repeat. The [previous eleven](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53122532550) matched in the desktop and public mobile UIs (1366/390 px), with no discrepancies across the original cohort.
+
 ## 2027-01-01 — Five more original sectors identified, 585/683
 
 - Added the actual equipment on CZ3182 CIF–HET for Dec 27 and 29 and CZ8235 URC–CKG for Dec 26, 27 and 29. Local frozen cohort now 1,622/1,720 including all 1,037 earlier identifications. 308/353 CZ and 277/330 TV recovered, 448 with registrations plus 137 types only. Remaining 45 CZ and 53 TV. Six additional Dec 28/30/31 sectors are outside the cohort, including both Dec 28 CZ3182 legs with new official airline times.
