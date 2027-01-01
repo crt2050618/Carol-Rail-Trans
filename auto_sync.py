@@ -10,7 +10,7 @@ from pathlib import Path
 
 from backend.config import BASE_DIR
 from backend.database import DB_PATH, init_db, now_iso
-from backend.services.cloud_git import CACHE_REF, SnapshotGit, SyncError
+from backend.services.cloud_git import CACHE_REF, SnapshotGit, SyncBusy, SyncError
 from backend.services.cloud_sync import _find_git_exe, _sync_snapshots
 
 REMOTE = "https://github.com/crt2050618/Carol-Rail-Trans.git"
@@ -32,6 +32,42 @@ def _scheduled_git(exe, program_files):
     except (OSError, RuntimeError):
         pass
     return exe
+
+
+def _cache_published(git):
+    """Reuse recently published objects when running from a developer checkout.
+
+    Only the private cache ref may move. The normal remote fetch remains
+    mandatory even after a successful local transfer.
+    """
+    upstream = "refs/remotes/origin/main"
+    try:
+        if not (BASE_DIR / ".git").is_dir():
+            return
+        end = time.monotonic() + 20
+        source = SnapshotGit(BASE_DIR, git.exe)
+        if source.run("remote", "get-url", "origin", deadline=end) != REMOTE:
+            return
+        tip = source.run("rev-parse", "--verify", upstream, deadline=end)
+        if not re.fullmatch(r"[0-9a-f]{40}", tip):
+            return
+        refs = git.run("for-each-ref", "--format=%(refname) %(objectname)",
+                       upstream, CACHE_REF, deadline=end)
+        known = dict(line.split() for line in refs.splitlines())
+        if upstream not in known or tip in known.values():
+            return
+        # Skip stale or diverged workspaces, large backlogs and any attempt
+        # to move a newer checkpoint backwards. Never read the working tree.
+        recent = source.run("rev-list", "--first-parent", "--max-count=145",
+                            tip, deadline=end).splitlines()
+        if known[upstream] not in recent:
+            return
+        if CACHE_REF in known and known[CACHE_REF] not in recent:
+            git.run("merge-base", "--is-ancestor", CACHE_REF, upstream, deadline=end)
+        git.run("fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+                str(BASE_DIR.resolve()), f"{tip}:{CACHE_REF}", deadline=end)
+    except (SyncError, OSError, ValueError):
+        return  # Always fall back to the normal GitHub path.
 
 
 def _catch_up(git):
@@ -88,6 +124,8 @@ def synchronize(home=HOME, remote=REMOTE, db=DB_PATH):
             git.run("sparse-checkout", "set", "cloud_data")
         git.run("config", "--local", "user.name", "AeroPattern PC")
         git.run("config", "--local", "user.email", "aeropattern@users.noreply.github.com")
+        if remote == REMOTE:
+            _cache_published(git)
         git.pull(checkpoints=_catch_up(git) if remote == REMOTE else ())
         init_db(db)
         result = _sync_snapshots(db, root / "cloud_data/flights", git, True, automatic=True)
@@ -125,6 +163,12 @@ def main():
     HOME.mkdir(parents=True, exist_ok=True)
     try:
         result = synchronize()
+    except SyncBusy as exc:
+        # The owner will publish its result. Do not race it with stale data
+        # or count an overlapping timer as a failed download.
+        if sys.stdout:
+            print(str(exc))
+        return 0
     except Exception as exc:
         reason = str(exc) if isinstance(exc, SyncError) else type(exc).__name__
         previous = _last_snapshot(HOME / "status.json")

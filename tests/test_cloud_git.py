@@ -417,6 +417,139 @@ def test_background_sync_uses_separate_checkout_and_only_auto_sources(repos):
         assert conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0] == 6
 
 
+def test_published_cache_ignores_local_and_unpublished_edits_and_still_fetches(repos, monkeypatch):
+    import auto_sync
+    pc, cloud = repos
+    monkeypatch.setattr(auto_sync, "BASE_DIR", pc)
+    monkeypatch.setattr(auto_sync, "REMOTE", git(pc, "remote", "get-url", "origin"))
+    mirror = SnapshotGit(cloud, "git")
+    before = git(cloud, "rev-parse", "HEAD")
+    commit(pc, [BASE, dict(BASE, flight_no="CZ6827")], "11")
+    git(pc, "push", "origin", "main")
+    published = git(pc, "rev-parse", "HEAD")
+    commit(pc, [BASE, dict(BASE, flight_no="TV9917")], "12", extra=True)
+    (pc / "notes").write_text("work in progress")
+    git(pc, "add", "notes")
+    pc_status = git(pc, "status", "--porcelain")
+    with mirror.exclusive():
+        auto_sync._cache_published(mirror)
+        assert git(cloud, "rev-parse", auto_sync.CACHE_REF) == published
+        assert git(cloud, "rev-parse", "origin/main") == git(cloud, "rev-parse", "HEAD") == before
+        assert not (cloud / "notes").exists()
+        assert json.loads((cloud / FILE).read_bytes()) == [BASE]
+        auto_sync._cache_published(mirror)
+        mirror.pull()
+    assert git(pc, "status", "--porcelain") == pc_status
+    assert git(cloud, "rev-parse", "HEAD") == git(cloud, "rev-parse", "origin/main") == published
+    assert {r["flight_no"] for r in json.loads((cloud / FILE).read_bytes())} == {"CA101", "CZ6827"}
+    assert_clean(cloud)
+
+
+def test_cache_skips_wrong_remote_stale_checkout_and_non_fast_forward(repos, monkeypatch):
+    import auto_sync
+    pc, cloud = repos
+    monkeypatch.setattr(auto_sync, "BASE_DIR", pc)
+    mirror = SnapshotGit(cloud, "git")
+    commit(pc, [BASE], "11")
+    git(pc, "push", "origin", "main")
+    auto_sync._cache_published(mirror)
+    assert not git(cloud, "for-each-ref", auto_sync.CACHE_REF)
+    monkeypatch.setattr(auto_sync, "REMOTE", git(pc, "remote", "get-url", "origin"))
+    git(cloud, "pull", "--ff-only")
+    commit(cloud, [BASE], "12")
+    git(cloud, "push", "origin", "main")
+    auto_sync._cache_published(mirror)
+    assert not git(cloud, "for-each-ref", auto_sync.CACHE_REF)
+    # A newer cache checkpoint cannot be replaced by an older workspace.
+    git(pc, "pull", "--ff-only")
+    commit(pc, [BASE], "13")
+    git(pc, "push", "origin", "main")
+    commit(cloud, [BASE], "14")
+    newer = git(cloud, "rev-parse", "HEAD")
+    git(cloud, "update-ref", auto_sync.CACHE_REF, newer)
+    auto_sync._cache_published(mirror)
+    assert git(cloud, "rev-parse", auto_sync.CACHE_REF) == newer
+    assert git(cloud, "rev-parse", "HEAD") == newer
+
+
+def test_scheduled_cache_failure_keeps_remote_fetch_mandatory(repos, monkeypatch):
+    import auto_sync
+    pc, _ = repos
+    home, db = pc.parent / "private", pc.parent / "pc.db"
+    remote = str(pc.parent / "origin")
+    monkeypatch.setattr(auto_sync, "BASE_DIR", pc)
+    monkeypatch.setattr(auto_sync, "REMOTE", remote)
+    assert auto_sync.synchronize(home, remote, db)["ok"]
+    commit(pc, [BASE], "11")
+    git(pc, "push", "origin", "main")
+    calls = []
+    run = SnapshotGit.run
+
+    def fail_local(self, *args, **kwargs):
+        if args[0] == "fetch":
+            calls.append(args)
+            if args[-1].endswith(auto_sync.CACHE_REF):
+                raise SyncError("cache unavailable")
+        return run(self, *args, **kwargs)
+
+    monkeypatch.setattr(SnapshotGit, "run", fail_local)
+    result = auto_sync.synchronize(home, remote, db)
+    assert calls[0][-1].endswith(auto_sync.CACHE_REF) and calls[-1] == ("fetch", "origin", "main")
+    assert result["ok"] and git(pc, "rev-parse", "HEAD").startswith(result["revision"])
+
+
+def test_timer_overlap_leaves_status_owned_by_running_sync(repos, tmp_path, monkeypatch):
+    import auto_sync
+    pc, _ = repos
+    monkeypatch.setattr(auto_sync, "HOME", tmp_path)
+    status = tmp_path / "status.json"
+    status.write_bytes(b'{"ok":true,"revision":"1234567"}')
+    before = status.read_bytes()
+    current = SnapshotGit(pc, "git")
+
+    def overlap():
+        with SnapshotGit(pc, "git").exclusive():
+            pytest.fail("overlapping sync entered checkout")
+
+    monkeypatch.setattr(auto_sync, "synchronize", overlap)
+    with current.exclusive():
+        assert auto_sync.main() == 0
+        assert status.read_bytes() == before
+
+
+def test_local_objects_cannot_substitute_for_failed_upstream_fetch(repos, monkeypatch):
+    import auto_sync
+    pc, _ = repos
+    home, db = pc.parent / "private", pc.parent / "pc.db"
+    remote = str(pc.parent / "origin")
+    monkeypatch.setattr(auto_sync, "BASE_DIR", pc)
+    monkeypatch.setattr(auto_sync, "REMOTE", remote)
+    assert auto_sync.synchronize(home, remote, db)["ok"]
+    checkout = home / "repo"
+    before = git(checkout, "rev-parse", "HEAD")
+    commit(pc, [BASE, dict(BASE, flight_no="CZ6827")], "11")
+    git(pc, "push", "origin", "main")
+    published = git(pc, "rev-parse", "HEAD")
+    run = SnapshotGit.run
+
+    def offline(self, *args, **kwargs):
+        if args == ("fetch", "origin", "main"):
+            raise SyncError("offline")
+        return run(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SnapshotGit, "run", offline)
+        with pytest.raises(SyncError, match="offline"):
+            auto_sync.synchronize(home, remote, db)
+    assert git(checkout, "rev-parse", auto_sync.CACHE_REF) == published
+    assert git(checkout, "rev-parse", "origin/main") == git(checkout, "rev-parse", "HEAD") == before
+    with get_conn(db) as conn:
+        assert not conn.execute("SELECT 1 FROM flight_records WHERE flight_no='CZ6827'").fetchone()
+    assert auto_sync.synchronize(home, remote, db)["ok"]
+    with get_conn(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM flight_records WHERE flight_no='CZ6827'").fetchone()[0] == 1
+
+
 def test_failed_sync_keeps_only_last_successful_snapshot_and_does_not_advance_it(tmp_path, monkeypatch):
     import auto_sync
     import kv_usage

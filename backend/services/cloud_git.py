@@ -1,4 +1,5 @@
 """Guard GitHub snapshot synchronization. Git diagnostics can contain credentials."""
+import errno
 import json
 from backend import cz_context, movement_history
 from backend.flight_dedupe import deduplicate
@@ -25,6 +26,10 @@ CZ_FLEET = re.compile(r"cloud_data/cz_fleet/(\d{4}-\d{2}-\d{2})\.json")
 
 class SyncError(RuntimeError):
     pass
+
+
+class SyncBusy(SyncError):
+    """Another live process owns the private checkout."""
 
 
 def read_rows(raw, day):
@@ -205,7 +210,9 @@ class SnapshotGit:
                     import fcntl
                     fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:
-                raise SyncError("已有同步任务运行，请稍后重试") from exc
+                if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise SyncBusy("已有同步任务运行，请稍后重试") from exc
+                raise SyncError("无法锁定同步仓库") from exc
             yield
 
     def rebasing(self):
