@@ -8,6 +8,20 @@ import update_liveries as lib
 import pytest
 
 
+@pytest.mark.parametrize("display", ["1-January 2027", "01-January-2027", "1 January&nbsp;2027"])
+def test_world_update_date_accepts_published_separators(display):
+    assert lib.parse_world(f"<b>Last Updated:</b> {display}.")[0] == date(2027, 1, 1)
+
+
+@pytest.mark.parametrize("header", [
+    "1-January 2027", "Last Updated: 31-February 2027", "Last Updated: 1-January 20271",
+    "Last Updated: January 2027", "Last Updated: 1-12-2026",
+])
+def test_unverified_catalog_date_still_rejected(header):
+    with pytest.raises(ValueError):
+        lib.parse_world(header)
+
+
 def test_catalog_registration_identity():
     catalog = json.loads(Path("cloud_data/liveries.json").read_bytes())
     aircraft = {}

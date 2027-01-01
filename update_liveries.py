@@ -80,10 +80,11 @@ def clean_theme(theme):
 
 
 def parse_world(page):
-    stamp = re.search(r"Last Updated:\s*(\d{1,2}-[A-Za-z]+-\d{4})", plain(page))
+    # The site prints both "31-December-2026" and "1-January 2027".
+    stamp = re.search(r"Last Updated:\s*(\d{1,2})[- ]([A-Za-z]+)[- ](\d{4})\b", plain(page))
     if not stamp:
         raise ValueError("No source date")
-    updated = datetime.strptime(stamp[1], "%d-%B-%Y").date()
+    updated = datetime.strptime("-".join(stamp.groups()), "%d-%B-%Y").date()
     aircraft = {}
     for row in rows(page):
         values = cells(row)
