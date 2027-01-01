@@ -17,6 +17,7 @@ from backend.flight_legs import (EVIDENCE, PENDING, RADAR, conflicts, global_cou
 from backend.services.collector import is_china_related
 
 STATUS = "cloud_data/latest_status.json"
+CACHE_REF = "refs/aeropattern/catch-up"
 DAILY = re.compile(r"cloud_data/flights/(\d{4}-\d{2}-\d{2})\.json")
 MOVEMENTS = re.compile(r"cloud_data/movements/(\d{4}-\d{2}-\d{2})\.json")
 CZ_FLEET = re.compile(r"cloud_data/cz_fleet/(\d{4}-\d{2}-\d{2})\.json")
@@ -136,7 +137,7 @@ class SnapshotGit:
         self.root = root
         self.exe = exe
 
-    def run(self, *args):
+    def run(self, *args, deadline=None):
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true"}
         # After a PC has been offline, the first pack can contain hours of
         # snapshots. Allow progress on a slow link, but stop a stalled HTTP
@@ -155,6 +156,10 @@ class SnapshotGit:
 
         try:
             started = time.monotonic()
+            if deadline is not None:
+                timeout = min(timeout, deadline - started)
+                if timeout < 10:
+                    raise SyncError("本轮下载时间已用完，下一轮将从已缓存的提交继续")
             p = execute(args, timeout, env)
             # A large pack after hours offline can stall on the first HTTP
             # transfer. Retry only the read-only fetch, within its original
@@ -252,9 +257,24 @@ class SnapshotGit:
         refresh_status(self.root / "cloud_data/flights", versions)
         self.run("add", "--", *sorted(set(conflicts) | {STATUS}))
 
-    def pull(self):
+    def _fetch(self, checkpoints):
+        if not checkpoints:
+            self.run("fetch", "origin", "main")
+            return
+        # A completed pack stays reachable during an interruption. Neither the
+        # worktree nor origin/main moves before the normal authenticated fetch.
+        # Reserve time for the optional graph read in the same six-minute budget.
+        deadline = time.monotonic() + 330
+        for oid in checkpoints:
+            if not isinstance(oid, str) or not re.fullmatch(r"[0-9a-f]{40}", oid):
+                raise SyncError("无效的云端提交标识")
+            self.run("fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+                     "origin", f"{oid}:{CACHE_REF}", deadline=deadline)
+        self.run("fetch", "origin", "main", deadline=deadline)
+
+    def pull(self, *, checkpoints=()):
         self.check()
-        self.run("fetch", "origin", "main")
+        self._fetch(checkpoints)
         pending = self.check_outgoing()
         before = self.run("rev-parse", "HEAD") if pending else None
         try:

@@ -408,3 +408,97 @@ def test_background_sync_uses_separate_checkout_and_only_auto_sources(repos):
     assert git(pc, "diff", "--cached", "--name-only") == "notes"
     with get_conn(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM flight_records").fetchone()[0] == 6
+
+
+def test_scheduled_fetch_plans_only_from_main_and_resumes_at_a_completed_pack(tmp_path, monkeypatch):
+    import auto_sync
+
+    ids = [f"{i:040x}" for i in range(14)]
+    old = "1700000000 " + ids[1] + " refs/remotes/origin/main"
+    lines = old
+    calls = []
+    history = ids[::-1]
+
+    def run(self, cmd, *args, **kwargs):
+        if cmd == "for-each-ref":
+            return lines
+        calls.append(cmd)
+        assert self.root != tmp_path / "repo"
+        if cmd == "clone":
+            assert all(arg in args for arg in ["--filter=tree:0", "--no-checkout", auto_sync.REMOTE])
+            return ""
+        assert cmd == "rev-list" and args == ("--first-parent", "main")
+        if not history:
+            raise SyncError("offline")
+        return "\n".join(history)
+
+    mirror = SnapshotGit(tmp_path / "repo", "git")
+    monkeypatch.setattr(SnapshotGit, "run", run)
+    monkeypatch.setattr(auto_sync.time, "time", lambda: 1700010800)
+    assert auto_sync._catch_up(mirror) == [ids[4], ids[7], ids[10]]
+    lines = old + "\n1700003600 " + ids[4] + " refs/aeropattern/catch-up"
+    assert auto_sync._catch_up(mirror) == [ids[7], ids[10]]
+    history = history[:5]  # No common history.
+    assert auto_sync._catch_up(mirror) == []
+    history = []
+    assert auto_sync._catch_up(mirror) == []
+    assert not list(tmp_path.iterdir())
+    calls.clear()
+    lines = old + "\n1700009000 " + ids[10] + " refs/aeropattern/catch-up"
+    assert auto_sync._catch_up(mirror) == []
+    assert not calls
+
+
+def test_interrupted_scheduled_fetch_resumes_without_advancing_branch_or_origin(repos, monkeypatch):
+    import auto_sync
+
+    pc, cloud = repos
+    initial = git(pc, "rev-parse", "HEAD")
+    ids = [initial]
+    for hour in range(11, 20):
+        commit(cloud, [BASE, dict(BASE, flight_no=f"CA{hour}1")], str(hour))
+        ids.append(git(cloud, "rev-parse", "HEAD"))
+    git(cloud, "push")
+    g = SnapshotGit(pc, "git")
+    original = g.run
+    def cut(cmd, *args, **kwargs):
+        if cmd == "fetch" and args[-1].startswith(ids[6]):
+            raise SyncError("interrupted")
+        return original(cmd, *args, **kwargs)
+
+    with g.exclusive():
+        monkeypatch.setattr(g, "run", cut)
+        with pytest.raises(SyncError, match="interrupted"):
+            g.pull(checkpoints=[ids[3], ids[6]])
+        assert git(pc, "rev-parse", auto_sync.CACHE_REF) == ids[3]
+        assert git(pc, "rev-parse", "origin/main") == git(pc, "rev-parse", "HEAD") == initial
+        assert_clean(pc)
+        monkeypatch.setattr(g, "run", original)
+        g.pull(checkpoints=[ids[6]])
+    assert git(pc, "rev-parse", "HEAD") == ids[-1]
+    assert git(pc, "rev-parse", "origin/main") == ids[-1]
+    assert not git(cloud, "for-each-ref", auto_sync.CACHE_REF)
+    assert_clean(pc)
+
+
+def test_batched_fetch_uses_one_deadline_and_validates_each_checkpoint(tmp_path, monkeypatch):
+    from backend.services import cloud_git
+    calls = []
+    def do(command, **kwargs):
+        calls.append((command, kwargs["timeout"]))
+        return subprocess.CompletedProcess(command, 0, b"")
+
+    clock = iter([0, 2, 71, 173])
+    monkeypatch.setattr(subprocess, "run", do)
+    monkeypatch.setattr(cloud_git, "time", type("Clock", (), {"monotonic": lambda: next(clock)}))
+    g = SnapshotGit(tmp_path, "git")
+    g._fetch(["b" * 40, "c" * 40])
+    assert [c[1] for c in calls] == [328, 259, 157]
+    assert calls[-1][0] == ["git", "fetch", "origin", "main"]
+    assert all("--no-write-fetch-head" in c[0] and "--no-tags" in c[0] for c in calls[:-1])
+    monkeypatch.setattr(cloud_git, "time", type("Clock", (), {"monotonic": lambda: 500}))
+    with pytest.raises(SyncError):
+        g._fetch(["--tags"])
+    with pytest.raises(SyncError):
+        g.run("fetch", "origin", "main", deadline=500)
+    assert len(calls) == 3

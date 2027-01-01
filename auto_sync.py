@@ -1,12 +1,15 @@
 """One-shot scheduled sync. Only the private Git checkout is modified."""
 import json
 import os
+import re
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 from backend.config import BASE_DIR
 from backend.database import DB_PATH, init_db, now_iso
-from backend.services.cloud_git import SnapshotGit, SyncError
+from backend.services.cloud_git import CACHE_REF, SnapshotGit, SyncError
 from backend.services.cloud_sync import _find_git_exe, _sync_snapshots
 
 REMOTE = "https://github.com/crt2050618/Carol-Rail-Trans.git"
@@ -30,6 +33,41 @@ def _scheduled_git(exe, program_files):
     return exe
 
 
+def _catch_up(git):
+    """Read only the public commit graph for a stale private checkout."""
+    lines = git.run("for-each-ref", "--format=%(committerdate:unix) %(objectname) %(refname)",
+                    "refs/remotes/origin/main", CACHE_REF)
+    refs = {}
+    for line in lines.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[0].isdigit() and re.fullmatch(r"[0-9a-f]{40}", fields[1]):
+            refs[fields[2]] = (int(fields[0]), fields[1])
+    origin = refs.get("refs/remotes/origin/main")
+    if not origin:
+        return []
+    stamp, base = max(origin, refs.get(CACHE_REF, origin))
+    age = time.time() - stamp
+    if age < 3600:
+        return []
+    # A separate, treeless clone cannot leave the data checkout with missing
+    # objects or change its Git config. Do not request file names or diffs.
+    depth = min(8192, 32 + int(age // 240))
+    try:
+        with tempfile.TemporaryDirectory(dir=git.root.parent, prefix="commits-") as tmp:
+            end = time.monotonic() + 25
+            SnapshotGit(Path(tmp), git.exe).run(
+                "clone", "--no-checkout", "--no-tags", "--single-branch", "--branch", "main",
+                f"--depth={depth}", "--filter=tree:0", REMOTE, "graph", deadline=end)
+            graph = SnapshotGit(Path(tmp) / "graph", git.exe)
+            commits = graph.run("rev-list", "--first-parent", "main", deadline=end).splitlines()
+            recent = commits[:commits.index(base)]
+    except (SyncError, ValueError, OSError):
+        return []  # This optional optimization must not block an ordinary pull.
+    # Retain a complete pack every three commits. The normal fetch handles
+    # the last few updates and is the only authority for origin/main.
+    return list(reversed(recent))[2:-2:3] if len(recent) >= 6 else []
+
+
 def synchronize(home=HOME, remote=REMOTE, db=DB_PATH):
     home.mkdir(parents=True, exist_ok=True)
     root = home / "repo"
@@ -49,7 +87,7 @@ def synchronize(home=HOME, remote=REMOTE, db=DB_PATH):
             git.run("sparse-checkout", "set", "cloud_data")
         git.run("config", "--local", "user.name", "AeroPattern PC")
         git.run("config", "--local", "user.email", "aeropattern@users.noreply.github.com")
-        git.pull()
+        git.pull(checkpoints=_catch_up(git) if remote == REMOTE else ())
         init_db(db)
         result = _sync_snapshots(db, root / "cloud_data/flights", git, True, automatic=True)
         status = json.loads((root / "cloud_data/latest_status.json").read_bytes())
