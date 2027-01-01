@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Desktop catch-up and verified deployment
+
+- The [43c11d2f deployment](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53120698881) succeeded. Checked 12 published daily hashes (817,900 records at 17:44 BJT), the local SQLite view and both real pages. All 23 stopover recoveries matched, the eight incorrect labels were absent and the 1,617 identified cohort legs agreed on type and registration. The browser test exercised all 23 with actual times at 1366 px on localhost and 390 px on public Pages in both themes. No physical Android test.
+- The scheduled PC sync caught up to a6e9991 at 17:48 BJT. A long fetch had previously stalled with hours of accumulated snapshots. A one-off HTTP/1.1 fetch recovered the mirror. The exact initial Git diagnostic was intentionally redacted. Add one HTTP/1.1 retry for transient transfer errors on `fetch origin main` only, sharing the 360-second budget. Keep user overrides and never retry credentials, push or rebase. No global Git settings changed. 751 Python and 60 JS tests passed with the existing Starlette warning, local web server restarted and health checked.
+
 ## 2027-01-01 — Verified stopover recovery and correction of stale route labels
 
 - The 5ec3877 queue completed all 12 selected historical lookups in the scheduled sweeps. Comparing the pre-release Dec 30 and 31 files with fcc65177 shows ten additional confirmed legs with aircraft (six CZ and four TV). The two remaining TV searches had no qualifying additional mainland legs. TV9955 CTU–PEK on Dec 31 was airborne 14:21–16:33 BJT with B-8951 at 16:16:33. No inference about BPX–CTU.

@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -147,10 +148,30 @@ class SnapshotGit:
             timeout = 150 if args[0] == "pull" else 360
             env.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "256")
             env.setdefault("GIT_HTTP_LOW_SPEED_TIME", "50")
+        def execute(cmd, seconds, environ):
+            return subprocess.run([self.exe, *cmd], cwd=self.root, capture_output=True, timeout=seconds,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                  env=environ)
+
         try:
-            p = subprocess.run([self.exe, *args], cwd=self.root, capture_output=True, timeout=timeout,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                               env=env)
+            started = time.monotonic()
+            p = execute(args, timeout, env)
+            # A large pack after hours offline can stall on the first HTTP
+            # transfer. Retry only the read-only fetch, within its original
+            # wall-clock budget. Never retry a pull, rebase, push or auth error.
+            if p.returncode and args == ("fetch", "origin", "main"):
+                remaining = timeout - (time.monotonic() - started)
+                error = (p.stderr or b"").lower()
+                transient = (b"operation too slow", b"connection reset", b"early eof",
+                             b"curl 18 ", b"curl 28 ", b"curl 56 ", b"curl 92 ")
+                refused = (b"authentication", b"permission denied", b"certificate", b"could not read username",
+                           b"returned error: 40", b"returned error: 429", b"repository not found")
+                if (remaining >= 60 and any(s in error for s in transient)
+                        and not any(s in error for s in refused)):
+                    retry_env = env.copy()
+                    if "GIT_HTTP_LOW_SPEED_TIME" not in os.environ:
+                        retry_env["GIT_HTTP_LOW_SPEED_TIME"] = "120"
+                    p = execute(("-c", "http.version=HTTP/1.1", *args), remaining, retry_env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SyncError(f"Git {args[0]} 无法运行或超时") from exc
         if p.returncode:

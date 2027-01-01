@@ -38,6 +38,58 @@ def test_slow_snapshot_catchup_bounds_stalled_downloads(tmp_path, monkeypatch):
     assert repo.run("status") == "ok"
 
 
+@pytest.mark.parametrize("override", [None, "85"])
+def test_stalled_fetch_retries_once_inside_budget_without_changing_user_git_config(tmp_path, monkeypatch, override):
+    from backend.services import cloud_git
+    if override:
+        monkeypatch.setenv("GIT_HTTP_LOW_SPEED_TIME", override)
+    else:
+        monkeypatch.delenv("GIT_HTTP_LOW_SPEED_TIME", raising=False)
+    calls = []
+    clock = iter([2, 73])
+    monkeypatch.setattr(cloud_git, "time", type("Clock", (), {"monotonic": lambda: next(clock)}))
+
+    def run(cmd, **opts):
+        calls.append((cmd, opts["timeout"], opts["env"]["GIT_HTTP_LOW_SPEED_TIME"]))
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(cmd, 128, b"", b"RPC failed; curl 28 Operation too slow")
+        return subprocess.CompletedProcess(cmd, 0, b"ok")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert SnapshotGit(tmp_path, "git").run("fetch", "origin", "main") == "ok"
+    assert calls == [(["git", "fetch", "origin", "main"], 360, override or "50"),
+                     (["git", "-c", "http.version=HTTP/1.1", "fetch", "origin", "main"], 289, override or "120")]
+    assert os.getenv("GIT_HTTP_LOW_SPEED_TIME") == override
+
+
+@pytest.mark.parametrize("args,diagnostic,elapsed,expected", [
+    (("fetch", "origin", "main"), b"early EOF", 90, 2),
+    (("fetch", "origin", "main"), b"connection reset", 315, 1),
+    (("fetch", "origin", "main"), b"authentication failed; early EOF", 1, 1),
+    (("fetch", "origin", "main"), b"returned error: 429; connection reset", 1, 1),
+    (("fetch", "origin", "main"), b"SSL certificate invalid; curl 56 error", 1, 1),
+    (("fetch", "origin", "main"), b"unknown local error", 1, 1),
+    (("fetch", "alternate", "main"), b"early EOF", 1, 1),
+    (("push", "origin", "main"), b"curl 28 timeout", 1, 1),
+    (("pull", "--rebase", "origin", "main"), b"curl 92 HTTP/2", 1, 1),
+])
+def test_transient_git_retry_is_bounded_and_keeps_diagnostics_private(
+        tmp_path, monkeypatch, args, diagnostic, elapsed, expected):
+    from backend.services import cloud_git
+    calls = []
+    clock = iter([0, elapsed])
+    monkeypatch.setattr(cloud_git, "time", type("Clock", (), {"monotonic": lambda: next(clock)}))
+
+    def run(cmd, **opts):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 128, b"", diagnostic + b" private-detail")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(SyncError) as exc:
+        SnapshotGit(tmp_path, "git").run(*args)
+    assert len(calls) == expected and "private-detail" not in str(exc.value)
+
+
 def git(root, *args):
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True,
                           encoding="utf-8", errors="replace").stdout.strip()
