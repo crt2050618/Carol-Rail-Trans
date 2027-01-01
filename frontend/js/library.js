@@ -475,11 +475,11 @@ window.AeroLibrary = (() => {
     box.replaceChildren(details);
     const same = item => item && item[0] === day && item[1] === origin && item[2] === destination;
     const landed = same(arrival);
-    const tookOff = !landed && day === today && same(departure);
+    const tookOff = !landed && same(departure);
     function clocks() {
       if (landed) details.append(el("span", "today-clock", "实际起飞 " + arrival[3] + " · 到达 " + arrival[4]));
       if (tookOff) details.append(el("span", "today-clock", "实际起飞 " + departure[3] + " · " + departure[4] + " 核查"),
-        el("small", "", "航司尚未确认到达"));
+        el("small", "", "暂未收到到达记录"));
     }
     if (day === today && same(cancellation) && !landed && !tookOff && !row && !code) {
       details.append(el("strong", "", "航司已报取消"),

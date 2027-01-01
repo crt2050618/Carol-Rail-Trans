@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Keep late takeoffs on the correct service day during refresh
+
+- [Overnight deployment](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53164529555) succeeded. Both clients agreed on all 117 reviewed changes and all six new identities, including CZ5558. By 00:35 BJT [bd00b381](https://github.com/crt2050618/Carol-Rail-Trans/commit/bd00b381) and [82acdbc1](https://github.com/crt2050618/Carol-Rail-Trans/commit/82acdbc1) recovered five Jan 1 sectors from four flight numbers. TV9990 has A319 B-320F for YTY–NAO only. Its separate NAO–LXA receipt arrived at 00:13 (+1) with no aircraft confirmed. Across the original 83 CZ/TV directions, Jan 1 now has 124 confirmed landings including 42 confirmed types, the same 124 on the PC mirror and the public site. The Dec 20–29 cohort remains 594/683.
+- The Jan 2 00:18 status had six recent departures still pending across all three carriers, but midnight hid every one. Retain each original date and six-hour expiry through the 02:00 watch rotation. Suppress notices on dated arrivals, keep cancellations scoped to today, and never add takeoffs as landings, aircraft or statistics. Malformed departure lists cannot block the night queue. No additional upstream requests.
+- Reproduced a lost edit on the Pages client by delaying the full day loads until after typing CZ6974 over CZ6988. The full snapshot now updates the displayed data without replacing the new input. Repeated this delayed-download check and verified the four-flight calendar in both themes at 320 and 390 CSS pixels. Verified the same four flights on local desktop after its scheduled sync at 00:46. Python 801 passed (one existing Starlette warning), JavaScript 61 passed.
+
 ## 2027-01-02 — Check actual late departures during unused night slots
 
 - [d06ac6b8 deployment](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53162735356) published at 00:05 BJT. Verified 112/112 targeted changes across PC and Pages plus all six latest flights in desktop Chrome and a mobile viewport. At 00:02, the first Jan 2 snapshot also recovered Dec 31 CZ6870 with the hourly equipment check. Seven Jan 1 actual departures were still missing final airline receipts.

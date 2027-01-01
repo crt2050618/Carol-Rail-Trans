@@ -142,7 +142,7 @@ def closing_flight(source, now, directory, airports, previous, night):
     if source not in ("airline_cz", "airline_tv") or not 15 <= now.hour * 60 + now.minute < 120:
         return None
     yesterday = str(now.date() - timedelta(days=1))
-    if previous.get("day") != yesterday or not previous.get("departures"):
+    if previous.get("day") != yesterday or not isinstance(previous.get("departures"), dict):
         return None
     jobs = night.get("jobs", [])
     if night.get("cursor", 0) != len(jobs):
@@ -166,7 +166,10 @@ def closing_flight(source, now, directory, airports, previous, night):
     completed = {r[:2] for r in saved}
     candidates = {}
     for pair in sorted(follow & windows.keys()):
-        for item in previous["departures"].get(pair, ()):
+        reports = previous["departures"].get(pair)
+        if not isinstance(reports, list):
+            continue
+        for item in reports:
             try:
                 fn, off, seen = item
                 if (not re.fullmatch(source[-2:].upper() + r"[0-9]{3,4}", fn)
@@ -224,6 +227,10 @@ def start(source, today, directory, airports, previous, used):
     if previous.get("day") == yesterday:
         result["follow"] = sorted(set(previous["late"] + previous["failed"]
                                       + [p for _, p in previous["pending"]]))
+        # The new watch starts at 02:00, before some late takeoff notices expire.
+        # Never roll them into today's departures or the next day's checks.
+        if previous.get("departures") and isinstance(previous["departures"], dict):
+            result["previous_departures"] = previous["departures"]
     # Keep the first ten history jobs, overnight work, sixteen gap queries,
     # eight regular searches and all eight delay retries ahead of extra polls.
     reserved = _reserved(result.get("follow", ()))

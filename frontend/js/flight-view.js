@@ -73,6 +73,7 @@ window.AeroView = (() => {
   function boardReports(items, selected, now, cancelled) {
     const bjt = new Date(now + 28800000);
     const day = bjt.toISOString().slice(0,10);
+    const yesterday = new Date(+bjt - 86400000).toISOString().slice(0,10);
     const minute = bjt.getUTCHours()*60 + bjt.getUTCMinutes();
     const clock = value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
       ? Number(value.slice(0,2))*60 + Number(value.slice(3)) : NaN;
@@ -81,10 +82,13 @@ window.AeroView = (() => {
       const [date, a, b, event, checked] = row;
       const stamp = clock(checked);
       const when = clock(event);
-      return date === day && a !== b && /^[A-Z]{3}$/.test(a) && /^[A-Z]{3}$/.test(b)
+      // Both clocks belong to the original service day. Only an actual
+      // takeoff can carry over, and its six-hour limit does not reset.
+      const elapsed = date === day ? minute : !cancelled && date === yesterday ? minute + 1440 : NaN;
+      return a !== b && /^[A-Z]{3}$/.test(a) && /^[A-Z]{3}$/.test(b)
         && (!selected || (a === selected.origin && b === selected.destination))
-        && Number.isFinite(when) && stamp <= minute
-        && (cancelled ? minute - stamp < 360 : when <= stamp && minute - when < 360);
+        && Number.isFinite(when) && stamp <= elapsed
+        && (cancelled ? elapsed - stamp < 360 : when <= stamp && elapsed - when < 360);
     });
   }
   function departures(items, selected = null, now = Date.now()) {
@@ -104,8 +108,8 @@ window.AeroView = (() => {
   function departureList(rows) {
     const panel = el("div", "av-takeaway av-departures");
     panel.append(el("strong", "", "航司已报起飞 · 到达待确认"));
-    for (const [, a, b, off, checked] of rows) {
-      panel.append(el("span", "", a+" → "+b+"　"+off+" 起飞 · "+checked+" 核查（北京时间）"));
+    for (const [date, a, b, off, checked] of rows) {
+      panel.append(el("span", "", date.slice(5).replace("-","/")+"　"+a+" → "+b+"　"+off+" 起飞 · "+checked+" 核查（北京时间）"));
     }
     return panel;
   }
@@ -269,12 +273,12 @@ window.AeroView = (() => {
       .map(item => [item[0],item]));
     const takeoffs = departures(d.departures);
     const matches = item => item[1] === d.origin && item[2] === d.destination;
-    const current = takeoffs.find(matches);
+    const takeoffOn = date => departures(takeoffs).find(item => item[0] === date && matches(item));
     const cancelled = cancellations(d.cancellations);
     const notice = () => cancellations(cancelled).find(matches);
     function photo() {
       cursor.selected = selected;
-      AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected,timed.get(selected),current,notice());
+      AeroLibrary.renderToday(box,d.rows,d.origin,d.destination,d.base,selected,timed.get(selected),takeoffOn(selected),notice());
     }
     const records = new Map(d.rows.map(r=>[r.flight_date,r]));
     function draw() {
@@ -288,7 +292,7 @@ window.AeroView = (() => {
       for (let i=start;i>=offset;i--) {
         const date = dayAt(-i), r = records.get(date);
         const arrived = !r && timed.has(date);
-        const departed = !r && !arrived && current?.[0] === date;
+        const departed = !r && !arrived && !!takeoffOn(date);
         const revoked = !r && !arrived && !departed && cancellation?.[0] === date;
         const type = r ? AeroLibrary.model(r.actual_aircraft) : arrived ? "机型待核" :
           departed ? "到达待确认" : revoked ? "航司已报取消" : "未采集";
@@ -318,7 +322,7 @@ window.AeroView = (() => {
       ? "已识别执飞飞机，起降机场尚未核实。这些观测不计入航线对比和稳定度评分。"
       : "空白表示未采集，不代表停飞。"+(d.sample<7 ? "至少 7 个有效日期才评分。" : "稳定度描述已记录的机型一致性。"));
     hero.append(calendar,takeaway,note);
-    const others = takeoffs.filter(item => item !== current);
+    const others = takeoffs.filter(item => item[0] !== dayAt(0) || !matches(item));
     if (others.length) hero.append(departureList(others));
     const otherCancellations = cancelled.filter(item => !matches(item));
     if (otherCancellations.length) hero.append(cancellationList(otherCancellations));

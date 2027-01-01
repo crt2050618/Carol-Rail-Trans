@@ -224,6 +224,23 @@ test("the temporary takeoff display rejects stale, future and different-leg repo
   assert.equal(departures([sample], leg, now + 86400000).length, 0);
 });
 
+test("a takeoff survives midnight only for the remaining part of its six hours in Beijing", () => {
+  const view = {window:{}, HTMLElement:class {}, customElements:{define(){}}};
+  vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);
+  const {departures, cancellations} = view.window.AeroView;
+  const now = Date.parse("2026-12-31T16:25:00Z");
+  const pair = {origin:"AKU", destination:"URC"};
+  const late = ["2026-12-31","AKU","URC","22:10","23:20"];
+  const today = ["2027-01-01","AKU","URC","00:01","00:08"];
+  const invalid = [["2026-12-30", ...late.slice(1)], ["2027-01-02", ...late.slice(1)],
+    [...late.slice(0,4),"00:01"], [...late.slice(0,3),"18:25","23:20"], [late[0],"URC","AKU",...late.slice(3)]];
+  assert.equal(departures(invalid, pair, now).length, 0);
+  assert.equal(departures([late,today], pair, now).length, 2);
+  assert.equal(cancellations([late], pair, now).length, 0);
+  assert.equal(departures([late], pair, Date.parse("2027-01-01T04:09:59+08:00"))[0], late);
+  assert.equal(departures([late], pair, Date.parse("2027-01-01T04:10:00+08:00")).length, 0);
+});
+
 test("a cancellation needs a fresh notice for today's exact leg, even before scheduled departure", () => {
   const view = {window:{}, HTMLElement:class {}, customElements:{define(){}}};
   vm.runInNewContext(readFileSync(new URL("../frontend/js/flight-view.js", import.meta.url), "utf8"), view);

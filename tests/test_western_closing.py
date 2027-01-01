@@ -1,11 +1,13 @@
 """Catch up airborne western flights without replacing existing night work."""
 import asyncio
 from datetime import datetime, timedelta
+import json
 
 import pytest
 
 from backend import movement_history as h
 from backend.services.providers import VrsBulkRouteIndex
+from backend.services.cloud_git import save_rows
 import western_feed as feed
 import western_watch as watch
 
@@ -47,6 +49,8 @@ def test_closing_uses_duration_only_to_choose_when_to_ask(tmp_path):
 def test_closing_blocks_wrong_leg_bad_departures_and_broken_history(tmp_path):
     previous = checkpoint()
     assert choose(tmp_path, dict(previous, late=[])) is None
+    for invalid in (True, ["not a board"], {"AKUURC": None}):
+        assert choose(tmp_path, dict(previous, departures=invalid)) is None
     for row in (["CZ6870"], ["CZ6870", "bad", "date"], ["CZ0000", "2026-12-31", "2026-12-31"],
                 ["TV6257", *previous["departures"]["AKUURC"][0][1:]]):
         assert choose(tmp_path, dict(previous, departures={"AKUURC": [row]})) is None
@@ -66,6 +70,68 @@ def test_closing_respects_older_queue_retries_and_limits(tmp_path):
     assert choose(tmp_path, previous, dict(jobs=[[f"CZ100{i}", 1] for i in range(4)], cursor=4)) is None
     assert choose(tmp_path, previous, dict(requests=143)) is None
     assert choose(tmp_path, previous, dict(jobs=[["CZ1234", 9]], cursor=1, requests=2)) == "CZ6870"
+
+
+def test_departure_notice_keeps_its_old_day_through_watch_rotation(tmp_path):
+    previous = checkpoint(hour=22)
+    board = {"today_watch": previous}
+    status = {"movement_feed": {"airline_cz": board}}
+    expected = {"CZ6870": [[DAY, "AKU", "URC", "22:10", "23:20"]]}
+    assert h.departures(status, NOW, {("CZ6870", "AKU")}, set()) == expected
+    assert not h.departures(status, NOW, set(), {("CZ6870", "AKU")})
+    assert not h.departures(status, NOW, set())
+    current = watch.start("airline_cz", NOW.date(), tmp_path / "flights", PORTS, previous, 1)
+    board["today_watch"] = current
+    assert "departures" not in current
+    assert h.departures(status, NOW.replace(hour=4, minute=9), set(), set()) == expected
+    assert not h.departures(status, NOW.replace(hour=4, minute=10), set(), set())
+    assert not h.departures(status, NOW + timedelta(days=1), set(), set())
+    # A late departure yesterday cannot cancel out a new notice on today's flight.
+    current["cancellations"] = {"AKUURC": [["CZ6870", "2027-01-01T22:10:00+08:00", NOW.isoformat()]]}
+    assert h.cancellations(status, NOW, set(), expected) == {
+        "CZ6870": [["2027-01-01", "AKU", "URC", "22:10", "00:25"]]}
+    current["departures"] = {"AKUURC": [["CZ6870", "2027-01-01T00:10:00+08:00", NOW.isoformat()]]}
+    assert h.departures(status, NOW, set(), set())["CZ6870"] == [
+        ["2027-01-01", "AKU", "URC", "00:10", "00:25"], *expected["CZ6870"]]
+    previous["departures"]["AKUURC"][0][2] = NOW.isoformat()
+    assert not h.departures(status, NOW, {("CZ6870", "AKU")}, set())
+
+
+def test_midnight_pages_and_local_drop_takeoff_when_arrival_is_recorded(tmp_path, monkeypatch):
+    import build_pages as pages
+
+    class SnapshotTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    monkeypatch.setattr(pages, "datetime", SnapshotTime)
+    path = tmp_path / "latest_status.json"
+    monkeypatch.setattr(pages, "STATUS_PATH", path)
+    status = {"last_run_bjt": NOW.isoformat(),
+              "movement_feed": {"airline_cz": {"today_watch": checkpoint(hour=23)}}}
+    path.write_text(json.dumps(status), encoding="utf-8")
+    flights, movements = tmp_path / "flights", tmp_path / "movements"
+    save_rows(flights / (DAY + ".json"), [dict(
+        flight_date=DAY, flight_no="CZ6809", origin="URC", destination="KHG",
+        actual_aircraft="B738", source="adsb_lol")])
+    save_rows(flights / (str(NOW.date()) + ".json"), [])
+
+    def check():
+        pages.build_pages(tmp_path / "site", flights)
+        idx = json.loads((tmp_path / "site/data/index.json").read_bytes())
+        assert idx["stats"]["total_records"] == 1
+        pending, landed = h.local_times([movements], "CZ6870", DAY, str(NOW.date()), set())
+        assert not landed and pending == idx["awaiting_aircraft"].get("CZ6870", [])
+        local = h.local_departures([movements], "CZ6870", NOW, pending)
+        assert local == idx["board_departures"].get("CZ6870", [])
+        return local, pending
+
+    assert check() == ([[DAY, "AKU", "URC", "23:10", "23:20"]], [])
+    row = ["CZ6870", "AKU", "URC", DAY + "T23:00:00+08:00", DAY + "T23:10:00+08:00",
+           "2027-01-01T00:19:00+08:00", "", ""]
+    h.store(movements, [("airline_cz", DAY, "CZ6870", [row])], NOW)
+    assert check() == ([], [[DAY, "AKU", "URC", "23:10", "00:19(+1)"]])
 
 
 def collect(path, state, events, now=NOW):

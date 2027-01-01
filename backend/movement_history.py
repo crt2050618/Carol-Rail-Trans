@@ -191,18 +191,24 @@ def local_pending(roots, fn, cutoff, today, typed):
     return local_times(roots, fn, cutoff, today, typed)[0]
 
 
-def _board_reports(status, now, blocked, field, carriers):
+def _board_reports(status, now, blocked, field, carriers, *, previous=False):
     """Validate dated status hints without ever creating a movement."""
     now = now.astimezone(BJT)
-    day = str(now.date())
+    service = now.date() - timedelta(days=1) if previous else now.date()
+    day = str(service)
     grouped = defaultdict(set)
     by_number = defaultdict(list)
     for op in carriers:
         try:
             watch = status["movement_feed"]["airline_" + op.lower()]["today_watch"]
-            if watch.get("day") != day or not isinstance(watch.get(field), dict):
+            if watch.get("day") == day:
+                pairs = watch.get(field)
+            elif previous and watch.get("day") == str(now.date()):
+                pairs = watch.get("previous_departures")
+            else:
                 continue
-            pairs = watch[field]
+            if not isinstance(pairs, dict):
+                continue
         except (AttributeError, KeyError, TypeError):
             continue
         for pair, reports in pairs.items():
@@ -215,7 +221,7 @@ def _board_reports(status, now, blocked, field, carriers):
                     event, checked = map(datetime.fromisoformat, (clock, stamp))
                     start = checked if field == "cancellations" else event
                     if (not re.fullmatch(op + r"\d{3,4}", fn) or (fn, pair[:3]) in blocked
-                            or any(t.utcoffset() != timedelta(hours=8) or t.date() != now.date()
+                            or any(t.utcoffset() != timedelta(hours=8) or t.date() != service
                                    for t in (event, checked))
                             or not start <= checked <= now < start + timedelta(hours=6)):
                         continue
@@ -229,13 +235,20 @@ def _board_reports(status, now, blocked, field, carriers):
     return dict(by_number)
 
 
-def departures(status, now, completed):
-    return _board_reports(status, now, completed, "departures", BOARDS)
+def departures(status, now, completed, previous_completed=None):
+    """A late departure retains its original date and six-hour lifetime across midnight."""
+    active = _board_reports(status, now, completed, "departures", BOARDS)
+    if previous_completed is not None and now.astimezone(BJT).hour < 6:
+        late = _board_reports(status, now, previous_completed, "departures", BOARDS, previous=True)
+        for fn, rows in late.items():
+            active.setdefault(fn, []).extend(rows)
+    return active
 
 
 def cancellations(status, now, observed, active):
     """A real sighting, takeoff or arrival always overrides an earlier cancellation."""
-    blocked = observed | {(fn, row[1]) for fn, items in active.items() for row in items}
+    today = str(now.astimezone(BJT).date())
+    blocked = observed | {(fn, row[1]) for fn, items in active.items() for row in items if row[0] == today}
     return _board_reports(status, now, blocked, "cancellations", ("CZ",))
 
 
@@ -254,9 +267,12 @@ def local_notices(roots, fn, now, arrivals, observed):
             continue
     if not snapshots:
         return [], []
-    completed = {(fn, row[1]) for row in arrivals if row[0] == str(now.date())}
+    today = now.astimezone(BJT).date()
+    yesterday = str(today - timedelta(days=1))
+    completed = {(fn, row[1]) for row in arrivals if row[0] == str(today)}
+    previous = {(fn, row[1]) for row in arrivals if row[0] == yesterday}
     latest = max(snapshots, key=lambda item: item[0])[1]
-    active = departures(latest, now, completed)
+    active = departures(latest, now, completed, previous)
     cancelled = cancellations(latest, now, completed | observed, active)
     return active.get(fn, []), cancelled.get(fn, [])
 

@@ -268,6 +268,8 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     ac_counter: Counter[str] = Counter()
     awaiting, landing_times = defaultdict(list), defaultdict(list)
     completed_today = set()
+    previous_completed = set()
+    yesterday = str(now_bjt.date() - timedelta(days=1))
     observed_cz = set()
     movement_days = []
 
@@ -328,6 +330,8 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
         arrivals = history.unambiguous(saved)
         if p.stem == str(now_bjt.date()):
             completed_today.update(row[:2] for row in saved)
+        elif p.stem == yesterday:
+            previous_completed.update(row[:2] for row in saved)
         for item in sorted(arrivals):
             group = landing_times if item[:3] in typed else awaiting
             group[item[0]].append(history.compact(p.stem, item))
@@ -373,7 +377,7 @@ def _assemble_pages(out_dir: Path, flights_dir: Path) -> dict[str, Any]:
     }
 
     cloud_status = _load_json(STATUS_PATH, {})
-    departures = history.departures(cloud_status, now_bjt, completed_today)
+    departures = history.departures(cloud_status, now_bjt, completed_today, previous_completed)
     cancellations = history.cancellations(cloud_status, now_bjt, completed_today | observed_cz, departures)
     # Checkpoints and untyped movements belong to the collector only.
     for feed in (cloud_status.get("movement_feed") or {}).values():

@@ -211,6 +211,8 @@
   // the full snapshot is still loading. Never expose it as a route, a
   // registration history or a snapshot suitable for the offline cache.
   let firstIndex, firstResult, requested, firstController;
+  // A completed download can refresh the result while the next query is being typed.
+  let editingFlight = false;
   const flightMeta = () => state.bundle || firstIndex;
   function initialQuery() {
     const params = new URLSearchParams(location.search);
@@ -245,7 +247,7 @@
       requested = null;
       AeroLibrary.setModels(firstIndex.aircraft_ref);
       document.getElementById("cloudFreshnessText").textContent = "已核验当前航班，正在同步其余航班";
-      renderFlight(data.number, query.record, query.leg);
+      renderFlight(data.number, query.record, query.leg, true);
     } catch {
       // A missing, stale or corrupt group must never produce a false "no flights".
       // The original all-day loader will handle the same request.
@@ -306,7 +308,7 @@
     if (state.activeTab === "aircraft") renderReg(state.currentReg || "B-2002", state.currentRegType);
     const target = query || (state.currentFlight ? {fn:state.currentFlight} : initialQuery());
     const firstFlight = target.fn || firstSuggestion();
-    if (firstFlight) renderFlight(firstFlight, target.record, target.leg);
+    if (firstFlight) renderFlight(firstFlight, target.record, target.leg, true);
     else document.getElementById("flightResultArea").innerHTML = `<div class="card empty-box">云端尚在首次积累数据，稍后刷新查看。</div>`;
   }
 
@@ -465,9 +467,10 @@
     };
   }
 
-  function renderFlight(flightNo, record = false, leg = null) {
+  function renderFlight(flightNo, record = false, leg = null, fromSync = false) {
     let fn = (flightNo || "").trim().toUpperCase().replace(/\s+/g, "");
     if (!fn) return;
+    if (record && !fromSync) editingFlight = false;
     if (!state.bundle && firstResult?.number !== fn) {
       return requestFlight({fn, record, leg});
     }
@@ -478,7 +481,7 @@
     if (record) AeroLibrary.remember(fn);
     if (!leg && !record && fn === state.currentFlight) leg = state.currentLeg;
     state.currentFlight = fn;
-    document.getElementById("flightInput").value = fn;
+    if (!editingFlight) document.getElementById("flightInput").value = fn;
     const days = Number(document.getElementById("flightDays").value || 30);
     const d = analyzeFlightLocal(fn, days, leg, state.bundle ? state.records : firstResult.records);
     const awaiting = flightMeta()?.awaiting_aircraft?.[fn];
@@ -1321,6 +1324,7 @@
     document.getElementById("btnSearchFlight").addEventListener("click", () =>
       renderFlight(document.getElementById("flightInput").value, true)
     );
+    document.getElementById("flightInput").addEventListener("input", () => { editingFlight = true; });
     document.getElementById("flightInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter") renderFlight(e.target.value, true);
     });

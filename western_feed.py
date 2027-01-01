@@ -1115,6 +1115,8 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         if source != "airline_3u":
             # In-flight upgrades can inherit an older checkpoint with no carrier.
             watch["source"] = source
+            if now.hour >= 6:
+                watch.pop("previous_departures", None)
             western_watch.review_gaps(source, today, directory, airports, state)
             prioritize_stopovers(source, state, now, directory, airports)
             western_watch.afternoon(source, directory, now, watch)
