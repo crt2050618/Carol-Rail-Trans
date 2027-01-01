@@ -38,6 +38,10 @@ class Interval:
     link_id: int
 
 
+class IncompleteResult(ValueError):
+    """One query has incomplete evidence. Do not let it starve other arrivals."""
+
+
 def query(legs):
     """Bound to the UTC dates of a single callsign's missing, completed sectors."""
     number, = {leg.number for leg in legs}
@@ -84,7 +88,11 @@ async def fetch(client, legs):
             if len(buf) + len(chunk) > 192 * 1024:
                 raise ValueError("Unexpected response size")
             buf.extend(chunk)
-    return parse(json.loads(buf), params)
+    data = json.loads(buf)
+    try:
+        return parse(data, params)
+    except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        raise IncompleteResult("Unusable aircraft interval") from exc
 
 
 def unique(leg, intervals, now):
@@ -273,8 +281,10 @@ async def review(now, state, directory, current, airports, tails, events, retent
     seen = {key: value for key, value in track.get("seen", {}).items()
             if stamp - value[0] < 17 * 86400}
     track["seen"] = seen
+    paused = {fn: until for fn, until in track.get("paused", {}).items() if until > stamp}
+    track["paused"] = paused
     groups = gaps(directory, current, airports, events, now, retention)
-    fn = choose(groups, seen, now, track["used"])
+    fn = choose({k: v for k, v in groups.items() if k not in paused}, seen, now, track["used"])
     track["waiting"] = sum(map(len, groups.values()))
     if not fn:
         return
@@ -289,8 +299,13 @@ async def review(now, state, directory, current, airports, tails, events, retent
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError) as exc:
         response = getattr(exc, "response", None)
         failures = track.get("failures", 0) + 1
+        retry_at = _retry(now, response, failures)
+        if isinstance(exc, IncompleteResult):
+            paused[fn] = stamp + 86400
+            if failures == 1:
+                retry_at = now + 8 * MINUTE  # next normal sweep, a different number only
         track.update(error=f"HTTP {response.status_code}" if response is not None else type(exc).__name__,
-                     failures=failures, retry_at=_retry(now, response, failures).isoformat(timespec="seconds"))
+                     failures=failures, retry_at=retry_at.isoformat(timespec="seconds"))
         return
     seen[fn] = [stamp, max(int(leg.landed.timestamp()) for leg in legs)]
     events.extend(result)

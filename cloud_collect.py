@@ -688,6 +688,9 @@ async def run_cloud_collection() -> dict[str, Any]:
     equipment_error = review.get("equipment_history", {}).get("error")
     if equipment_error:
         status["radar_health"]["alerts"].append(f"optional equipment check unavailable: {equipment_error}")
+    identity_error = review.get("airframe_history", {}).get("error")
+    if identity_error:
+        status["radar_health"]["alerts"].append(f"optional aircraft identity check unavailable: {identity_error}")
     for alert in status["radar_health"]["alerts"]:
         print(f"::warning::{alert}")
     western_watch.update_overview(status, FLIGHTS_DIR, now_bjt.date().isoformat(), sorted_rows)

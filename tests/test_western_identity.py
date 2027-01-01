@@ -252,3 +252,34 @@ def test_http_date_and_rate_limit_floor():
     assert wi._retry(NOW, response, 1) == later
     assert wi._retry(NOW, httpx.Response(429), 1) >= NOW + timedelta(days=1)
     assert wi._retry(NOW, httpx.Response(403, headers={"retry-after": "bad"}), 1) >= NOW + timedelta(days=1)
+
+
+def test_a_bad_interval_does_not_starve_the_next_callsign(tmp_path, monkeypatch):
+    arrivals(tmp_path, CZ, LEG)
+    requested, state = [], {}
+
+    def handler(request):
+        requested.append(request.url.params["q"])
+        if requested[-1] == "CSN6309":
+            return httpx.Response(200, json=response(CZ, last_seen=None))
+        return httpx.Response(200, json=response())
+
+    mock(monkeypatch, handler)
+    assert not run(tmp_path, state)
+    checkpoint = state["airframe_history"]
+    assert checkpoint["error"] == "IncompleteResult" and CZ.number in checkpoint["paused"]
+    event, = run(tmp_path, state, NOW + 10*M)
+    assert event["flight_no"] == LEG.number and "error" not in checkpoint
+    assert not run(tmp_path, state, NOW + 20*M, rows=[event])
+    assert requested == ["CSN6309", "TBA9312"]
+
+
+def test_multiple_incomplete_responses_back_off_across_numbers(tmp_path, monkeypatch):
+    arrivals(tmp_path, CZ, LEG)
+    state = {}
+    mock(monkeypatch, lambda r: httpx.Response(200, json={"flights": []}))
+    assert not run(tmp_path, state)
+    assert not run(tmp_path, state, NOW + 10*M)
+    checkpoint = state["airframe_history"]
+    assert checkpoint["failures"] == 2 and set(checkpoint["paused"]) == {LEG.number, CZ.number}
+    assert datetime.fromisoformat(checkpoint["retry_at"]) >= NOW + timedelta(hours=2)
