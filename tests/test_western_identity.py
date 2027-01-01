@@ -283,3 +283,69 @@ def test_multiple_incomplete_responses_back_off_across_numbers(tmp_path, monkeyp
     checkpoint = state["airframe_history"]
     assert checkpoint["failures"] == 2 and set(checkpoint["paused"]) == {LEG.number, CZ.number}
     assert datetime.fromisoformat(checkpoint["retry_at"]) >= NOW + timedelta(hours=2)
+
+
+def _type_row(leg):
+    return observed(leg.number, leg.day, leg.origin, leg.destination, "A319", "trip_history",
+                    NOW - 15*M, model_source="trip_history", movement_source=leg.source, status="landed",
+                    dep_date_actual=str(leg.departed.date()), arr_date_actual=str(leg.landed.date()),
+                    dep_time_sched=leg.scheduled.strftime("%H:%M"), dep_time_actual=leg.departed.strftime("%H:%M"),
+                    arr_time_actual=leg.landed.strftime("%H:%M"))
+
+
+def test_same_response_can_fill_a_matching_type_without_an_additional_request(tmp_path, monkeypatch):
+    # Two completed legs on the same UTC day. One already has a type, the other needs a check.
+    onward = replace(LEG, origin="LXA", destination="XNN", scheduled=LEG.scheduled + 65*M,
+                     departed=LEG.departed + 65*M, landed=LEG.landed + 20*M)
+    first = replace(LEG, scheduled=LEG.scheduled - 90*M, departed=LEG.departed - 90*M,
+                    landed=LEG.landed - 90*M)
+    arrivals(tmp_path, first, onward)
+    base = _type_row(first)
+    requests, state = [], {}
+
+    def handler(request):
+        requests.append(request.url.params)
+        data = response(onward, reg="B-1235", aircraft_type="A19N")
+        data["flights"].extend(response(first, flight_id=102)["flights"])
+        return httpx.Response(200, json=data)
+
+    mock(monkeypatch, handler)
+    events = run(tmp_path, state, rows=[base])
+    assert requests == [httpx.QueryParams(wi.query([onward]))]
+    assert {(r["origin"], r["registration"]) for r in events} == {("CTU", "B-1234"), ("LXA", "B-1235")}
+    merged = apply_evidence([base], events)
+    assert base in merged[0]["prior_observations"] and merged[0]["actual_aircraft"] == "A319"
+    assert apply_evidence(merged, events) == merged
+    assert merge_rows([base], merged) == merge_rows(merged, [base]) == merged
+    assert state["airframe_history"]["added"] == 1 and state["airframe_history"]["tails_added"] == 1
+
+
+@pytest.mark.parametrize("change", [
+    {"dep_time_sched": "00:00"}, {"dep_time_actual": "00:00"}, {"arr_date_actual": "2027-01-01"},
+    {"callsign": "TBA9999"}, {"movement_source": "airline_cz"}, {"registration": "B-1235"},
+    {"source": "manual_import"}, {"prior_observations": [{"source": "adsb_lol"}]},
+    {"destination": "XNN"}, {"icao_hex": "123456"},
+])
+def test_a_protected_record_is_never_an_opportunistic_match(tmp_path, change):
+    folder = arrivals(tmp_path, LEG)
+    extra = {}
+    row = dict(_type_row(LEG), **change)
+    assert not wi.gaps(folder, [row], APS, [], NOW, 30, type_only=extra)
+    assert extra == {}
+
+
+def test_type_only_cannot_initiate_a_query_or_change_an_existing_type(tmp_path, monkeypatch):
+    folder = arrivals(tmp_path, LEG)
+    row = _type_row(LEG)
+    mock(monkeypatch, lambda req: pytest.fail("no request permitted"))
+    assert not run(tmp_path, {}, rows=[row])
+    other = replace(LEG, origin="XNN", destination="CTU", scheduled=LEG.scheduled - 160*M,
+                    departed=LEG.departed - 160*M, landed=LEG.landed - 160*M)
+    assert wi.matches([other], [replace(SEEN, tail="B-1235", model="A19N")],
+                      folder, [row], [], TAILS, NOW, type_only={LEG: "A319"}) == []
+    # Other numbers, dates outside the requested span and empty searches cannot match.
+    yesterday = replace(LEG, scheduled=LEG.scheduled - timedelta(days=1),
+                        departed=LEG.departed - timedelta(days=1), landed=LEG.landed - timedelta(days=1))
+    assert not wi.matches([yesterday], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: "A319"})
+    assert not wi.matches([CZ], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: "A319"})
+    assert not wi.matches([], [SEEN], folder, [row], [], TAILS, NOW, type_only={LEG: "A319"})

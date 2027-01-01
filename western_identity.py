@@ -139,7 +139,23 @@ def _snapshot(directory, day, current, now):
     return read_rows(path.read_bytes(), day) if path.is_file() else None
 
 
-def gaps(directory, current, airports, events, now, retention):
+def _type_only(row, leg):
+    """The optional type feed must agree on this exact, complete airline leg."""
+    return (row.get("source") == row.get("model_source") == "trip_history"
+            and row.get("movement_source") == leg.source and row.get("status") == "landed"
+            and not any(row.get(k) for k in ("registration", "icao_hex", "prior_observations"))
+            and row.get("flight_no") == leg.number and row.get("flight_date") == leg.day
+            and row.get("callsign") == flight_no_to_callsign(leg.number)
+            and row.get("actual_aircraft") in west.AIRCRAFT_TYPES
+            and row.get("origin") == leg.origin and row.get("destination") == leg.destination
+            and row.get("dep_date_actual") == str(leg.departed.date())
+            and row.get("arr_date_actual") == str(leg.landed.date())
+            and row.get("dep_time_sched") == leg.scheduled.strftime("%H:%M")
+            and row.get("dep_time_actual") == leg.departed.strftime("%H:%M")
+            and row.get("arr_time_actual") == leg.landed.strftime("%H:%M"))
+
+
+def gaps(directory, current, airports, events, now, retention, *, type_only=None):
     """Only missing west-west legs. A protected row or an in-flight update wins."""
     groups = defaultdict(list)
     queued = {(r["flight_date"], flight_identity(r["flight_no"]), r["origin"]) for r in events}
@@ -154,17 +170,20 @@ def gaps(directory, current, airports, events, now, retention):
         rows = _snapshot(directory, day, current, now)
         if rows is None:
             continue
-        occupied = set()
+        occupied = defaultdict(list)
         origins = {leg.origin for leg in legs}
         for r in rows:
             if r.get("origin") not in origins:
                 continue
             if r.get("source") in RADAR and r.get("status") == PENDING:
                 continue  # original radar fix stays in prior_observations
-            occupied.add((flight_identity(r["flight_no"]), r.get("origin")))
+            occupied[flight_identity(r["flight_no"]), r.get("origin")].append(r)
         for leg in legs:
-            if (leg.number, leg.origin) not in occupied:
+            rows_for_leg = occupied.get((leg.number, leg.origin))
+            if not rows_for_leg:
                 groups[leg.number].append(leg)
+            elif type_only is not None and len(rows_for_leg) == 1 and _type_only(rows_for_leg[0], leg):
+                type_only[leg] = rows_for_leg[0]["actual_aircraft"]
     return groups
 
 
@@ -176,6 +195,8 @@ def conflicts(leg, event, rows):
         for r in (row, *row.get("prior_observations", ())):
             same_tail = r.get("registration") == tail or r.get("icao_hex") == hx
             if not same_tail and r.get("callsign") != event["callsign"]:
+                continue
+            if _type_only(r, leg) and r.get("actual_aircraft") == event["actual_aircraft"]:
                 continue
             if r.get("status") == "landed" and all(r.get(k) for k in (
                 "dep_date_actual", "dep_time_actual", "arr_date_actual", "arr_time_actual"
@@ -199,14 +220,24 @@ def conflicts(leg, event, rows):
     return False
 
 
-def matches(legs, intervals, directory, current, events, tails, now):
+def matches(legs, intervals, directory, current, events, tails, now, *, type_only=None):
+    # A type-only record cannot select a query, widen its dates or consume a slot.
+    # Reuse an interval only for the same number inside the already requested dates.
+    if not legs:
+        return []
+    if type_only:
+        params = query(legs)
+        extra = [leg for leg in type_only if leg.number == legs[0].number
+                 and params["from"] <= str(leg.departed.astimezone(UTC).date())
+                 and str(leg.landed.astimezone(UTC).date()) < params["to"]]
+        legs = [*legs, *extra]
     possible, pending = {}, defaultdict(list)
     for leg in legs:
         hit = unique(leg, intervals, now)
         if hit is None:
             continue
         event = confirm(leg, hit, tails, now)
-        if event:
+        if event and (not type_only or leg not in type_only or event["actual_aircraft"] == type_only[leg]):
             possible[leg] = event
             if leg.source == "airline_cz":
                 pending[leg.number].append(movement_history.compact(leg.day, west.receipt(leg)[:6]))
@@ -272,7 +303,7 @@ async def review(now, state, directory, current, airports, tails, events, retent
     stamp = int(now.timestamp())
     today = str(now.date())
     if track.get("day") != today:
-        track.update(day=today, used=0, added=0)
+        track.update(day=today, used=0, added=0, tails_added=0)
     if (not airports or not tails or track["used"] >= MAX_DAILY
             or track.get("retry_at", "") > now.isoformat()
             or stamp - track.get("last_check", 0) < 8 * 60):
@@ -283,7 +314,8 @@ async def review(now, state, directory, current, airports, tails, events, retent
     track["seen"] = seen
     paused = {fn: until for fn, until in track.get("paused", {}).items() if until > stamp}
     track["paused"] = paused
-    groups = gaps(directory, current, airports, events, now, retention)
+    type_only = {}
+    groups = gaps(directory, current, airports, events, now, retention, type_only=type_only)
     fn = choose({k: v for k, v in groups.items() if k not in paused}, seen, now, track["used"])
     track["waiting"] = sum(map(len, groups.values()))
     if not fn:
@@ -295,7 +327,7 @@ async def review(now, state, directory, current, airports, tails, events, retent
                    "AeroPattern/1.0 noncommercial aircraft check (+https://github.com/crt2050618/Carol-Rail-Trans)"}
         async with httpx.AsyncClient(headers=headers, timeout=8, follow_redirects=False) as client:
             intervals = await fetch(client, legs)
-        result = matches(legs, intervals, directory, current, events, tails, now)
+        result = matches(legs, intervals, directory, current, events, tails, now, type_only=type_only)
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError) as exc:
         response = getattr(exc, "response", None)
         failures = track.get("failures", 0) + 1
@@ -309,7 +341,10 @@ async def review(now, state, directory, current, airports, tails, events, retent
         return
     seen[fn] = [stamp, max(int(leg.landed.timestamp()) for leg in legs)]
     events.extend(result)
-    track.update(matched=len(result), added=track["added"] + len(result),
+    missing_keys = {_key(leg) for leg in legs}
+    filled = sum((r["flight_date"], r["flight_no"], r["origin"]) in missing_keys for r in result)
+    track.update(matched=filled, added=track["added"] + filled,
+                 tails_added=track.get("tails_added", 0) + len(result) - filled,
                  last_ok=now.isoformat(timespec="seconds"), failures=0)
     track.pop("retry_at", None)
     track.pop("error", None)
