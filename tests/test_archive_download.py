@@ -3,12 +3,14 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 import hashlib
 from io import BytesIO
+import json
 
 import httpx
 import pytest
 
 import archive_collect as ac
 import archive_schedule as plan
+from backend import movement_history as history
 
 
 DAY = date(2026, 12, 20)
@@ -164,6 +166,65 @@ def test_hole_does_not_block_later_pair_or_advance_contiguous_day(tmp_path, monk
     assert both["day"] == str(jan2) and "verified_ahead" not in both
     assert {d: v["western"] for d, v in both["reviews"].items()} == {
         str(DEC31): 31, str(jan1): 1, str(jan2): 2}
+
+
+def test_spare_job_requires_two_explicit_recommendations_and_prioritizes_untyped_legs(tmp_path, monkeypatch):
+    monkeypatch.setattr(ac, "ROOT", tmp_path)
+    (tmp_path / "flights").mkdir()
+    now = datetime(2027, 1, 1, 22, tzinfo=ac.BJT)
+    previous = dict(day="2026-12-30", reviews={})
+    checks, links = [], []
+    for day, count in (("2026-12-26", 1), ("2026-12-27", 3), ("2026-12-28", 2), ("2026-12-30", 5)):
+        previous["reviews"][day] = dict(version=plan.VERSION)
+        legs = [[f"TV98{i:02d}", "CTU", "LXA", *[f"{day}T{hour:02d}:00:00+08:00" for hour in (9, 10, 12)],
+                 "", ""] for i in range(count)]
+        checks.append(("airline_tv", day, "CTULXA", legs))
+        rows = [dict(flight_no="TV9800", origin="CTU", destination="LXA", actual_aircraft="A319",
+                     source="airline_tv", flight_date=day)]
+        (tmp_path / "flights" / f"{day}.json").write_text(json.dumps(rows))
+        tag = "v" + day.replace("-", ".") + "-planes-readsb-staging-0"
+        links.append(",".join(f"https://github.com/adsblol/globe_history_2026/releases/download/{tag}/{tag}.tar.{p}"
+                              for p in ("aa", "ab")))
+    history.store(tmp_path / "movements", checks, now)
+    hits = Counter()
+
+    def serve(req):
+        assert "/download/" not in req.url.path
+        tag = req.url.path.split("/")[-1]
+        hits[tag] += 1
+        if tag == "PREFERRED_RELEASES.txt":
+            return httpx.Response(200, text="\n".join(links))
+        return httpx.Response(200, text=complete_manifest(tag))
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        assert ac.supplemental_pair(client, DEC31, now.replace(hour=12), previous) == (None, {})
+        day, releases = ac.supplemental_pair(client, DEC31, now, previous)
+        assert day == date(2026, 12, 27)
+        assert set(releases) == {day, day - timedelta(days=1)}
+        assert hits["PREFERRED_RELEASES.txt"] == 1
+        links.pop(0)
+        assert ac.supplemental_pair(client, DEC31, now, previous) == (None, {})
+        previous["reviews"][str(day)]["staging"] = {"waiting_for": str(DEC31)}
+        hits.clear()
+        assert ac.supplemental_pair(client, DEC31, now, previous) == (None, {})
+        assert not hits
+
+
+def test_secondary_archive_neither_reuses_nor_replaces_production_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(ac, "CACHE", tmp_path)
+    ac._cache_path(DAY).write_bytes(b'[{"flight_no":"CZ6801"}]')
+    staging = TAG.replace("prod", "staging")
+    release = ("https://example.invalid", staging, ac.archive_parts(complete_manifest(staging), staging))
+
+    def serve(req):
+        assert staging in req.url.path
+        return httpx.Response(200, content=FIRST if req.url.path.endswith(".aa") else LAST)
+
+    monkeypatch.setattr(ac, "read_archive", lambda *_: [{"flight_no": "TV9917"}])
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        assert ac.daily(client, DAY, None, set(), {"x": 1}, release=release, supplemental=True) == [
+            {"flight_no": "TV9917"}]
+        assert ac.daily(client, DAY, None, set(), {"x": 1}) == [{"flight_no": "CZ6801"}]
 
 
 def test_digests_bound_to_each_filename_and_missing_part_rejected():

@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-01 — Verify a second publisher-recommended pair while an archive release is overdue
+
+- [Year boundary fix](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53158693858) ran successfully. The production manifest is still missing for Dec 31 UTC. Normal live collection is independent. The official [preferred releases](https://github.com/adsblol/globe_history_2026/blob/main/PREFERRED_RELEASES.txt) list different, larger archives for several days of interest. On a read-only preflight, Dec 27 had 19 unresolved CZ/TV western arrivals (17 in the fixed cohort), with two recommended UTC releases, two digest-bound parts each.
+- When the daily archive is overdue and no complete later day is available, use one otherwise idle job per blocked release to recheck the highest-gap previously reviewed date in the current ten-day window. Require both exact recommended staging manifests, bypass production cache for this read and never replace it with staging data. Use normal registry checks, actual times for airline matching and lossless historical replay. Preserve the existing high-water day and original metrics. A `reviews[date].staging` audit records net changes and the waiting date even when nothing is found. No new schedule or client-side archive download.
+- Python 793 passed (existing Starlette warning), JS 60 passed. New tests exercise priority, cooldown, missing recommendations and cache isolation. Do not count any staged candidate until the cloud run and both clients have been checked.
+
 ## 2027-01-01 — Resolve year-end ADSB.lol releases and preserve gaps across late publication
 
 - The [2025 Dec 31 tag](https://github.com/adsblol/globe_history_2026/releases/tag/v2025.12.31-planes-readsb-prod-0) appeared Jan 12 UTC in the 2026 repository. The [2024 Dec 31 tag](https://github.com/adsblol/globe_history_2025/releases/tag/v2024.12.31-planes-readsb-prod-0) appeared Jan 4 UTC in the 2025 repository. Both original-year URLs returned 404. Resolve by UTC closing year first and keep the **data date** in every tag. Only an absent production manifest permits trying the original year or the publisher's exact recommended staging parts. Verify each digest, the tar end and both UTC dates. No alternate on throttling or bad checksums.

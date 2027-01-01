@@ -18,7 +18,8 @@ import httpx
 import archive_regional
 from archive_terminal import TerminalIndex
 import western_feed
-from archive_schedule import VERSION, alternatives, next_day, publish_report, select_day, verified_ahead
+import western_tracks
+from archive_schedule import VERSION, WINDOW, alternatives, next_day, publish_report, select_day, verified_ahead
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, extract_airline_iata, flight_identity,
                                   flight_no_to_callsign, get_airline_info, matching_airframe, normalize_aircraft_code,
                                   normalize_flight_no, normalize_registration)
@@ -330,13 +331,14 @@ def download_part(client, url, expected, stream):
     _retry(receive)
 
 
+def _manifest(client, root, tag):
+    response = client.get(f"{root}/expanded_assets/{tag}")
+    response.raise_for_status()
+    return archive_parts(response.text, tag)
+
+
 def _release(client, day):
     """The tag follows the UTC data day, the repository its closing date."""
-    def manifest(root, tag):
-        response = client.get(f"{root}/expanded_assets/{tag}")
-        response.raise_for_status()
-        return archive_parts(response.text, tag)
-
     # Both the 2024 and 2025 Dec 31 releases were published in the next
     # year's repo. Allow the original year only for the exact same UTC tag.
     closing = (day + timedelta(days=1)).year
@@ -344,7 +346,7 @@ def _release(client, day):
     for year in dict.fromkeys((closing, day.year)):
         root = f"https://github.com/adsblol/globe_history_{year}/releases"
         try:
-            return root, production, _retry(lambda: manifest(root, production))
+            return root, production, _retry(lambda: _manifest(client, root, production))
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 404:
                 raise
@@ -352,17 +354,28 @@ def _release(client, day):
 
     # Only use the publisher's alternate if the production tag is missing
     # and the exact set of parts is recommended. Never follow supplied URLs.
+    alternate = _recommended(client, day, {})
+    if not alternate:
+        raise missing
+    return alternate
+
+
+def _recommended(client, day, indexes):
+    """Validate the publisher's explicit staging recommendation for this UTC day."""
+    closing = (day + timedelta(days=1)).year
     root = f"https://github.com/adsblol/globe_history_{closing}/releases"
     fallback = f"v{day:%Y.%m.%d}-planes-readsb-staging-0"
     prefix = f"{root}/download/{fallback}/"
-    index = client.get(f"https://raw.githubusercontent.com/adsblol/globe_history_{closing}/main/PREFERRED_RELEASES.txt")
-    if index.status_code == 404:
-        raise missing
-    index.raise_for_status()
-    lines = [line.split(",") for line in index.text.splitlines() if line.startswith(prefix)]
+    if closing not in indexes:
+        url = f"https://raw.githubusercontent.com/adsblol/globe_history_{closing}/main/PREFERRED_RELEASES.txt"
+        index = client.get(url)
+        if index.status_code != 404:
+            index.raise_for_status()
+        indexes[closing] = index.text.splitlines() if index.status_code == 200 else []
+    lines = [line.split(",") for line in indexes[closing] if line.startswith(prefix)]
     if len(lines) != 1:
-        raise missing
-    parts = _retry(lambda: manifest(root, fallback))
+        return None
+    parts = _retry(lambda: _manifest(client, root, fallback))
     if sorted(lines[0]) != [prefix + name for name, _ in parts]:
         raise InvalidArchivePart("Preferred release does not match the manifest")
     return root, fallback, parts
@@ -396,9 +409,48 @@ def ready_pair(client, first, now, ready, review):
     return None, releases
 
 
-def daily(client, day, lookup, airports, aircraft=None, *, release=None):
+def _western_gaps(label, rows, now):
+    """Count distinct, dated, untyped CZ/TV arrivals with both ends in the west."""
+    legs = western_tracks.receipts(ROOT / "flights", label, western_feed.WEST, now)
+    typed = {leg_key(r, label) for r in rows if r.get("source") != "demo"
+             and r.get("status") != PENDING and r.get("actual_aircraft") in AIRCRAFT_TYPES}
+    return {(label, leg.number, leg.origin, leg.destination) for leg in legs} - typed
+
+
+def supplemental_pair(client, first, now, previous):
+    """Use one otherwise idle run per missing release for a verified second pass."""
+    reviews = previous.get("reviews", {})
+    if not previous.get("day") or first > now.date() - timedelta(days=1 if now.hour >= 16 else 2):
+        return None, {}
+    if any(r.get("staging", {}).get("waiting_for") == str(first) for r in reviews.values()):
+        return None, {}
+    choices = []
+    for age in range(1, WINDOW + 1):
+        day = now.date() - timedelta(days=age)
+        label = str(day)
+        report = reviews.get(label, {})
+        path = ROOT / "flights" / (label + ".json")
+        if (label >= previous["day"] or report.get("version") != VERSION
+                or "staging" in report or not path.is_file()):
+            continue
+        gaps = _western_gaps(label, read_rows(path.read_bytes(), label), now)
+        if gaps:
+            choices.append((len(gaps), day))
+    if not choices:
+        return None, {}
+    _, day = max(choices)
+    releases, indexes = {}, {}
+    for utc in (day, day - timedelta(days=1)):
+        release = _recommended(client, utc, indexes)
+        if not release:
+            return None, {}
+        releases[utc] = release
+    return day, releases
+
+
+def daily(client, day, lookup, airports, aircraft=None, *, release=None, supplemental=False):
     path = _cache_path(day)
-    if path.exists():
+    if not supplemental and path.exists():
         return json.loads(path.read_bytes())
     try:
         root, tag, parts = release or _release(client, day)
@@ -417,8 +469,8 @@ def daily(client, day, lookup, airports, aircraft=None, *, release=None):
             raise InvalidArchivePart("Missing tar end marker")
         stream.seek(0)
         rows = read_archive(stream, lookup, airports, aircraft)
-    CACHE.mkdir(exist_ok=True, parents=True)
-    if aircraft:
+    if aircraft and not supplemental:
+        CACHE.mkdir(exist_ok=True, parents=True)
         # This is an evidence cache, not a published snapshot. Preserve
         # conflicting aircraft so subsequent replays reject the same cases.
         write_snapshot(path, json.dumps(rows, ensure_ascii=False, separators=(",", ":")))
@@ -549,16 +601,21 @@ def main():
         return
     ready = verified_ahead(previous, today, ROOT / "flights")
     first = day
+    supplemental = False
     with httpx.Client(follow_redirects=True, timeout=30) as client:
         day, releases = ready_pair(client, first, now, ready, review)
+        if not day and not review:
+            day, releases = supplemental_pair(client, first, now, previous)
+            supplemental = review = bool(day)
     if not day:
         return
     label = day.isoformat()
     print("Review" if review else "Daily", label, flush=True)
     keep = {str(day), str(day - timedelta(days=1)), previous.get("day")}
-    for cached in CACHE.glob(f"v{VERSION}-legs-????-??-??.json"):
-        if cached.stem[-10:] not in keep:
-            cached.unlink()
+    if not supplemental:
+        for cached in CACHE.glob(f"v{VERSION}-legs-????-??-??.json"):
+            if cached.stem[-10:] not in keep:
+                cached.unlink()
     index = VrsBulkRouteIndex()
     if not asyncio.run(index.load(timeout=60)):
         raise RuntimeError("No route index")
@@ -571,7 +628,8 @@ def main():
     with httpx.Client(follow_redirects=True, timeout=90) as client:
         candidates = []
         for utc in (day, day - timedelta(days=1)):
-            rows = daily(client, utc, index.lookup, airports, tar.aircraft, release=releases.get(utc))
+            rows = daily(client, utc, index.lookup, airports, tar.aircraft,
+                         release=releases.get(utc), supplemental=supplemental)
             if rows is None:
                 return
             candidates.extend(rows)
@@ -591,7 +649,7 @@ def main():
     if review and not before:
         raise ValueError("Missing snapshot during archive review")
     after = recover(path.parent, day, before, candidates, index, airports, tar.aircraft, now, review)
-    if first != day:
+    if first != day and not review:
         check_replay(before, after, label)
     baseline = deduplicate(before, label)
     stats = report(label, baseline, after, airports, ref)
@@ -605,8 +663,21 @@ def main():
     stats["traced_segments"] = sum(r.get("source") == "adsb_trace" for r in after)
     stats["added"] = len(after) - len(before)
     ready = verified_ahead(previous, today, path.parent)
-    coverage = publish_report(previous, stats, review, today, ready)
-    save_rows(path, after)
+    if supplemental:
+        missing = _western_gaps(label, before, now)
+        found = missing - _western_gaps(label, after, now)
+        summary = dict(waiting_for=str(first), gaps=len(missing), identified=len(found),
+                       net_legs=stats["net_legs"], tags=[v[1] for v in releases.values()])
+        print("Secondary archive", label, summary, flush=True)
+        # Keep production metrics and the stalled day unchanged, even for
+        # a zero-yield review. The marker prevents another download loop.
+        coverage = dict(previous, reviews=dict(previous["reviews"]))
+        coverage["reviews"][label] = dict(previous["reviews"][label])
+        coverage["reviews"][label]["staging"] = summary
+    else:
+        coverage = publish_report(previous, stats, review, today, ready)
+    if not supplemental or after != before:
+        save_rows(path, after)
     write_snapshot(dest, json.dumps(coverage, indent=2) + "\n")
     print(stats)
 
