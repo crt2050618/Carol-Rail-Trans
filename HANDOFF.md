@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Review otherwise expired western receipts only during archive delays
+
+- [Date parser patch deployed](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53179534958). The catalog remains independently gated to its next eligible daily slot.
+- At 02:21 BJT the Dec 31 and Jan 1 UTC manifests still returned 404. The ordinary job keeps both dates queued. The earliest existing BJT snapshot, Dec 20, last had a full v10 report (1316f795) and missed v12. TV9976 CTU–RKZ departed at 06:40 BJT, which requires Dec 19 UTC. Two additional untyped arrivals, TV9702 and TV9868, need Dec 20 UTC. Both production manifests exist and list two parts each.
+- Leave the ten-day ordinary queue and daily priority unchanged. During a confirmed delay of at least two calendar dates, after newer pairs and the recommended secondary review, allow one idle run per blocked date to check the oldest remaining CZ/TV western receipt gaps up to day 14. Require both UTC releases and a complete registry. Keep review metadata through day 14 to avoid repeats, do not advance the regular date. No new cron or local archive download.
+- Strengthened the replay guard against a changed identified model even on a previously tail-less row. Local preflight retained all 63,544 original keys. Only two observations normalized the previously documented B-228T correction on CZ6981/2 while retaining the original evidence. Measure actual gains after the online job. 836 pytest passed including the new review and retention boundaries with one existing Starlette warning. JS suite remains 62 passed.
+
 ## 2027-01-02 — Restore the daily aircraft catalog refresh in the radar workflow
 
 - [64ecffdf deployed](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53178488795). The 02:12 BJT collector rechecked Dec 26 CZ6920 without duplicating its midnight segment. At 02:14 on Pages and 02:16 on the PC, all 124 targeted observations matched across 12 dates and all 1,037 prior identifications + 595 recoveries agreed. Live browsers showed the Dec 27 morning and evening URC–AKU times separately and the five new CZ segments on the correct date. As of this check, 129 monitored Jan 1 CZ/TV arrivals including 48 known types agreed on both clients. All 26 takeoff notices now have actual arrivals.

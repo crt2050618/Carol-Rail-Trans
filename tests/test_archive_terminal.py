@@ -327,6 +327,7 @@ def test_archive_cannot_drop_a_confirmed_leg_or_change_its_registration():
     check_replay([original], [original], DAY)
     check_replay([dict(original, registration="")], [original], DAY)
     for proposal in [[], [dict(original, destination="CCC")], [dict(original, registration="N555ZZ")],
-                     [dict(original, status="route_pending")], [dict(original, actual_aircraft="UNKNOWN")]]:
+                     [dict(original, status="route_pending")], [dict(original, actual_aircraft="UNKNOWN")],
+                     [dict(original, actual_aircraft="A35K" if original["actual_aircraft"] != "A35K" else "B738")]]:
         with pytest.raises(ValueError, match="discard"):
             check_replay([original], proposal, DAY)

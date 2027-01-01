@@ -168,6 +168,46 @@ def test_hole_does_not_block_later_pair_or_advance_contiguous_day(tmp_path, monk
         str(DEC31): 31, str(jan1): 1, str(jan2): 2}
 
 
+def test_idle_receipt_review_does_not_advance_or_repeat_a_blocked_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(ac, "ROOT", tmp_path)
+    monkeypatch.setattr(ac, "CACHE", tmp_path / "cache")
+    (tmp_path / "flights").mkdir()
+    now = datetime(2027, 1, 2, 2, tzinfo=ac.BJT)
+    prev = {"day": "2026-12-30", "reviews": {}}
+    path = tmp_path / "flights" / f"{DAY}.json"
+    known = dict(flight_no="TV9976", origin="CTU", destination="RKZ", source="airline_tv",
+                 actual_aircraft="A319", flight_date=str(DAY))
+    path.write_text(json.dumps([known]))
+    hits = []
+
+    def release(client, utc):
+        hits.append(utc)
+        return "root", str(utc), [("filename", "checksum")]
+
+    monkeypatch.setattr(ac, "_release", release)
+    assert ac.older_receipt_pair(None, DEC31, now, prev) == (None, {})
+    dates = [f"{DAY}T{t}:00+08:00" for t in ("06:30", "06:40", "09:14")]
+    history.store(tmp_path / "movements", [
+        ("airline_tv", str(DAY), "CTURKZ", [["TV9976","CTU","RKZ",*dates,"",""]])], now)
+    assert ac.older_receipt_pair(None, DEC31, now, prev) == (None, {})
+    path.write_text(json.dumps([dict(known, flight_no="TV9988")]))
+    assert ac.older_receipt_pair(None, DEC31, now - timedelta(days=1), prev) == (None, {})
+    assert ac.older_receipt_pair(None, DEC31, now + timedelta(days=2), prev) == (None, {})
+    assert not hits
+    day, parts = ac.older_receipt_pair(None, DEC31, now, prev)
+    assert day == DAY and set(parts) == set(hits) == {DAY, DAY - timedelta(days=1)}
+    result = dict(day=str(DAY), leg_version=plan.VERSION, added=0)
+    reviewed = plan.publish_report(prev, result, True, now.date(), {})
+    assert reviewed["day"] == prev["day"] and not prev["reviews"]
+    assert ac.older_receipt_pair(None, DEC31, now, reviewed) == (None, {})
+    other = dict(day=str(DEC31), leg_version=plan.VERSION, added=0)
+    later = plan.publish_report(reviewed, other, False, now.date() + timedelta(days=1), {})
+    assert str(DAY) in later["reviews"]
+    prev["reviews"]["2026-12-21"] = dict(waiting_for=str(DEC31))
+    assert ac.older_receipt_pair(None, DEC31, now, prev) == (None, {})
+    assert len(hits) == 2
+
+
 def test_spare_job_requires_two_explicit_recommendations_and_prioritizes_untyped_legs(tmp_path, monkeypatch):
     monkeypatch.setattr(ac, "ROOT", tmp_path)
     (tmp_path / "flights").mkdir()

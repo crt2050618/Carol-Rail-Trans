@@ -150,5 +150,11 @@ def test_archive_replay_order_retention_and_daily_priority(tmp_path):
     assert not cloud_gate.archive_due(overnight, DAY, "workflow_dispatch")
     assert cloud_gate.archive_due(overnight, DAY, "workflow_dispatch", True)
     assert not cloud_gate.archive_due(overnight.replace(minute=40), DAY, "workflow_dispatch", True)
-    assert not plan.record_report(current, dict(report, day="2027-01-10", leg_version=3),
-                                  False, NOW.date() + timedelta(days=13))["reviews"]
+    # Keep proof for the extra receipt-only days, without queuing them as
+    # regular reviews. Even the youngest report expires on day fifteen.
+    missing_registry = dict(report, day="2027-01-10", leg_version=3)
+    last_review = NOW.date() + timedelta(days=13)
+    retained = plan.record_report(current, missing_registry, False, last_review)
+    assert set(retained["reviews"]) == {yesterday}
+    assert not plan.record_report(retained, missing_registry, False,
+                                  last_review + timedelta(days=1))["reviews"]

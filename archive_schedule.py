@@ -3,6 +3,9 @@ from datetime import date, timedelta
 
 VERSION = 12
 WINDOW = 10
+# Match the movement collector's 14-day receipt review, without adding
+# older dates to the normal ten-day job queue.
+RECEIPT_WINDOW = 14
 
 
 def pending_reviews(today, coverage, directory):
@@ -112,7 +115,7 @@ def publish_report(previous, stats, review, today, ready):
 def record_report(previous, stats, review, today):
     """Advance the normal watermark only for a successful daily run."""
     label = stats["day"]
-    cutoff = str(today - timedelta(days=WINDOW))
+    cutoff = str(today - timedelta(days=RECEIPT_WINDOW))
     reviews = {day: info for day, info in previous.get("reviews", {}).items() if day >= cutoff}
     if stats["leg_version"] >= VERSION:
         prior = reviews.get(label, {})

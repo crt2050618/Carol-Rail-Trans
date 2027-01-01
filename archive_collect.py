@@ -19,7 +19,8 @@ import archive_regional
 from archive_terminal import TerminalIndex
 import western_feed
 import western_tracks
-from archive_schedule import VERSION, WINDOW, alternatives, next_day, publish_report, select_day, verified_ahead
+from archive_schedule import (RECEIPT_WINDOW, VERSION, WINDOW, alternatives, next_day,
+                              publish_report, select_day, verified_ahead)
 from backend.aviation_ref import (AIRCRAFT_TYPES, REGIONAL_TYPES, extract_airline_iata, flight_identity,
                                   flight_no_to_callsign, get_airline_info, matching_airframe, normalize_aircraft_code,
                                   normalize_flight_no, normalize_registration)
@@ -417,6 +418,33 @@ def _western_gaps(label, rows, now):
     return {(label, leg.number, leg.origin, leg.destination) for leg in legs} - typed
 
 
+def older_receipt_pair(client, first, now, previous):
+    """Spend one idle run per stalled release on an expiring western service day.
+
+    The normal archive and any ready successors always go first. Use
+    current checksums and the normal registry requirement, never a
+    single UTC file or an inferred flight based on a timetable.
+    """
+    reports = previous.get("reviews", {})
+    if (not previous.get("day") or first > now.date() - timedelta(days=2)
+            or any(r.get("waiting_for") == str(first) for r in reports.values())):
+        return None, {}
+    for age in range(RECEIPT_WINDOW, WINDOW, -1):
+        day = now.date() - timedelta(days=age)
+        label = str(day)
+        if label >= previous["day"] or reports.get(label, {}).get("version", 0) >= VERSION:
+            continue
+        path = ROOT / "flights" / (label + ".json")
+        if not path.is_file() or not (ROOT / "movements" / path.name).is_file():
+            continue
+        rows = read_rows(path.read_bytes(), label)
+        if rows and _western_gaps(label, rows, now):
+            chosen, releases = ready_pair(client, day, now, {}, True)
+            if chosen:
+                return chosen, releases
+    return None, {}
+
+
 def supplemental_pair(client, first, now, previous):
     """Use one otherwise idle run per missing release for a verified second pass."""
     reviews = previous.get("reviews", {})
@@ -543,7 +571,7 @@ def check_replay(before, after, label):
                 or old.get("actual_aircraft") in (None, "", "UNKNOWN")):
             continue
         new = current.get(key)
-        if (not new or new.get("actual_aircraft") in (None, "", "UNKNOWN")
+        if (not new or new.get("actual_aircraft") != old["actual_aircraft"]
                 or old.get("registration") and normalize_registration(old["registration"])
                 != normalize_registration(new.get("registration"))):
             raise ValueError("Archive review would discard an existing aircraft observation")
@@ -578,7 +606,8 @@ def recover(directory, day, before, candidates, index, airports, aircraft, now, 
         for event in events:
             old = known.get((flight_identity(event["flight_no"]), event["origin"]))
             if old and old.get("status") != PENDING and (
-                    old.get("registration") or old.get("destination") != event["destination"]):
+                    old.get("registration") or old.get("destination") != event["destination"]
+                    or old.get("actual_aircraft") not in (None, "", "UNKNOWN", event["actual_aircraft"])):
                 continue
             if event.get("registration") and event.get("radar_captured_at"):
                 eligible.append(event)
@@ -601,12 +630,15 @@ def main():
         return
     ready = verified_ahead(previous, today, ROOT / "flights")
     first = day
-    supplemental = False
+    supplemental = older = False
     with httpx.Client(follow_redirects=True, timeout=30) as client:
         day, releases = ready_pair(client, first, now, ready, review)
         if not day and not review:
             day, releases = supplemental_pair(client, first, now, previous)
             supplemental = review = bool(day)
+        if not day and not review:
+            day, releases = older_receipt_pair(client, first, now, previous)
+            older = review = bool(day)
     if not day:
         return
     label = day.isoformat()
@@ -676,6 +708,8 @@ def main():
         coverage["reviews"][label]["staging"] = summary
     else:
         coverage = publish_report(previous, stats, review, today, ready)
+        if older:
+            coverage["reviews"][label]["waiting_for"] = str(first)
     if not supplemental or after != before:
         save_rows(path, after)
     write_snapshot(dest, json.dumps(coverage, indent=2) + "\n")
