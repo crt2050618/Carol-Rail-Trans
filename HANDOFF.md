@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Verify Golmud connections and recover missing western legs
+
+- On top of 137cfa2f the fixed Dec 20–29 sample reached 662/683 typed (344 CZ, 318 TV), 537 with registrations. All 1,037 controls survived. The latest 21 additions include four from this sample. No contradictory tail clocks in the timeline check.
+- TV9839/9840 CTU–XNN–GOQ and back Dec 29–Jan 1 have 16 separate callsign intervals. The Dec 30 GOQ–XNN receipt came from rechecking the airline by number. The four dated round trips used B-32E6, B-32LJ, B-32FF and B-32J8 respectively. Each sector passed the ordinary identity rules independently.
+- Five further by-number receipts recovered 3U6395 XNN–LXA and 3U6396 XNN–URC Dec 27, 3U6394 GYS–URC Dec 31 and TV6047/6048 XIY–ZAT return Jan 1. The three Sichuan tails came from the carrier and two registry snapshots. The two Tibet legs each have an in-flight fix. No extrapolation to unconfirmed sectors. Five-day replay preserved 354,517 rows. Repeated storage and a second SQLite import were idempotent. Built 349,632 client rows in isolation.
+
 ## 2027-01-02 — Avoid locking out a new arrival while looking up an older gap
 
 - Desktop and mobile at 10:18 agreed on 656/683 (CZ 342, TV 314), 529 registrations, all original clocks and 1,037 controls. Both passed 98 browser cases and 6,382 western sectors in Dec 20–31. The cloud added CZ6919 AKU–URC B-229G and TV9884 KMG–BPX B-32AJ on their actual Jan 2 arrivals.
