@@ -817,6 +817,102 @@ def stopover_airports(receipts, day):
     return airports
 
 
+def _partial_sectors(source, today, directory, airports, checked):
+    """Find single legs of a previously documented two-leg western service.
+
+    Older and newer receipts may both flag an incomplete day. We request
+    the operating number again, never fill any field from another date.
+    """
+    prefix = source[-2:].upper()
+    examples = defaultdict(lambda: defaultdict(set))
+    singles = []
+    complete = set()
+    # Two weeks of compact receipts as hints, only seven days of lookups.
+    for age in range(1, 15):
+        day = str(today - timedelta(days=age))
+        try:
+            _, saved = history.read_day(directory.parent / "movements", day)
+        except (OSError, ValueError):
+            continue
+        routes = defaultdict(set)
+        for row in saved:
+            if row[0].startswith(prefix):
+                routes[row[0]].add(row[:6])
+        for fn, legs in routes.items():
+            if any(not set(r[1:3]) <= WEST or not set(r[1:3]) <= airports for r in legs):
+                continue
+            if stopover_airports(legs, day):
+                route = tuple(r[1:3] for r in sorted(legs, key=lambda r: r[4]))
+                complete.add((fn, age))
+                for pair in route:
+                    examples[fn, pair][route].add(age)
+            elif (len(legs) == 1 and age <= 7 and fn not in checked.get(day, ())
+                  and (directory / (day + ".json")).is_file()):
+                row, = legs
+                if row[4][:10] == row[5][:10] == day:
+                    singles.append((fn, age, row[1:3]))
+
+    leads = []
+    for fn, age, pair in singles:
+        matches = examples.get((fn, pair))
+        if matches and len(matches) == 1:
+            days, = matches.values()
+            leads.append((age != 1, -len(days), -age, fn))
+    return [[fn, -neg_age] for _, _, neg_age, fn in sorted(leads)], complete
+
+
+def review_partial_sectors(source, state, today, directory, airports):
+    """Spend only unused history slots after the overnight and recurring checks."""
+    watch = state["today_watch"]
+    if "partial_review" in watch or state["cursor"] or state.get("attempts"):
+        return  # plan once, never rewrite a queue in progress
+    gap = watch.get("gap_review", {})
+    if source != "airline_3u" and gap.get("day") != str(today - timedelta(days=1)):
+        return
+    jobs = state["jobs"]
+    capacity = western_watch.capacity(source)
+    used = len(gap.get("selected", ()))
+    fixed = 10 + len(watch.get("follow", ())) + used
+    room = capacity - watch["used"] - len(watch["pending"]) - fixed
+    # Keep the original eight discovery turns and eight retries. Live
+    # arrivals still preempt all historical work in collect().
+    budget = min(4 if source == "airline_3u" else 2, 16 - used,
+                 room - 8 - western_watch.DELAY_RETRIES)
+    if budget <= 0:
+        return
+    checked = state.get("number_checks", {})
+    leads, complete = _partial_sectors(source, today, directory, airports, checked)
+    core = set(PRIORITY[source].split()) | {p.split("/")[0] for p in western_watch.PAIRS[source].split()}
+    core.update(fn for fn, _, _ in history.WATCH)
+    night = state.get("overnight", {})
+    head = jobs[:fixed]
+    done = head
+    if night.get("day") == str(today):
+        done = done + night.get("jobs", [])[:night.get("cursor", 0)]
+    rest = jobs[fixed:]
+    selected = []
+    for job in leads:
+        if len(selected) >= budget:
+            break
+        if job in done:
+            continue
+        if job in rest:
+            rest.remove(job)
+        elif len(head) + len(selected) + len(rest) >= capacity:
+            # Only reuse an already complete number or an ordinary
+            # rotating discovery pair. Preserve every timed/priority lead.
+            spare = next((i for i in reversed(range(len(rest)))
+                          if rest[i][1] == 1 and rest[i][0] not in core
+                          and (tuple(rest[i]) in complete or rest[i][0].isalpha())), None)
+            if spare is None:
+                continue
+            rest.pop(spare)
+        selected.append(job)
+    if selected:
+        state["jobs"] = head + selected + rest
+    watch["partial_review"] = dict(selected=selected, checked=[])
+
+
 def _disjoint_leads(source, day, rows, saved, directory, airports, eligible):
     """Only move an existing job. A previous itinerary cannot identify yesterday's flight."""
     numbers = {fn for fn, age in eligible if age == 1 and fn.startswith(source[-2:].upper())}
@@ -875,8 +971,9 @@ def prioritize_stopovers(source, state, now, directory, airports):
         return
     # Do not interrupt an in-flight retry, the fixed first ten searches,
     # overnight follow-ups, or the first four ordinary rotating lookups.
+    partial = watch.get("partial_review", {}).get("selected", ())
     fixed = max(state["cursor"] + int(bool(state.get("attempts"))),
-                10 + len(watch.get("follow", ())) + len(review.get("selected", ())) + 4)
+                10 + len(watch.get("follow", ())) + len(review.get("selected", ())) + len(partial) + 4)
     room = western_watch.history_room(watch, now) - (fixed - state["cursor"])
     budget = min(6, room // 2, len(jobs) - fixed)
     if budget <= 0:
@@ -1130,6 +1227,13 @@ def reserve_night_slots(jobs, count):
 
 def save_check(state, source, day, query, legs, age):
     state.setdefault("checks", []).append((source, day, query, [receipt(leg) for leg in legs]))
+    # A pair search does not prove we checked all legs by operating number.
+    # These markers only suppress redundant partial-sector discovery.
+    if age and not query.isalpha() and len(legs) <= 1:
+        previous = state.get("number_checks", {})
+        checked = previous.get(day, ())
+        if query not in checked:
+            state["number_checks"] = {**previous, day: [*checked, query]}
     if age != 1 or not query.isalpha():
         return
     confirmed = {leg.number for leg in legs if (leg.number, leg.origin, leg.destination) in history.WATCH}
@@ -1302,6 +1406,8 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         cap = western_watch.capacity(source)
         jobs = reserve_night_slots(jobs, len(jobs) + night.get("cursor", 0) - cap)
         state.update(day=str(today), jobs=jobs, cursor=0, attempts=0)
+        cutoff = str(today - timedelta(days=7))
+        state["number_checks"] = {d: v for d, v in state.get("number_checks", {}).items() if d >= cutoff}
     watch = None
     if not early and source in western_watch.PAIRS:
         watch = state.get("today_watch") or {}
@@ -1324,6 +1430,8 @@ async def collect(client, source, state, now, directory, index, airports, tails,
             watch["source"] = source
             western_watch.extend_before_first_poll(source, watch, airports, state["cursor"])
             western_watch.review_gaps(source, today, directory, airports, state)
+        review_partial_sectors(source, state, today, directory, airports)
+        if source != "airline_3u":
             prioritize_stopovers(source, state, now, directory, airports)
             western_watch.afternoon(source, directory, now, watch)
     pending = retry_waiting(source, state, now, directory, airports, tails, events)
@@ -1384,9 +1492,11 @@ async def collect(client, source, state, now, directory, index, airports, tails,
         save_check(state, source, day, query, legs, age)
         if watch is not None and age == 1:
             western_watch.record_gap(watch, query, day, legs)
-        if watch is not None and (review := watch.get("stopover_review")):
-            if [query, age] in review["selected"] and [query, age] not in review["checked"]:
-                review["checked"].append([query, age])
+        if watch is not None and age:
+            for kind in ("stopover_review", "partial_review"):
+                review = watch.get(kind)
+                if review and [query, age] in review["selected"] and [query, age] not in review["checked"]:
+                    review["checked"].append([query, age])
         if source == "airline_cz" and legs:
             state.setdefault("cz_codes", []).extend(fleet_codes(payload, legs))
             if onward := cz_connection(payload, query, legs, airports, now):

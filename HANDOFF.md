@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Revisit partial western stopovers even without a radar hit
+
+- The 10:52 cloud sweep (bef559e5) migrated 35 number checkpoints. The new first-leg lookup can now consider the five CZ6950 KMG–LHW receipts after cooldown. The CZ board also verified CZ6949 LHW–KMG on Dec 31 and Jan 1. Both CZ6949 legs on both dates have distinct matching intervals (B-20D5 and B-1121 respectively).
+- Added TV9883 LXA–BPX–KMG on Dec 29–Jan 1. All eight segments have separate observations. The Dec 31 BPX departure B-322D lost contact 8m12s before landing. Individually checked 37 airborne observations, direction and both endpoints within 60 km, plus preceding LXA–BPX. Existing airframe correction applies. No change to acceptance thresholds. The 12 additions and 7 new airline receipts preserved 418,938 old rows in six files. Second SQLite import unchanged. Built 413,730 client rows. Fixed sample 664/683 (CZ 344, TV 320), 539 tails.
+- At the next 02:00 BJT rollover check a single confirmed sector by operating number when that exact dated route segment appears in an unambiguous two-leg western itinerary on a different day. Use 14 days for hints and at most 7 for lookups. Only actual airline replies count. Within existing limits use at most 2 CZ, 2 TV and 4 Sichuan queries from spare slots. Never interrupt the current cursor, first ten, overnight, recurring gaps or active retries. Preserve live checks and keep the existing budget of 8 ordinary lookups and 8 retries. Skip recent by-number repeats.
+- Replay with 137cfa2f receipts selected three unqueued 3U searches at slots 14–16, CZ6950 at 30 and TV6047/6048 at 25/26 instead of 52/53. Five of those six checks were independently verified in 09790caf, plus the actual Jan 1 KMG–LHW receipt here. Replay is not a claim of future returns. 954 pytest and 62 Node checks passed.
+
 ## 2027-01-02 — Keep late first-leg receipts eligible for aircraft lookup
 
 - At a929e62f desktop SQLite and mobile Pages agreed on all 6,401 Dec 20–31 western sectors. 123 browser cases passed on each. Of 683, 662 had a type, 537 a registration. All 1,037 controls retained. The broader common set improved from 2,044 to 2,215 of 2,294 with a type vs 20154e9d.
