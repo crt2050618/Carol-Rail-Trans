@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Complete all 683 original western aircraft checks
+
+- Fixed Dec 20–29 operating number/date/origin/destination cohort reached 683/683 types (353 CZ, 330 TV). 558 registrations passed both local fleet snapshots with 17 documented type corrections. The remaining 125 types are 124 Trip records and one CZ record with no tail inferred. All original clocks, 47 next-day arrivals and 1,037 previously typed controls passed. The 15:25:58 cloud run ee49e24f recovered TV6042 MIG–DLU (B-329H, A19N), the thirteenth automatic match since 11:00.
+- Added the other six original gaps and five contiguous segments with separate observations. Rechecked the carrier by number for CZ6798 CKG–NNG, CZ6492 LHW–SHE and both directions LHW–CGQ on CZ6973/6974. CZ6182 also has distinct URC–HET and HET–CGQ intervals. CZ8896 URC–YTW B-7970 lost coverage 9m32s before landing. Independently checked 40 in-flight points, direction, progress, both endpoints within 60 km and three dated B-7970 sectors (PKX–URC, YTW–URC, URC–PKX). No change to automatic thresholds.
+- Compared with 20154e9d, 587 → 683 typed, 455 → 558 registered. In 2,294 western CZ/TV/3U receipts common to both versions Dec 20–31, 2,044 → 2,253 typed (89.10% → 98.21%). These are known movements, not a denominator for all scheduled flights. All 83 original airline directions are present in the 118-direction daily monitor. The PC's scheduled sync caught up from 10:52 BJT at 15:22 and merged 41 local samples in fd08f496.
+- The two-day isolated build yielded 142,016 client rows. 143,754 original raw rows unchanged. On a SQLite backup the first import added 11, the second changed none. SQLite integrity and keys passed. Regression tests passed (954 pytest, 62 Node).
+
 ## 2027-01-02 — Revisit partial western stopovers even without a radar hit
 
 - The 10:52 cloud sweep (bef559e5) migrated 35 number checkpoints. The new first-leg lookup can now consider the five CZ6950 KMG–LHW receipts after cooldown. The CZ board also verified CZ6949 LHW–KMG on Dec 31 and Jan 1. Both CZ6949 legs on both dates have distinct matching intervals (B-20D5 and B-1121 respectively).
