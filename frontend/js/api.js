@@ -22,7 +22,7 @@ window.AeroAPI = (() => {
   }
 
   return {
-    getSettings: () => request("/api/settings"),
+    getSettings: () => request("/api/settings", {signal: window.AbortSignal?.timeout?.(15000)}),
     saveSettings: (payload) =>
       request("/api/settings", { method: "POST", body: JSON.stringify(payload) }),
     getStats: () => request("/api/data/stats"),

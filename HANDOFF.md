@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Verify unattended western tracking and first desktop search
+
+- At 20:05 BJT (94a6e58, Pages 20:09) all 683 original aircraft types and 558 registrations agreed on PC and Pages. The 173 numbers map to 181 number/leg combinations on 83 watched airline directions. On Jan 1 the cloud recorded all 120 confirmed arrivals in that set, 109 on the service day. By 20:05 on Jan 2 it had recorded 73, with 38 types. These counts describe observed arrivals only. Pending legs remain eligible for later evidence.
+- After d307d595 the live collector matched CZ6945 URC–CTU to B-228Q on Jan 1 and B-226K on Jan 2. TV9955 BPX–CTU used B-32AJ on Jan 2, distinct from B-1046 on CTU–PEK. The failed CTU–LXA board check recovered at 19:55, including TV9766. At 94a6e58 the common Dec 20–31 group had 2,267 of 2,294 types (98.82%). Compared 6,467 records across PC and Pages with no differences in the fields checked.
+- On FastAPI, early searches could permanently render B38M alone when the query beat the initial aircraft reference. Start the query immediately and wait for the shared settings request before rendering flights, route comparisons or registration history. Failed settings still permit ICAO labels. The hosted clients already load the reference with the index. Verified 31 new dated matches in desktop Chrome and at 390 px on production Pages. Checked delayed settings and timeout fallback locally. 959 pytest and 64 Node tests passed.
+
 ## 2027-01-02 — Check today and older western arrivals together
 
 - The 2baef502 data release passed [Actions](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53266750241). At 15:38 BJT the live Pages build (15:36:41) and PC mirror df6a04c agreed on every one of 6,450 checked records (6,446 west–west plus four adjoining legs), 683/683 original types, 558 registrations and all 1,037 controls. At 1366 px on the local server and 390 px on the live site, 688 queries each passed for dates, legs, clocks, aircraft and missing tail labels. Includes 47 next-day arrivals. Headless Chrome, no physical handset or external photo downloads.

@@ -14,6 +14,15 @@
   };
 
   // ==================== Boot ====================
+  let initialMetadata;
+
+  // A user can start a query before /api/settings returns. Fetch in parallel,
+  // then render once the model names are available (or settings failed).
+  async function withAircraftNames(request) {
+    const [result] = await Promise.all([request, initialMetadata]);
+    return result;
+  }
+
   async function init() {
     AeroLibrary.init((fn, leg) => searchFlight(fn, true, leg), reg => {
       jumpToRegistration(reg);
@@ -26,7 +35,8 @@
     window.AeroUI.initTheme();
     document.getElementById("globalIncludeDemo").checked = state.includeDemo;
     bindEvents();
-    await loadSettingsAndMeta();
+    initialMetadata = loadSettingsAndMeta();
+    await initialMetadata;
     await loadAuthStatus();
     setInterval(refreshAfterSync, 60000);
     document.addEventListener("visibilitychange", refreshAfterSync);
@@ -550,7 +560,7 @@
     alertsArea.innerHTML = "";
 
     try {
-      const d = await window.AeroAPI.getFlightPattern(fn, days, state.includeDemo, leg);
+      const d = await withAircraftNames(window.AeroAPI.getFlightPattern(fn, days, state.includeDemo, leg));
       if (version !== queryVersion) return;
       const arrivals = !d.found && AeroView.movements(d.awaiting_aircraft, days, leg);
       const takeoffs = !d.found && AeroView.departures(d.board_departures, leg);
@@ -900,7 +910,7 @@
     container.innerHTML = `<div class="card empty-state">正在对比 ${esc(ori)} → ${esc(dst)} 航线各航班宽体率...</div>`;
 
     try {
-      const d = await window.AeroAPI.compareRoute(ori, dst, days, bidir, state.includeDemo, sameCity);
+      const d = await withAircraftNames(window.AeroAPI.compareRoute(ori, dst, days, bidir, state.includeDemo, sameCity));
       const pending = AeroView.routeMovements(d.awaiting_aircraft, days, () => true);
       function showArrivals() {
         AeroView.routeArrivals(container, pending, !d.flight_count, (fn, leg) => {
@@ -1095,7 +1105,7 @@
     container.innerHTML = `<div class="card empty-state">正在查询 ${esc(reg)} 档案与历史记录...</div>`;
 
     try {
-      const d = await window.AeroAPI.getAircraftHistory(reg, 90, state.includeDemo);
+      const d = await withAircraftNames(window.AeroAPI.getAircraftHistory(reg, 90, state.includeDemo));
       if (state.currentReg !== reg) return;
       const fl = d.fleet;
       const label = fl && AeroLibrary.variant(fl.aircraft_icao, d.registration, d.records[0]?.flight_date);
