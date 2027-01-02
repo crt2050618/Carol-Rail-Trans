@@ -302,6 +302,69 @@ def test_morning_followup_uses_previous_midnight_arrivals_without_an_extra_looku
     assert h.read_day(tmp_path / "movements", DAY) == before
 
 
+def tv_morning(tmp_path, **changes):
+    reports = {p: checkpoint(n, p, hour)["departures"][p] for p, n, hour in (
+        ("XIYLXA", "TV9828", 20), ("LXACTU", "TV9794", 22))}
+    previous = dict(day=DAY, late=["BPXCTU", "CTUBPX", "CKGLXA", *reports],
+                    pending=[], failed=[], departures=reports)
+    previous.update(changes)
+    checks = [("airline_tv", d, fn, [leg(d, fn, a, b)])
+              for d in ("2026-12-30", DAY)
+              for fn, a, b in (("TV9955", "BPX", "CTU"), ("TV9956", "CTU", "BPX"))]
+    h.store(tmp_path / "movements", checks, NOW)
+    live = watch.start("airline_tv", NOW.date(), tmp_path / "flights",
+                       PORTS | {"BPX", "XIY", "CKG"}, previous, 1)
+    jobs = watch.promote([[f"TV98{i:02}", 1] for i in range(18)], live)
+    return dict(today_watch=live, cursor=10, attempts=0, jobs=jobs)
+
+
+def test_tv_morning_reuses_only_complete_directions_and_preserves_history(tmp_path):
+    state = tv_morning(tmp_path)
+    before = list(state["jobs"])
+    live = state["today_watch"]
+    records = h.read_day(tmp_path / "movements", DAY)
+    pending = list(live["pending"])
+    watch.prioritize_tv_departures("airline_tv", NOW.replace(hour=3), tmp_path / "flights", state)
+    assert live["follow"] == ["LXACTU", "CKGLXA", "XIYLXA", "BPXCTU", "CTUBPX"]
+    assert state["jobs"][10:15] == [[p, 1] for p in live["follow"]]
+    assert state["jobs"][:10] == before[:10] and state["jobs"][15:] == before[15:]
+    assert sorted(state["jobs"]) == sorted(before)
+    assert live["used"] == 1 and live["pending"] == pending
+    assert h.read_day(tmp_path / "movements", DAY) == records
+
+
+@pytest.mark.parametrize("case", ["early", "late", "retry", "started", "pinned", "moved",
+                                  "done", "missing", "damaged", "untrusted", "other"])
+def test_tv_morning_protects_incomplete_checks_and_retries(tmp_path, case):
+    options = dict(failed=["CTUBPX"], pending=[[1200, "BPXCTU"]]) if case == "pinned" else {}
+    state = tv_morning(tmp_path, **options)
+    live = state["today_watch"]
+    if case == "retry":
+        state["attempts"] = 1
+    if case == "started":
+        state["cursor"] += 1
+    if case == "moved":
+        state["jobs"][10] = ["TV9900", 1]
+    if case == "done":
+        checks = [("airline_tv", DAY, fn, [leg(DAY, fn, pair[:3], pair[3:])])
+                  for pair, entries in live["previous_departures"].items() for fn, _, _ in entries]
+        h.store(tmp_path / "movements", checks, NOW)
+    if case == "missing":
+        h.store(tmp_path / "movements", [
+            ("airline_tv", "2026-12-30", n, [leg("2026-12-30", n, a, b)])
+            for n, a, b in (("TV9845", "BPX", "CTU"), ("TV9846", "CTU", "BPX"))], NOW)
+    if case == "damaged":
+        (tmp_path / "movements" / (DAY + ".json")).write_text("{")
+    if case == "untrusted":
+        live["previous_departures"] = {"LXACTU": [None, ["TV9794", "?", "?"]],
+                                       "XIYLXA": checkpoint("CZ6820")["departures"]["AKUURC"]}
+    before = json.dumps(state, sort_keys=True)
+    source = "airline_cz" if case == "other" else "airline_tv"
+    at = NOW.replace(hour={"early": 1, "late": 6}.get(case, 3))
+    watch.prioritize_tv_departures(source, at, tmp_path / "flights", state)
+    assert json.dumps(state, sort_keys=True) == before
+
+
 def test_prioritizing_late_cz_preserves_retries_and_requires_a_repeated_missing_number():
     follow = ["AKUURC", "URCYIN"]
     flights = {"AKUURC": {"CZ6870": {DAY: 1280, "2026-12-30": 1280}},

@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-03 — Follow up unresolved Tibet Airlines takeoffs within the existing queue
+
+- The [rolling-sync release](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53302522822) succeeded. Left a fresh 390 px browser on production. Without interaction the collection clock changed from 21:15 to 21:19 and mainland records from 7,550 to 7,594. After the health check it only requested the index and Jan 2. The PC mirror caught up at 21:26.
+- Jan 2 closed at 23:55 BJT with 118/118 directions checked and no final failures. For the original number/leg pairs, 90 arrivals and 47 types were written by cloud runs that day. At 02:06, counts reached 94 and 51 respectively. All four open CZ departures from the last evening check gained arrivals. CZ6306 XIY–URC, B-228T, 21:27–00:38 (+1) remains on Jan 2. Checked the clock, model and tail on Pages and local desktop alongside the distinct HFE–XIY leg. Across the fixed Dec 20–31 group at 3d7b46f, 2,284/2,294 had types and the original 683 remained complete. 6,489 comparisons between SQLite and Pages agreed.
+- TV's tighter budget left no extra overnight calls for four departure notices. At the boundary after the first ten history jobs, prefer a dated pending takeoff over a route with all recently observed numbers already accounted for. Leave retry positions, current-day checks and queue membership unchanged. In a replay of the Jan 3 plan, LXA–CTU moved from 19 to 11, XIY–LXA from 25 to 15. A simulated first timeout retried the same query and retained all 21 follow-ups. No new request slot, assumptions about the arrival or type, or change to the 144/day TV limit. Tests passed (986 pytest and 66 Node). The stdlib Pages build covered all 957,706 records across 15 days.
+
 ## 2027-01-02 — Confirm autonomous type sourcing and protect cold sync across publications
 
 - [Pages release](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53300441633) succeeded. Production showed the 20:55 BJT watch and TV9955 BPX–CTU B-32AJ at 390 and 1366 px while history was blocked. GitHub's LF asset hash 4a62951e6c35a083 matches the committed JS. Windows working files can have CRLF. A separate real cold visit to the 20:59 snapshot saw the summary after 18 seconds and the complete overview after 166 seconds. A previous download was still unfinished at 326 seconds.

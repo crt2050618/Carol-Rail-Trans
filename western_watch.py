@@ -44,7 +44,8 @@ XIYLXA/2300+ XIYXNN/1650 XNNXIY/1930 XUZYBP/2000 YBPDLU/2150 YBPKMG/2250+ YBPXUZ
 """,
 }
 LIMIT = 144
-BASE_HISTORY = 10 + 16 + 8  # core, gap review and rotating discovery
+CORE_HISTORY = 10
+BASE_HISTORY = CORE_HISTORY + 16 + 8  # core, gap review and rotating discovery
 DELAY_RETRIES = 8
 EVENING_RETRIES = 2
 AIRBORNE_RETRIES = 2
@@ -239,21 +240,16 @@ def _closing_pairs(source, now, airports, previous, night, *, stopovers=False):
     return follow & windows.keys()
 
 
-def closing_flight(source, now, directory, airports, previous, night):
-    """Use a vacant night slot to ask about an observed, still-unresolved departure."""
-    pairs = _closing_pairs(source, now, airports, previous, night)
-    if not pairs or not isinstance(previous.get("departures"), dict):
-        return None
-    yesterday = str(now.date() - timedelta(days=1))
-    asked = {q for q, age in night.get("jobs", ()) if age == 1}
+def _open_departures(source, directory, yesterday, pairs, departures, asked=()):
+    """Only use a dated takeoff without a corresponding arrival to order requests."""
     try:
         _, saved = history.read_day(directory.parent / "movements", yesterday)
     except (ValueError, OSError):
-        return None
+        return {}
     completed = {r[:2] for r in saved}
     candidates = {}
     for pair in sorted(pairs):
-        reports = previous["departures"].get(pair)
+        reports = departures.get(pair)
         if not isinstance(reports, list):
             continue
         for item in reports:
@@ -270,6 +266,17 @@ def closing_flight(source, now, directory, airports, previous, night):
                 candidates[fn, pair[:3], pair[3:]] = off
             except (TypeError, ValueError, OverflowError):
                 continue
+    return candidates
+
+
+def closing_flight(source, now, directory, airports, previous, night):
+    """Use a vacant night slot to ask about an observed, still-unresolved departure."""
+    pairs = _closing_pairs(source, now, airports, previous, night)
+    if not pairs or not isinstance(previous.get("departures"), dict):
+        return None
+    yesterday = str(now.date() - timedelta(days=1))
+    asked = {q for q, age in night.get("jobs", ()) if age == 1}
+    candidates = _open_departures(source, directory, yesterday, pairs, previous["departures"], asked)
     if not candidates:
         return None
     # Historical durations only decide when to ask. A new dated airline
@@ -352,10 +359,12 @@ def start(source, today, directory, airports, previous, used):
                   checked=[], late=late, failed=[], received=0, used=used)
     yesterday = str(today - timedelta(days=1))
     if previous.get("day") == yesterday:
-        result["follow"] = sorted(set(previous["late"] + previous["failed"]
-                                      + [p for _, p in previous["pending"]]))
+        retries = set(previous["failed"]) | {p for _, p in previous["pending"]}
+        result["follow"] = sorted(set(previous["late"]) | retries)
         if source == "airline_cz":
             result["follow"] = _late_cz_first(result["follow"], flights, yesterday, previous)
+        elif source == "airline_tv" and retries:
+            result["follow_retries"] = sorted(retries)
         # The new watch starts at 02:00, before some late takeoff notices expire.
         # Never roll them into today's departures or the next day's checks.
         if previous.get("departures") and isinstance(previous["departures"], dict):
@@ -413,7 +422,47 @@ def promote(jobs, watch):
     """Keep previous-day catch-up work in the original queue, never request it twice."""
     follow = [[q, 1] for q in watch.get("follow", [])]
     others = [job for job in jobs if job not in follow]
-    return (others[:10] + follow + others[10:])[:_limit(watch)]
+    return (others[:CORE_HISTORY] + follow + others[CORE_HISTORY:])[:_limit(watch)]
+
+
+def prioritize_tv_departures(source, now, directory, state):
+    """Use the first available morning follow-ups for unresolved late TV departures."""
+    # At the boundary, the first ten checks may already have closed a gap.
+    # Never touch a started follow-up, a retry or a nonstandard recovery queue.
+    if (source != "airline_tv" or state["cursor"] != CORE_HISTORY
+            or state.get("attempts") or not 2 <= now.hour < 6):
+        return
+    watch = state["today_watch"]
+    reports = watch.get("previous_departures")
+    follow = watch.get("follow", [])
+    jobs = state["jobs"]
+    end = CORE_HISTORY + len(follow)
+    if (not reports or not isinstance(reports, dict) or watch.get("day") != str(now.date())
+            or jobs[CORE_HISTORY:end] != [[p, 1] for p in follow]):
+        return
+    yesterday = str(now.date() - timedelta(days=1))
+    movable = set(follow) - set(watch.get("follow_retries", ()))
+    waiting = _open_departures(source, directory, yesterday, movable, reports)
+    if not waiting:
+        return
+    flights = defaultdict(lambda: defaultdict(dict))
+    _recent(source, now.date(), directory, flights)
+    # Defer a check only when every number observed in the past week already
+    # has an arrival for yesterday and there is repeat evidence on the route.
+    spare = [i for i, pair in enumerate(follow) if pair in movable and not reports.get(pair)
+             and any(len(days) > 1 for days in flights[pair].values())
+             and all(yesterday in days for days in flights[pair].values())]
+    ordered = list(follow)
+    for (_, a, b), _ in sorted(waiting.items(), key=lambda x: x[1], reverse=True):
+        if not spare:
+            break
+        pos = ordered.index(a + b)
+        if pos > spare[0]:
+            slot = spare.pop(0)
+            ordered[slot], ordered[pos] = ordered[pos], ordered[slot]
+    if ordered != follow:
+        watch["follow"] = ordered
+        state["jobs"] = jobs[:CORE_HISTORY] + [[p, 1] for p in ordered] + jobs[end:]
 
 
 def review_gaps(source, today, directory, airports, state):
@@ -446,7 +495,7 @@ def review_gaps(source, today, directory, airports, state):
 
     jobs = state["jobs"]
     # Keep the top ten, mandatory follow-ups and any retry in progress.
-    fixed = max(min(len(jobs), 10 + len(watch.get("follow", ()))),
+    fixed = max(min(len(jobs), CORE_HISTORY + len(watch.get("follow", ()))),
                 state["cursor"] + int(bool(state.get("attempts"))))
     done = {q for q, age in jobs[:fixed] if age == 1}
     candidates = defaultdict(set)

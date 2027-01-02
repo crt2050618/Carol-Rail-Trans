@@ -1429,6 +1429,7 @@ async def collect(client, source, state, now, directory, index, airports, tails,
             # In-flight upgrades can inherit an older checkpoint with no carrier.
             watch["source"] = source
             western_watch.extend_before_first_poll(source, watch, airports, state["cursor"])
+            western_watch.prioritize_tv_departures(source, now, directory, state)
             western_watch.review_gaps(source, today, directory, airports, state)
         review_partial_sectors(source, state, today, directory, airports)
         if source != "airline_3u":
