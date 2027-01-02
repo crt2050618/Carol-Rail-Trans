@@ -164,6 +164,44 @@ def _checkpoints(recent, pending, budget, *, long_gaps=False):
     return sorted(added)
 
 
+def _standby(recent, pending, earlier):
+    """One alternative between existing visits, not another reserved check."""
+    taken = {p for _, p in earlier}
+    visits = defaultdict(list)
+    for t, p in pending:
+        if p not in taken:
+            visits[p].append(t)
+    busy = [(t, p) for p, times in visits.items() if len(times) > 1 for t in times]
+    for t, p in _checkpoints(recent, busy, len(visits), long_gaps=True):
+        # Allow one more sweep for the board to publish a late arrival.
+        at = t + 10
+        following = min((v for v in visits[p] if v > t), default=0)
+        if min(visits[p]) < t and at <= 19 * 60 and following >= at + 180:
+            return [at, p]
+
+
+def _reuse_overlap(watch, now, pair, due_at):
+    """Move only a slot that due() would skip and record() would remove."""
+    standby = watch.get("standby")
+    if (not isinstance(standby, list) or len(standby) != 2 or type(standby[0]) is not int
+            or not isinstance(standby[1], str) or watch.get("day") != str(now.date())
+            or watch.get("source") not in ("airline_cz", "airline_tv")):
+        return
+    at, other = standby
+    minute = now.hour * 60 + now.minute
+    following = next((t for t, p in watch["pending"] if p == other), 0)
+    if (other == pair or other not in watch["checked"] or minute >= at
+            or following < at + 180):
+        return
+    # Keep the original expiry as an upper bound. A visit up to 60 minutes
+    # before t clears this hint, one during its 40-minute window wins in due().
+    for i, (t, p) in enumerate(watch.get("earlier", ())):
+        if p == pair and at < t and t - 60 <= due_at <= t + 40:
+            watch["earlier"][i] = watch.pop("standby")
+            watch["earlier"].sort()
+            return
+
+
 def _reserved(follow):
     # Ten core jobs, late pairs, gap review, discovery and delay retries.
     return BASE_HISTORY + len(follow) + DELAY_RETRIES
@@ -335,6 +373,9 @@ def start(source, today, directory, airports, previous, used):
             earlier = _checkpoints(recent, pending + extra, min(6, room), long_gaps=True)
             if earlier:
                 result["earlier"] = earlier
+                standby = _standby(recent, pending + extra, earlier)
+                if standby:
+                    result["standby"] = standby
         if extra:
             result["checkpoints"] = extra
             result["pending"] = sorted(pending + extra)
@@ -691,9 +732,11 @@ def follow_delays(watch, now, pair, clocks, *, airborne=()):
             choices.append(at)
     if choices:
         # Aim for the last arrival in the gap. Do not delay an existing visit.
-        pending.append([max(choices), pair])
+        due_at = max(choices)
+        pending.append([due_at, pair])
         pending.sort()
         watch.setdefault(bucket, []).append(pair)
+        _reuse_overlap(watch, now, pair, due_at)
 
 
 def record(watch, now, pair, count, incomplete=False):

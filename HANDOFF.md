@@ -2,6 +2,11 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Reuse a redundant optional western board check
+
+- A delay retry and an optional early visit can coincide. On Jan 1 KHG–URC had both 14:46 and 14:40, and Jan 2 URC–AKU had 16:30 and 16:50. The normal retry wins, consuming the early hint without a second lookup. At the next 02:00 BJT plan rollover, allow at most one such hint per CZ/TV plan to move earlier to a recurring gap between two existing visits. Keep all scheduled visits, quota and retry protections. A standby is neither a request nor proof of a flight.
+- CZ6862 AKU–URC landed at 09:57 and 12:03, published 18:47 and 18:48. Replaying the two morning plans with data available at each rollover made a board check possible at 12:15 and 12:16. The replay does not prove the board would have returned the arrival at that time. A 600-case local simulation with delayed or missing sweeps retained every direction as checked, failed or pending and respected request caps. 974 pytest and 64 Node tests passed.
+
 ## 2027-01-02 — Verify unattended western tracking and first desktop search
 
 - At 20:05 BJT (94a6e58, Pages 20:09) all 683 original aircraft types and 558 registrations agreed on PC and Pages. The 173 numbers map to 181 number/leg combinations on 83 watched airline directions. On Jan 1 the cloud recorded all 120 confirmed arrivals in that set, 109 on the service day. By 20:05 on Jan 2 it had recorded 73, with 38 types. These counts describe observed arrivals only. Pending legs remain eligible for later evidence.

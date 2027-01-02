@@ -240,6 +240,68 @@ def test_earlier_budget_never_blocks_yesterday_and_expires():
     assert watch.due(q, NOW.replace(hour=13, minute=20)) == ["URCLHW"]
 
 
+def test_standby_requires_recurring_arrivals_between_two_existing_checks():
+    slots = [[570, "AKUURC"], [1380, "AKUURC"]]
+    recent = {"AKUURC": {"d1": [695, 1104], "d2": [703, 1094]}}
+    assert watch._standby(recent, slots, []) == [730, "AKUURC"]
+    assert not watch._standby(recent, slots, [[720, "AKUURC"]])
+    assert not watch._standby(recent, slots[1:], [])
+    assert not watch._standby({"AKUURC": {"d1": [695, 703, 1104]}}, slots, [])
+
+
+def test_rollover_keeps_standby_outside_the_poll_and_retry_budgets(tmp_path, monkeypatch):
+    crowded = {p: {"d1": [650, 680], "d2": [665, 670]} for p in
+               "URCKHG KHGURC URCHTN HTNURC URCLHW LHWURC URCYIN YINURC".split()}
+    crowded["URCAKU"] = {"d1": [988, 1270], "d2": [992, 1275], "d3": [991, 1270]}
+    crowded["AKUURC"] = {"d1": [695, 1104], "d2": [703, 1094]}
+    monkeypatch.setattr(watch, "_recent", lambda *_: crowded)
+    monkeypatch.setattr(watch, "_windows", lambda *_: [
+        (p, [570, 1380] if p == "AKUURC" else [1300], False) for p in crowded])
+    q = watch.start("airline_cz", NOW.date(), tmp_path, APS, {}, 74)
+    assert len(q["pending"]) == 19 and len(q["checkpoints"]) == 8
+    assert q["earlier"] == [[1010, "URCAKU"]] and q["standby"] == [730, "AKUURC"]
+    assert q["standby"] not in q["pending"]
+    assert "standby" not in watch.start("airline_cz", NOW.date(), tmp_path, APS, {}, 75)
+
+
+def test_overlapping_optional_check_can_cover_a_long_gap_once():
+    # Jan 2. A delayed flight check at 16:30 already covers the 16:50 slot.
+    q = dict(day=DAY, source="airline_cz", earlier=[[1010, "URCAKU"], [1130, "URCKHG"]],
+             standby=[730, "AKUURC"], used=60, checked=["AKUURC", "URCAKU"],
+             failed=[], received=3, pending=[[1125, "AKUURC"], [1300, "URCAKU"], [1380, "URCKHG"]])
+    watch.follow_delays(q, NOW, "URCAKU", [DAY+"T16:10:00"])
+    assert q["pending"] == [[990, "URCAKU"], [1125, "AKUURC"], [1300, "URCAKU"], [1380, "URCKHG"]]
+    assert q["earlier"] == [[730, "AKUURC"], [1130, "URCKHG"]]
+    assert "standby" not in q and q["used"] == 60 and q["received"] == 3
+    q = json.loads(json.dumps(q))
+    now = NOW.replace(hour=12, minute=15)
+    assert watch.due(q, now) == ["AKUURC"]
+    assert not watch.due(dict(q, used=140), now)
+    assert watch.due(dict(q, pending=[[700, "URCLHW"], [702, "LHWURC"], *q["pending"]]), now) == [
+        "URCLHW", "LHWURC"]
+    watch.record(q, now, "AKUURC", 0)
+    assert not watch.due(q, now)
+    assert q["received"] == 3 and watch.due(q, now.replace(hour=16, minute=35)) == ["URCAKU"]
+
+
+@pytest.mark.parametrize("change", [
+    {"standby": None}, {"standby": [730]}, {"standby": ["730", "AKUURC"]},
+    {"standby": [660, "AKUURC"]}, {"day": "2026-12-28"},
+    {"checked": []}, {"pending": [[840, "AKUURC"], [1300, "URCAKU"]]},
+    {"earlier": [[1060, "URCAKU"]]}, {"earlier": [[940, "URCAKU"]]},
+    {"standby": [1030, "AKUURC"], "pending": [[1240, "AKUURC"], [1300, "URCAKU"]]},
+    {"source": "airline_3u"}, {"standby": [730, "URCAKU"]},
+])
+def test_no_standby_when_it_could_displace_a_real_visit(change):
+    q = dict(day=DAY, source="airline_cz", earlier=[[1010, "URCAKU"]],
+             standby=[730, "AKUURC"], used=60, checked=["AKUURC", "URCAKU"],
+             pending=[[1125, "AKUURC"], [1300, "URCAKU"]])
+    q.update(change)
+    original = [entry.copy() for entry in q["earlier"]]
+    watch.follow_delays(q, NOW, "URCAKU", [DAY+"T16:10:00"])
+    assert q["earlier"] == original
+
+
 def test_last_two_retries_are_available_after_final_poll_and_budget_errors(tmp_path):
     state = watch.start(LEG.source, NOW.date(), tmp_path, APS, {}, 0)
     state.update(pending=[[1360, "CTULXA"]],
