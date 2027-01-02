@@ -364,7 +364,12 @@ def budget(now):
     return min(MAX_DAILY, MAX_DAILY // 2 + max(0, minute - 9 * 60) // 24)
 
 
-def choose(groups, seen, now, used):
+def _sectors(legs):
+    # Flight number is the parent key. Never checkpoint any aircraft or API fields.
+    return sorted({leg.day + "/" + leg.origin + leg.destination for leg in legs})
+
+
+def choose(groups, seen, now, used, *, reviewed=None):
     """Prefer expiring gaps, leaving regular checks for newly landed legs."""
     candidates = []
     stamp = int(now.timestamp())
@@ -377,7 +382,13 @@ def choose(groups, seen, now, used):
         if fn in seen:
             when, last = seen[fn]
             # Revisit only on new arrivals or once after a very fresh miss.
-            if stamp - when < 16 * 3600 or latest <= last and when - last > 3 * 3600:
+            if stamp - when < 16 * 3600:
+                continue
+            # A carrier can confirm the earlier leg days after the later one.
+            # A shrinking set (e.g. another source filled a gap) is not new work.
+            if (latest <= last and when - last > 3 * 3600
+                    and (reviewed is None or fn not in reviewed
+                         or set(_sectors(legs)).issubset(reviewed[fn]))):
                 continue
         oldest = min(leg.day for leg in legs)
         candidates.append(((-latest if recent else oldest), -len(legs), fn))
@@ -422,13 +433,19 @@ async def review(now, state, directory, current, airports, tails, events, retent
     type_only, settling = {}, set()
     groups = gaps(directory, current, airports, events, now, retention,
                   type_only=type_only, settling=settling)
+    # Seed old checkpoints conservatively. A deployment must not start a
+    # second sweep of every previously checked number. Expire both together.
+    previous = track.get("reviewed", {})
+    reviewed = {fn: previous[fn] if fn in previous else _sectors(groups.get(fn, ()))
+                for fn in seen}
+    track["reviewed"] = reviewed
     # An older gap can occupy the same callsign's 16-hour cooldown minutes
     # before a new arrival is eligible. Let another number use this turn.
     # Keep the last hour available for gaps that could expire at midnight.
     hold = settling.intersection(groups) if now.hour < 23 else set()
     track["waiting_for_arrival"] = len(hold)
     fn = choose({k: v for k, v in groups.items() if k not in paused and k not in hold},
-                seen, now, track["used"])
+                seen, now, track["used"], reviewed=reviewed)
     track["waiting"] = sum(map(len, groups.values()))
     if not fn:
         return
@@ -453,6 +470,7 @@ async def review(now, state, directory, current, airports, tails, events, retent
                      failures=failures, retry_at=retry_at.isoformat(timespec="seconds"))
         return
     seen[fn] = [stamp, max(int(leg.landed.timestamp()) for leg in legs)]
+    reviewed[fn] = _sectors(legs)
     events.extend(result)
     missing_keys = {_key(leg) for leg in legs}
     filled = sum((r["flight_date"], r["flight_no"], r["origin"]) in missing_keys for r in result)

@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Keep late first-leg receipts eligible for aircraft lookup
+
+- At a929e62f desktop SQLite and mobile Pages agreed on all 6,401 Dec 20–31 western sectors. 123 browser cases passed on each. Of 683, 662 had a type, 537 a registration. All 1,037 controls retained. The broader common set improved from 2,044 to 2,215 of 2,294 with a type vs 20154e9d.
+- Remember the service date and segment of each checked gap, alongside the normal callsign cooldown. Previously a later receipt for an earlier leg could be ignored until the entire number aged out. Preserve the 16-hour wait, per-sweep and daily limits, request backoff, and previous retry for fresh arrivals. Shrinking lists and unsuccessful responses cannot open another turn. No provider response fields in this checkpoint.
+- Replay of CZ6950 at 07:36:02 showed five subsequent KMG–LHW receipts (Dec 26, 27, 30, 31 and Jan 1) all older than the last LHW–URC arrival. No request at 15 hours, eligible at 16 hours. No extra query on migration of 34 existing numbers. The five receipts are staged separately pending checkpoint rollout. Tests passed (931 pytest, 62 Node).
+
 ## 2027-01-02 — Verify Golmud connections and recover missing western legs
 
 - On top of 137cfa2f the fixed Dec 20–29 sample reached 662/683 typed (344 CZ, 318 TV), 537 with registrations. All 1,037 controls survived. The latest 21 additions include four from this sample. No contradictory tail clocks in the timeline check.

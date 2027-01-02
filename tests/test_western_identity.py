@@ -593,3 +593,59 @@ def test_saving_a_request_cannot_sacrifice_a_last_hour_gap(tmp_path, monkeypatch
     mock(monkeypatch, handler)
     result, = run(tmp_path, {}, late)
     assert result["flight_date"] == earlier.day and calls == [httpx.QueryParams(wi.query([earlier]))]
+
+
+def test_late_first_leg_gets_one_turn_after_cooldown(tmp_path, monkeypatch):
+    # First the LXA arrival, then a delayed receipt for the feeder into CTU.
+    last = _previous_day(LEG)
+    first = replace(last, origin="XNN", destination="CTU", scheduled=last.scheduled-143*M,
+                    departed=last.departed-143*M, landed=last.departed-52*M)
+    folder = arrivals(tmp_path, last)
+    save_rows(folder / (last.day + ".json"), [])
+    calls, state = [], {}
+
+    def handler(request):
+        calls.append(request.url.params)
+        return httpx.Response(200, json=response(last if len(calls) == 1 else first))
+    mock(monkeypatch, handler)
+    landed, = run(tmp_path, state)
+    save_rows(folder / (last.day + ".json"), [landed])
+    arrivals(tmp_path, first)
+    assert not run(tmp_path, state, NOW+15*60*M)
+    assert len(calls) == 1
+    found, = run(tmp_path, state, NOW+16*60*M)
+    assert (found["origin"], found["destination"]) == ("XNN", "CTU")
+    assert calls == [httpx.QueryParams(wi.query([leg])) for leg in (last, first)]
+    assert not run(tmp_path, state, NOW+33*60*M)
+    assert len(calls) == 2
+
+
+def test_migrating_and_expiring_previous_queries_does_not_repoll(tmp_path, monkeypatch):
+    old = _previous_day(_previous_day(LEG))
+    folder = arrivals(tmp_path, old)
+    save_rows(folder / (old.day + ".json"), [])
+    stamp = int(NOW.timestamp())
+    track = dict(seen={old.number: [stamp-17*3600, int(old.landed.timestamp())],
+                       "TV9000": [stamp-18*86400, stamp-19*86400]})
+    state = {"airframe_history": track}
+    monkeypatch.setattr(wi, "fetch", lambda *_: pytest.fail("already checked"))
+    assert not run(tmp_path, state)
+    assert track["reviewed"] == {old.number: [old.day + "/CTULXA"]}
+    assert not run(tmp_path, state, NOW+timedelta(days=17))
+    assert track["reviewed"] == track["seen"] == {}
+
+
+def test_shrinking_gaps_never_open_a_new_turn_and_failed_attempts_do_not_consume_it(tmp_path, monkeypatch):
+    a, b = _previous_day(_previous_day(LEG)), _previous_day(LEG)
+    folder = arrivals(tmp_path, a, b)
+    for item in (a, b):
+        save_rows(folder / (item.day + ".json"), [])
+    track = dict(seen={b.number: [int(NOW.timestamp())-17*3600, int(b.landed.timestamp())]},
+                 reviewed={b.number: wi._sectors([a, b])})
+    assert wi.choose({a.number: [a]}, track["seen"], NOW, 0, reviewed=track["reviewed"]) is None
+    track["reviewed"][b.number] = wi._sectors([b])
+    mock(monkeypatch, lambda request: httpx.Response(503))
+    assert not run(tmp_path, {"airframe_history": track})
+    assert track["error"] == "HTTP 503"
+    assert track["reviewed"][b.number] == wi._sectors([b])
+    assert track["used"] == 1
