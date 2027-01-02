@@ -67,7 +67,7 @@ def _windows(source, airports):
             yield pair, [int(v[:2])*60 + int(v[2:]) for v in clocks], entry.endswith("+")
 
 
-def _recent(source, today, directory):
+def _recent(source, today, directory, flights=None):
     """Group completed arrivals by direction and service day. Ignore broken mirrors."""
     times = defaultdict(lambda: defaultdict(list))
     for age in range(1, 8):
@@ -79,8 +79,35 @@ def _recent(source, today, directory):
         for fn, a, b, _, _, arr in history.unambiguous(rows):
             if fn[:2] == source[-2:].upper():
                 at = datetime.fromisoformat(arr)
-                times[a+b][day].append(at.hour * 60 + at.minute + 1440 * (arr[:10] != day))
+                minute = at.hour * 60 + at.minute + 1440 * (arr[:10] != day)
+                times[a+b][day].append(minute)
+                if flights is not None:
+                    flights[a+b][fn][day] = minute
     return times
+
+
+def _late_cz_first(follow, flights, yesterday, previous):
+    """Reorder only the existing follow-ups. A recurring time never proves a flight."""
+    pinned = set(previous["failed"]) | {p for _, p in previous["pending"]}
+    departures = previous.get("departures") or {}
+    if not isinstance(departures, dict):
+        return follow
+    early, later = [], []
+    for pair in follow:
+        numbers = flights.get(pair)
+        if not numbers or pair in pinned:
+            continue
+        if any(yesterday not in days and sum(at >= 23 * 60 for at in days.values()) >= 2
+               for days in numbers.values()):
+            early.append(pair)
+        elif (all(yesterday in days for days in numbers.values())
+              and any(len(days) > 1 for days in numbers.values())
+              and not departures.get(pair)):
+            later.append(pair)
+    # Keep all other positions intact, including retries and incomplete directions.
+    movable = set(early + later)
+    ordered = iter(early + later)
+    return [next(ordered) if pair in movable else pair for pair in follow]
 
 
 def _checkpoints(recent, pending, budget, *, long_gaps=False):
@@ -268,7 +295,8 @@ def late_numbers(source, now, directory, airports, previous, night):
 
 
 def start(source, today, directory, airports, previous, used):
-    recent = _recent(source, today, directory)
+    flights = defaultdict(lambda: defaultdict(dict)) if source == "airline_cz" else None
+    recent = _recent(source, today, directory, flights)
     pending, late = [], []
     for pair, slots, overnight in _windows(source, airports):
         times = [max(values) for values in recent[pair].values()]
@@ -288,6 +316,8 @@ def start(source, today, directory, airports, previous, used):
     if previous.get("day") == yesterday:
         result["follow"] = sorted(set(previous["late"] + previous["failed"]
                                       + [p for _, p in previous["pending"]]))
+        if source == "airline_cz":
+            result["follow"] = _late_cz_first(result["follow"], flights, yesterday, previous)
         # The new watch starts at 02:00, before some late takeoff notices expire.
         # Never roll them into today's departures or the next day's checks.
         if previous.get("departures") and isinstance(previous["departures"], dict):

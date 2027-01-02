@@ -277,3 +277,50 @@ def test_night_stopover_collects_two_receipts_without_copying_first_tail(tmp_pat
     collect(tmp_path, state, events, NOW.replace(hour=2, minute=5))
     watch_state = state["today_watch"]
     assert watch_state["used"] == 1 + state["checked"] and "URCAKU" in watch_state["follow"]
+
+
+def test_morning_followup_uses_previous_midnight_arrivals_without_an_extra_lookup(tmp_path):
+    previous = dict(day=DAY, late=["AKUURC", "URCYIN", "KHGURC"], failed=[], pending=[])
+    checks = []
+    for d in ("2026-12-29", "2026-12-30", DAY):
+        checks.append(("airline_cz", d, "AKUURC", [leg(d)]))
+        if d != DAY:
+            last = leg(d, "CZ6972", "URC", "YIN")
+            tomorrow = (datetime.fromisoformat(d) + timedelta(days=1)).date()
+            last[3:6] = [f"{d}T23:10:00+08:00", f"{d}T23:30:00+08:00", f"{tomorrow}T00:38:00+08:00"]
+            checks.append(("airline_cz", d, "URCYIN", [last]))
+    h.store(tmp_path / "movements", checks, NOW)
+    before = h.read_day(tmp_path / "movements", DAY)
+    current = watch.start("airline_cz", NOW.date(), tmp_path / "flights",
+                          PORTS | {"YIN", "KHG"}, previous, 6)
+    assert current["follow"] == ["URCYIN", "KHGURC", "AKUURC"]
+    assert current["used"] == 6 and current["checked"] == []
+    jobs = [[f"CZ20{i:02}", 2] for i in range(10)] + [["AKUURC", 1], ["URCYIN", 1], ["KHGURC", 1]]
+    promoted = watch.promote(jobs, current)
+    assert promoted[:10] == jobs[:10] and sorted(promoted) == sorted(jobs)
+    assert promoted[10] == ["URCYIN", 1]
+    assert h.read_day(tmp_path / "movements", DAY) == before
+
+
+def test_prioritizing_late_cz_preserves_retries_and_requires_a_repeated_missing_number():
+    follow = ["AKUURC", "URCYIN"]
+    flights = {"AKUURC": {"CZ6870": {DAY: 1280, "2026-12-30": 1280}},
+               "URCYIN": {"CZ6972": {"2026-12-30": 1485, "2026-12-29": 1380}}}
+    def ordered(**changes):
+        previous = dict(day=DAY, late=follow, failed=[], pending=[])
+        previous.update(changes)
+        return watch._late_cz_first(follow, flights, DAY, previous)
+    assert ordered() == follow[::-1]
+    assert ordered(failed=["AKUURC"]) == follow
+    assert ordered(pending=[[1400, "AKUURC"]]) == follow
+    assert ordered(departures=checkpoint()["departures"]) == follow
+    assert ordered(departures=["broken"]) == follow
+    flights["AKUURC"]["CZ9999"] = {"2026-12-29": 900}
+    assert ordered() == follow
+    del flights["AKUURC"]["CZ9999"]
+    flights["URCYIN"]["CZ6972"][DAY] = 1420
+    assert ordered() == follow
+    flights["URCYIN"] = {"CZ6972": {"2026-12-30": 1485}, "CZ6695": {"2026-12-29": 1380}}
+    assert ordered() == follow
+    flights["URCYIN"]["CZ6972"]["2026-12-29"] = 1379
+    assert ordered() == follow
