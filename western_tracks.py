@@ -73,8 +73,9 @@ async def fetch(client, legs):
     return points
 
 
-def receipts(directory, day, airports, now):
+def receipts(directory, day, airports, now, *, include_fresh=False):
     """Treat even small timing disagreements as unresolved, retain every original receipt."""
+    latest = now if include_fresh else now - timedelta(minutes=5)
     _, saved = history.read_day(directory.parent / "movements", day)
     grouped = defaultdict(set)
     for row in saved:
@@ -90,7 +91,7 @@ def receipts(directory, day, airports, now):
             continue
         leg = west.Leg("airline_" + fn[:2].lower(), fn, a, b,
                        *map(datetime.fromisoformat, (sched, dep, arr)), model)
-        if leg.landed <= now - timedelta(minutes=5):
+        if leg.landed <= latest:
             result.append(leg)
     return sorted(result, key=west.receipt)
 

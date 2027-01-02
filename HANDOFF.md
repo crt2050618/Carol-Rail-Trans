@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Avoid locking out a new arrival while looking up an older gap
+
+- Desktop and mobile at 10:18 agreed on 656/683 (CZ 342, TV 314), 529 registrations, all original clocks and 1,037 controls. Both passed 98 browser cases and 6,382 western sectors in Dec 20–31. The cloud added CZ6919 AKU–URC B-229G and TV9884 KMG–BPX B-32AJ on their actual Jan 2 arrivals.
+- At 09:42, [9cdbc97](https://github.com/crt2050618/Carol-Rail-Trans/commit/9cdbc97) queried four older TV9730 legs when the new CTU–LZY receipt was only 22 minutes old. Now defer that callsign until this new untyped arrival clears the 30-minute boundary. Give the turn to another eligible number. No slot spent, new call or cooldown change if nothing else is ready. Ignore covered/queued legs. From 23:00 BJT keep old gaps eligible without admitting premature observations. Track the number held in airframe_history.waiting_for_arrival.
+- The earlier-than-five-minute receipts are for scheduling only. The ordinary track lookup still waits five minutes. Offline replay of the two actual sweeps at 09:42 and 09:55 would check TV9956 first then include all five TV9730 receipts in the next query. This does not claim a new match. Tests passed (928 pytest, 62 Node).
+
 ## 2027-01-02 — Bring forward missing late CZ arrivals in the existing morning queue
 
 - Verified 649/683 (CZ 341/353, TV 308/330) plus all 1,037 controls on desktop and public mobile at 09:17. The 522 known registrations matched both index snapshots with 17 documented model corrections. 126 Trip and 1 CZ receipt currently confirm only the type. Checked all 683 actual timestamps on both clients, including next-day suffixes. Both matched 6,364 Dec 20–31 western sectors and 77 browser checks each. Today CZ6841 URC–AAT 07:47–08:38 appeared as landed awaiting type, then gained 737-800 from the next sweep. The local page changed in place at 09:17, and the public mobile view showed 737-800. No registration asserted.

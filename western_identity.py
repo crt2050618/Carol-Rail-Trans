@@ -171,16 +171,16 @@ def _type_only(row, leg):
             and row.get("arr_time_actual") == leg.landed.strftime("%H:%M"))
 
 
-def gaps(directory, current, airports, events, now, retention, *, type_only=None):
+def gaps(directory, current, airports, events, now, retention, *, type_only=None, settling=None):
     """Only missing west-west legs. A protected row or an in-flight update wins."""
     groups = defaultdict(list)
     queued = {(r["flight_date"], flight_identity(r["flight_no"]), r["origin"]) for r in events}
     for age in range(min(15, retention if retention > 0 else 15) + 1):
         day = str(now.date() - timedelta(days=age))
-        legs = [leg for leg in western_tracks.receipts(directory, day, airports, now)
+        legs = [leg for leg in western_tracks.receipts(directory, day, airports, now, include_fresh=True)
                 if leg.origin in west.WEST and leg.destination in west.WEST
                 and re.fullmatch(r"(?:CZ|TV)[1-9][0-9]{2,3}", leg.number)
-                and leg.landed <= now - 30 * MINUTE and _key(leg) not in queued]
+                and _key(leg) not in queued]
         if not legs:
             continue
         rows = _snapshot(directory, day, current, now)
@@ -196,6 +196,10 @@ def gaps(directory, current, airports, events, now, retention, *, type_only=None
             occupied[flight_identity(r["flight_no"]), r.get("origin")].append(r)
         for leg in legs:
             rows_for_leg = occupied.get((leg.number, leg.origin))
+            if leg.landed > now - 30 * MINUTE:
+                if settling is not None and not rows_for_leg:
+                    settling.add(leg.number)
+                continue
             if not rows_for_leg:
                 groups[leg.number].append(leg)
             elif type_only is not None and len(rows_for_leg) == 1 and _type_only(rows_for_leg[0], leg):
@@ -415,9 +419,16 @@ async def review(now, state, directory, current, airports, tails, events, retent
     track["seen"] = seen
     paused = {fn: until for fn, until in track.get("paused", {}).items() if until > stamp}
     track["paused"] = paused
-    type_only = {}
-    groups = gaps(directory, current, airports, events, now, retention, type_only=type_only)
-    fn = choose({k: v for k, v in groups.items() if k not in paused}, seen, now, track["used"])
+    type_only, settling = {}, set()
+    groups = gaps(directory, current, airports, events, now, retention,
+                  type_only=type_only, settling=settling)
+    # An older gap can occupy the same callsign's 16-hour cooldown minutes
+    # before a new arrival is eligible. Let another number use this turn.
+    # Keep the last hour available for gaps that could expire at midnight.
+    hold = settling.intersection(groups) if now.hour < 23 else set()
+    track["waiting_for_arrival"] = len(hold)
+    fn = choose({k: v for k, v in groups.items() if k not in paused and k not in hold},
+                seen, now, track["used"])
     track["waiting"] = sum(map(len, groups.values()))
     if not fn:
         return

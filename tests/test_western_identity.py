@@ -529,3 +529,67 @@ def test_independent_stopover_check_needs_two_unambiguous_airline_receipts(tmp_p
     assert attempt()
     arrivals(tmp_path, replace(LEG, landed=LEG.landed + M))
     assert not attempt()
+
+
+def _previous_day(leg):
+    ago = timedelta(days=1)
+    return replace(leg, scheduled=leg.scheduled - ago, departed=leg.departed - ago, landed=leg.landed - ago)
+
+
+@pytest.mark.parametrize("age", [1, 22, 29])
+def test_older_lookup_does_not_lock_out_a_just_landed_flight(tmp_path, monkeypatch, age):
+    earlier = _previous_day(LEG)
+    today = replace(LEG, landed=NOW-age*M)
+    folder = arrivals(tmp_path, earlier, today)
+    save_rows(folder / (earlier.day + ".json"), [])
+    calls, state = [], {}
+    def handler(request):
+        calls.append(request.url.params)
+        result = response(today, flight_id=102, reg="B-1235", aircraft_type="A19N")
+        result["from"] = wi.query([earlier])["from"] + "T00:00:00"
+        result["flights"].extend(response(earlier)["flights"])
+        return httpx.Response(200, json=result)
+    mock(monkeypatch, handler)
+    assert not run(tmp_path, state)
+    checkpoint = state["airframe_history"]
+    assert checkpoint["waiting_for_arrival"] == 1 and not checkpoint["seen"]
+    assert checkpoint["used"] == 0 and not calls
+    result = run(tmp_path, state, NOW + max(8, 30-age)*M)
+    assert calls == [httpx.QueryParams(wi.query([earlier, today]))]
+    assert {(r["flight_date"], r["registration"]) for r in result} == {
+        (earlier.day, "B-1234"), (today.day, "B-1235")}
+    assert checkpoint["used"] == 1 and checkpoint["waiting_for_arrival"] == 0
+    assert not run(tmp_path, state, NOW + 90*M) and len(calls) == 1
+
+
+def test_fresh_arrival_yields_one_turn_to_another_number(tmp_path, monkeypatch):
+    earlier, today = _previous_day(LEG), replace(LEG, landed=NOW-22*M)
+    folder = arrivals(tmp_path, earlier, today, CZ)
+    save_rows(folder / (earlier.day + ".json"), [])
+    calls, state = [], {}
+    def handler(request):
+        calls.append(request.url.params["q"])
+        return httpx.Response(200, json=response(CZ))
+    mock(monkeypatch, handler)
+    run(tmp_path, state)
+    assert calls == ["CSN6309"]
+    assert set(state["airframe_history"]["seen"]) == {CZ.number}
+    for current, events in [([_type_row(today)], []), ([], [_type_row(today)])]:
+        settling = set()
+        assert earlier in wi.gaps(folder, current, APS, events, NOW, 30, settling=settling)[LEG.number]
+        assert not settling
+
+
+def test_saving_a_request_cannot_sacrifice_a_last_hour_gap(tmp_path, monkeypatch):
+    late = NOW.replace(hour=23, minute=36)
+    earlier, today = _previous_day(LEG), replace(
+        LEG, scheduled=LEG.scheduled+10*60*M, departed=LEG.departed+10*60*M, landed=late-20*M)
+    folder = arrivals(tmp_path, earlier, today)
+    save_rows(folder / (earlier.day + ".json"), [])
+    calls = []
+    def handler(request):
+        calls.append(request.url.params)
+        return httpx.Response(200, json=response(earlier))
+    mock(monkeypatch, handler)
+    result, = run(tmp_path, {}, late)
+    assert result["flight_date"] == earlier.day and calls == [httpx.QueryParams(wi.query([earlier]))]
