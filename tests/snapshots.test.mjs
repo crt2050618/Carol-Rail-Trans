@@ -498,6 +498,50 @@ test("Store round-trips source, widebody bit, order and day restrictions across 
   assert.deepEqual(reverse, ["P32999","P32998"]);
 });
 
+test("fetch changing days first across a deployment, retain date order and refresh the changed day", async () => {
+  const {index} = dailyFixture();
+  const parts = Array.from({length:6}, (_, i) => {
+    const row = [...data.records[0]];
+    row[1] = "2026-12-" + (21+i);
+    row[5] = "B-100" + i;
+    return {records:[row], leg_sources:{"0":i === 5 ? "airline_tv" : "adsb_trace"}};
+  });
+  const digest = part => createHash("sha256").update(JSON.stringify(part)).digest("hex");
+  index.days = parts.map(p=>({day:p.records[0][1],count:1,sha256:digest(p)}));
+  index.stats.total_records = parts.length;
+  const calls = [];
+  const {api,space} = modernClient(async url => {
+    if (url.includes("index.json")) return Response.json(index);
+    if (url.includes("health.json")) return Response.json({daily_version:1,generated_at_bjt:index.generated_at_bjt,
+      last_run_bjt:index.cloud_status.last_run_bjt,records:parts.length});
+    const i = index.days.findIndex(d=>url.includes(d.day));
+    assert(i >= 0, "no monolithic fallback");
+    calls.push(i);
+    // Pages replaces the file under the same path while older days are in flight.
+    if (calls.length === 4) {
+      parts[5].records[0][5] = "B-2005";
+      index.days[5].sha256 = digest(parts[5]);
+      index.generated_at_bjt = "2026-12-26T00:16:00+08:00";
+    }
+    return Response.json(parts[i]);
+  });
+  const first = await api.latest(null,false);
+  assert.deepEqual(calls.slice(0,3).sort(),[3,4,5]);
+  assert.equal(calls.length,6);
+  assert.equal(first.generated_at_bjt,"2026-12-26T00:06:00+08:00");
+  assert.deepEqual(Array.from(first.records.select(()=>true),r=>r.registration),
+    ["B-1000","B-1001","B-1002","B-1003","B-1004","B-1005"]);
+  await api.persist(first);
+  const updated = await api.latest(first,true);
+  assert.deepEqual(calls.slice(6),[5]);
+  assert.equal(updated.records.parts[0],first.records.parts[0]);
+  await api.persist(updated);
+  const offline = modernClient(async()=>{throw Error("offline");},space);
+  const last = (await offline.api.restore()).records.select(()=>true).at(-1);
+  assert.equal(last.registration,"B-2005");
+  assert.equal(last.source,"airline_tv");
+});
+
 test("First install and offline restore verify complete days and transfer only a corrected part", async () => {
   const {parts, index} = dailyFixture();
   const calls = [];

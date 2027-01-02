@@ -296,14 +296,14 @@ window.AeroSnapshots = (() => {
       }
       return packedDay;
     }
-    // A slow day should not stall the next pair. Limit parallel transfers,
-    // preserve chronological order and only expose a fully verified set.
+    // A new deployment can replace today's file while old dates download.
+    // Fetch recent days first, keeping their original slots for the verified store.
     const parts = new Array(days.length);
     const parallel = canPack && !offline && !foreground && !(window.navigator?.deviceMemory <= 2) ? 3 : 2;
-    let next = 0, complete = 0, failed = false;
+    let next = days.length, complete = 0, failed = false;
     async function worker() {
-      while (!failed && next < days.length) {
-        const i = next++;
+      while (!failed && next > 0) {
+        const i = --next;
         try {
           parts[i] = await load(days[i]);
           if (!failed && !offline && !current) onUpdate("已核验 " + (++complete) + "/" + days.length + " 天");

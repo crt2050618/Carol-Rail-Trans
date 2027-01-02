@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Confirm autonomous type sourcing and protect cold sync across publications
+
+- [Pages release](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53300441633) succeeded. Production showed the 20:55 BJT watch and TV9955 BPX–CTU B-32AJ at 390 and 1366 px while history was blocked. GitHub's LF asset hash 4a62951e6c35a083 matches the committed JS. Windows working files can have CRLF. A separate real cold visit to the 20:59 snapshot saw the summary after 18 seconds and the complete overview after 166 seconds. A previous download was still unfinished at 326 seconds.
+- The monitored 173 numbers form 181 number/sector pairs. On Jan 1 all 120 observed arrivals in that cohort were first written by cloud jobs. At a806c78, 36 current types first appeared in an automatic snapshot on the service day, 46 in a later automatic snapshot, 8 in separate backfills, and 30 were still unknown. Replaying only the stored five callsign lookups against the eight held-out legs matched all eight. Do not count that replay as automatic production coverage.
+- Pages replaces daily URLs on deploy. When a download spans a replacement, getting yesterday and today last can invalidate the index. Fetch recent files first, install into original chronological slots and keep every hash, source, fallback and offline check. The regression intentionally replaces the newest day during transfer. It failed on the old order. A subsequent refresh transfers only the changed day. Verified the 942,084-record offline restore and all 14 days without fallback in headless Chrome with 320, 390 and 1366 px viewports and simulated 1, 2 and 8 GB device memory settings. 974 pytest and 66 Node tests passed, with the existing Starlette warning.
+
 ## 2027-01-02 — Show automatic collection progress before all history arrives
 
 - The [western scheduling release](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53298561929) completed. At 20:36 BJT the cloud had checked 105/118 directions. TV9868 matched three actual sectors across the lookback. The 20:35 watchdog recorded a dispatch. The optional Worker buffer recorded an upstream 403 earlier and the public archive manifests still lacked Dec 31 and Jan 1. Direct collection and the separate airline checks continued.
