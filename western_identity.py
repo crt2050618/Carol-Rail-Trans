@@ -96,6 +96,10 @@ async def fetch(client, legs):
 
 
 def unique(leg, intervals, now):
+    return _one_interval(leg, intervals, now, max_loss=8)
+
+
+def _one_interval(leg, intervals, now, *, max_loss):
     # Never stitch together fragments or attribute a through flight to both legs.
     hits = [x for x in intervals if x.first <= leg.landed and x.last >= leg.departed]
     if len(hits) != 1 or leg.landed > now - 30 * MINUTE:
@@ -104,7 +108,7 @@ def unique(leg, intervals, now):
     covered = min(leg.landed, hit.last) - max(leg.departed, hit.first)
     if (hit.last > now or not isinstance(hit.tail, str) or not re.fullmatch(r"B-[0-9][A-Z0-9]{3}", hit.tail)
             or not -8 * MINUTE <= leg.departed - hit.first <= 40 * MINUTE
-            or not -8 * MINUTE <= hit.last - leg.landed <= 25 * MINUTE
+            or not -max_loss * MINUTE <= hit.last - leg.landed <= 25 * MINUTE
             or covered < max(20 * MINUTE, (leg.landed - leg.departed) * 0.8)):
         return None
     return hit
@@ -232,7 +236,65 @@ def conflicts(leg, event, rows):
     return False
 
 
-def matches(legs, intervals, directory, current, events, tails, now, *, type_only=None):
+def _before_stop(leg, intervals, directory, airports, tails, now):
+    """A long first leg can lose reception on descent. Require two distinct IDs."""
+    if (not airports or leg.source != "airline_tv"
+            or leg.origin not in west.WEST or leg.destination not in west.WEST):
+        return None
+    hit = _one_interval(leg, intervals, now, max_loss=15)
+    if (not hit or hit.first > leg.departed or hit.last >= leg.landed - 8 * MINUTE
+            or hit.last - leg.departed < max(90 * MINUTE, (leg.landed - leg.departed) * 0.85)):
+        return None
+    route = [r for r in western_tracks.receipts(directory, leg.day, airports, now)
+             if r.number == leg.number]
+    if len(route) != 2 or leg not in route:
+        return None
+    onward, = (r for r in route if r != leg)
+    if (onward.origin != leg.destination or onward.destination == leg.origin
+            or not 25 * MINUTE <= onward.departed - leg.landed <= 120 * MINUTE
+            or not str(leg.departed.date()) == leg.day == str(onward.landed.date())):
+        return None
+    second = unique(onward, intervals, now)
+    if (not second or hit.link_id == second.link_id or second.first <= leg.landed
+            or second.tail != hit.tail or second.model != hit.model):
+        return None
+    event = confirm(leg, hit, tails, now)
+    other = confirm(onward, second, tails, now)
+    if not event or not other:
+        return None
+    event.update(registration_observation="onward_crosscheck",
+                 observation_checks=[other["evidence_url"]],
+                 aircraft_crosschecks=["/".join((leg.day, leg.number, onward.origin, onward.destination))])
+    return event, onward, second
+
+
+def _verified_onward(onward, interval, rows, events, tails, now):
+    """Require the saved airline leg AND reproduce its in-flight fix from raw radar."""
+    related = [r for r in rows if r.get("flight_no") == onward.number]
+    matches = [r for r in related if r.get("origin") == onward.origin]
+    if len(matches) != 1 or matches[0].get("prior_observations") or matches[0].get("route_review"):
+        return False
+    saved = matches[0]
+    sightings = west.radar_index(related)
+    radar = west.identify(onward, sightings, tails, now)
+    if (not radar or radar.get("registration_source") not in RADAR
+            or radar["registration"] != interval.tail
+            or any(saved.get(k) != radar.get(k) for k in (
+                "source", "flight_date", "callsign", "destination", "status", "dep_date_actual",
+                "arr_date_actual", "dep_time_actual", "arr_time_actual", "registration", "icao_hex",
+                "actual_aircraft", "registration_source", "radar_captured_at"))):
+        return False
+    at = datetime.fromisoformat(radar["radar_captured_at"])
+    return (interval.first <= at <= interval.last
+            and any(t == at and fix.get("icao_hex") == radar["icao_hex"]
+                    and fix.get("registration") == interval.tail
+                    and fix.get("callsign") == radar["callsign"]
+                    for t, fix in sightings[onward.number])
+            and not conflicts(onward, radar, (r for r in rows if r is not saved))
+            and not conflicts(onward, radar, events))
+
+
+def matches(legs, intervals, directory, current, events, tails, now, *, type_only=None, airports=None):
     # A type-only record cannot select a query, widen its dates or consume a slot.
     # Reuse an interval only for the same number inside the already requested dates.
     if not legs:
@@ -244,13 +306,17 @@ def matches(legs, intervals, directory, current, events, tails, now, *, type_onl
                  and params["from"] <= str(leg.departed.astimezone(UTC).date())
                  and str(leg.landed.astimezone(UTC).date()) < params["to"]]
         legs = [*legs, *extra]
-    possible, pending = {}, defaultdict(list)
+    possible, pending, connections = {}, defaultdict(list), {}
     for leg in legs:
         hit = unique(leg, intervals, now)
+        base = type_only.get(leg) if type_only else None
         if hit is None:
+            check = None if base else _before_stop(leg, intervals, directory, airports, tails, now)
+            if check:
+                possible[leg], onward, second = check
+                connections[leg] = onward, second
             continue
         event = confirm(leg, hit, tails, now)
-        base = type_only.get(leg) if type_only else None
         if event and (not base or event["actual_aircraft"] == base["actual_aircraft"]):
             if base and base["source"] == leg.source:
                 # The aircraft interval supplies only the registration. Keep
@@ -280,6 +346,8 @@ def matches(legs, intervals, directory, current, events, tails, now, *, type_onl
         for leg in group:
             event = possible[leg]
             if rows is None or conflicts(leg, event, rows) or conflicts(leg, event, events):
+                blocked.add(leg)
+            elif leg in connections and not _verified_onward(*connections[leg], rows, events, tails, now):
                 blocked.add(leg)
     return [event for leg, event in possible.items() if leg not in blocked]
 
@@ -360,7 +428,8 @@ async def review(now, state, directory, current, airports, tails, events, retent
                    "AeroPattern/1.0 noncommercial aircraft check (+https://github.com/crt2050618/Carol-Rail-Trans)"}
         async with httpx.AsyncClient(headers=headers, timeout=8, follow_redirects=False) as client:
             intervals = await fetch(client, legs)
-        result = matches(legs, intervals, directory, current, events, tails, now, type_only=type_only)
+        result = matches(legs, intervals, directory, current, events, tails, now,
+                         type_only=type_only, airports=airports)
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError) as exc:
         response = getattr(exc, "response", None)
         failures = track.get("failures", 0) + 1

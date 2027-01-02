@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Cross-check reception loss before a Tibet Airlines stop
+
+- [08:55 BJT run](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53225932143) published all four Yibin additions. Both clients matched 6,361 western Dec 20–31 sectors and 8/8 dated TV6049 / TV6050 legs. CZ6841 landed URC–AAT at 08:38 today and the first poll captured its actual times. No type assumed.
+- A check of 35 dated western TV sectors covered by the existing small interval sample found two with descent coverage ending 8–15 minutes early and separate onward evidence. Replayed against the uncorrected snapshots from 20154e9d. The automatic rule reproduced the two independent manual checks (Dec 23 TV9783, Dec 24 TV9897). A fresh query is never issued for the onward leg. The standard eight-minute cutoff stays in place for other checks. Require unique intervals on both legs, a first interval covering takeoff and ≥90 minutes / ≥85%, two same-day airline receipts, a 25–120 minute stop, independent original ADS-B fix on the second flight with matching address, saved clocks, and no conflicts on either leg. No tail transfer.
+- Added Dec 24 TV9897 LXA–DZH 15:59–17:56 B-323J. Separate [first interval](https://asemanjoo.ir/en/flight/1125948668), [DZH departure](https://asemanjoo.ir/en/flight/1125969818) and 19:53 raw fix. The existing [A319ceo correction](https://www.planespotters.net/airframe/airbus-a319-100-b-323j-xizang-airlines/e9q488) agrees with [FR24](https://www.flightradar24.com/data/aircraft/B-323J) despite the A19N index. The first observation was also independently checked for movement, 54 points in the sector, then discarded.
+- Candidate 647/683, 520 with registrations. Single upgrade, 68,548 unchanged, 917,820 PC IDs and 70,835 prior history IDs preserved on a copy, repeat import zero writes. Pages, SQLite and timeline checks passed, 921 pytest and 62 Node tests passed. No new requests or costs.
+
 ## 2027-01-02 — Reconcile both sides of the Yibin connection
 
 - The automatic morning review corrected the disconnected radar labels for Jan 1 TV6049 / TV6050 and kept the original snapshots as prior observations. On PC and the public mobile layout, verified the four observed XUZ connections and four separate board-only legs (Dec 30 and Jan 1). Stale XNN–NKG / NKG–XNN pairings were hidden on both.

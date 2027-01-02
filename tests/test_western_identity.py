@@ -448,3 +448,84 @@ def test_no_extra_cz_request_and_no_change_of_airline_type(tmp_path, monkeypatch
     interval = replace(SEEN, first=onward.departed, last=onward.landed)
     assert wi.unique(onward, [interval], NOW) == interval
     assert wi.matches([CZ], [interval], folder, [row], [], TAILS, NOW, type_only={onward: row}) == []
+
+
+def _connection():
+    inbound = replace(LEG, origin="XNN", destination="CTU", scheduled=LEG.scheduled - 165*M,
+                      departed=LEG.departed - 165*M, landed=LEG.landed - 165*M)
+    partial = replace(SEEN, first=inbound.departed - 12*M, last=inbound.landed - 14*M, link_id=102)
+    raw = observed(LEG.number, LEG.day, "XNN", "LXA", "A319", "adsb_lol",
+                   LEG.departed + 26*M, "B-1234", "780123", status=PENDING)
+    onward = west.identify(LEG, west.radar_index([raw]), TAILS, NOW)
+    return inbound, partial, raw, onward
+
+
+def test_short_final_requires_separate_fixes_and_one_already_needed_request(tmp_path, monkeypatch):
+    inbound, partial, raw, onward = _connection()
+    directory = arrivals(tmp_path, inbound, LEG)
+    reply = response(inbound, flight_id=partial.link_id, last_seen=partial.last.isoformat())
+    reply["flights"].extend(response()["flights"])
+    calls = []
+    def handler(request):
+        calls.append(dict(request.url.params))
+        return httpx.Response(200, json=reply)
+    mock(monkeypatch, handler)
+    assert not wi.unique(inbound, [partial], NOW)
+    assert wi.gaps(directory, [raw, onward], APS, [], NOW, 30) == {LEG.number: [inbound]}
+    state = {}
+    result, = run(tmp_path, state, rows=[raw, onward])
+    assert result["registration_observation"] == "onward_crosscheck"
+    assert result["registration"] == partial.tail and result["evidence_url"].endswith("/102")
+    assert result["observation_checks"] == ["https://asemanjoo.ir/en/flight/101"]
+    assert result["aircraft_crosschecks"] == [f"{LEG.day}/{LEG.number}/CTU/LXA"]
+    updated = apply_evidence([raw, onward], [result])
+    assert onward in updated and len(updated) == 2
+    assert any(raw in r.get("prior_observations", []) for r in updated)
+    assert apply_evidence(updated, [result]) == updated
+    assert not run(tmp_path, {}, NOW+10*M, rows=updated)
+    assert calls == [{k: str(v) for k, v in wi.query([inbound]).items()}]
+    assert state["airframe_history"]["matched"] == state["airframe_history"]["used"] == 1
+
+
+def test_never_copy_a_later_tail_or_accept_broken_partial_evidence(tmp_path):
+    inbound, partial, raw, onward = _connection()
+    folder = arrivals(tmp_path, inbound, LEG)
+    def attempt(intervals, rows=(raw, onward), **kw):
+        return wi.matches([inbound], intervals, folder, rows, [], TAILS, NOW, airports=APS, **kw)
+    assert attempt([partial, SEEN])
+    assert attempt([replace(partial, last=inbound.landed - 15*M), SEEN])
+    for intervals in (
+        [SEEN], [partial], [partial, replace(SEEN, link_id=partial.link_id)],
+        [partial, replace(SEEN, tail="B-1235", model="A19N")],
+        [replace(partial, tail="B-1235", model="A19N"), SEEN],
+        [replace(partial, last=inbound.landed - 16*M), SEEN],
+        [replace(partial, first=inbound.departed + M), SEEN],
+        [replace(partial, first=partial.first - 32*M), SEEN],
+        [partial, replace(SEEN, first=LEG.departed + 15*M)],
+        [partial, replace(SEEN, last=LEG.landed - 12*M)],
+        [partial, replace(partial, tail="", link_id=103), SEEN],
+        [partial, SEEN, replace(SEEN, link_id=103, tail="B-1235")],
+    ):
+        assert not attempt(intervals)
+    assert not attempt([partial, SEEN], type_only={inbound: _type_row(inbound)})
+    for rows in (
+        [onward], [raw], [raw, dict(onward, dep_time_actual="00:00")],
+        [dict(raw, icao_hex=""), onward], [raw, dict(onward, route_review="conflict")],
+        [raw, dict(onward, registration_source="trip_history")],
+        [raw, onward, dict(raw, flight_no="TV9901", callsign="TBA9901")],
+        [raw, onward, dict(raw, captured_at=(inbound.departed + M*70).isoformat(),
+                           registration="B-1235", icao_hex="781234", actual_aircraft="A19N")],
+    ):
+        assert not attempt([partial, SEEN], rows)
+
+
+def test_independent_stopover_check_needs_two_unambiguous_airline_receipts(tmp_path):
+    inbound, partial, raw, onward = _connection()
+    folder = arrivals(tmp_path, inbound)
+    def attempt():
+        return wi.matches([inbound], [partial, SEEN], folder, [raw, onward], [], TAILS, NOW, airports=APS)
+    assert not attempt()
+    arrivals(tmp_path, LEG)
+    assert attempt()
+    arrivals(tmp_path, replace(LEG, landed=LEG.landed + M))
+    assert not attempt()
