@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Verify TV9783 before Guangyuan and check morning automation
+
+- Dec 23 TV9783 LXA–GYS lacked the last 15 minutes of observations. An individual [flight check](https://asemanjoo.ir/en/flight/1125736605) confirmed movement from Lhasa toward Guangyuan over most of the airline's 15:29–17:25 interval including points near both airports. B-8692 A319, hex 7811DD. The 18:15–20:07 GYS–NKG segment had its own separate 19:45 ADS-B fix. Preserved the quarantined LXA–NKG label under the new record. Did not copy aircraft across stops or relax the automatic filter.
+- One row upgraded, 70,167 untouched. On a copy with 915,611 IDs and 70,410 history IDs, one update followed by zero writes, integrity and Pages checked. Candidate 643/683 including 516 registrations. No conflicts in the adjacent-flight audit.
+- The [08:06 run](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53220442286) selected TV6050 and TV6049 as positions 37 and 39. TV6050 now has XUZ–YBP and YBP–DLU on Jan 1. Only the actual XUZ–YBP interval confirmed B-1008 in that sweep. Livery refresh 158857f7 advanced to Jan 2 with all 1,950 previous keys, 18 more and no photo keys lost. Dec 31 global archive manifest still returned 404 in both year locations at 08:11. Registry and carrier checks remain independent of it.
+
 ## 2027-01-02 — Check the Dec 23 CZ6832 ground signal separately
 
 - The scheduled check correctly held CZ6832 TWC–URC out because its final signal exceeded the post-arrival limit by 40 seconds. Kept all production thresholds. The single [aircraft observation](https://asemanjoo.ir/en/flight/1125719126) was checked separately for the air movement in the 13:20–14:32 CZ interval and the stationary endpoint at the actual arrival airport. Discarded the trail. B-226K (78213C, 737 MAX 8) also agrees with two registry snapshots, CZ6831 landing in TWC at 12:25 and the later CZ6820 identification. The seat code did not determine the aircraft.
