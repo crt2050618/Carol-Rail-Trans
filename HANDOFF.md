@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Reconcile both sides of the Yibin connection
+
+- The automatic morning review corrected the disconnected radar labels for Jan 1 TV6049 / TV6050 and kept the original snapshots as prior observations. On PC and the public mobile layout, verified the four observed XUZ connections and four separate board-only legs (Dec 30 and Jan 1). Stale XNN–NKG / NKG–XNN pairings were hidden on both.
+- Matched those four Yunnan legs independently against the Tibet Airlines actual departure and arrival windows and separate dated callsign observations. Dec 30 B-320G [DLU–YBP](https://asemanjoo.ir/en/flight/1127096375) and [YBP–KMG](https://asemanjoo.ir/en/flight/1127161985). Jan 1 B-1008 [DLU–YBP](https://asemanjoo.ir/en/flight/1127517236) and [YBP–DLU](https://asemanjoo.ir/en/flight/1127567694). Both A319, separate evidence per sector. Do not assume the return goes to Dali every day.
+- Revalidated after d87db427. Added 4, left 139,118 rows unchanged. All 917,311 PC record IDs and 70,786 history IDs preserved in a temporary copy, repeat import zero writes, SQLite integrity and Pages checked. No timeline conflicts. Outside the fixed sample, still 646/683 typed with 519 registrations and 1,037/1,037 controls. Verify the four additions on the next public build.
+
 ## 2027-01-02 — Verify TV9783 before Guangyuan and check morning automation
 
 - Dec 23 TV9783 LXA–GYS lacked the last 15 minutes of observations. An individual [flight check](https://asemanjoo.ir/en/flight/1125736605) confirmed movement from Lhasa toward Guangyuan over most of the airline's 15:29–17:25 interval including points near both airports. B-8692 A319, hex 7811DD. The 18:15–20:07 GYS–NKG segment had its own separate 19:45 ADS-B fix. Preserved the quarantined LXA–NKG label under the new record. Did not copy aircraft across stops or relax the automatic filter.
