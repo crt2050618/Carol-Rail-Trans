@@ -575,7 +575,8 @@ async def run_cloud_collection() -> dict[str, Any]:
         try:
             await asyncio.wait_for(western_identity.review(
                 now_bjt, review, FLIGHTS_DIR, list(by_key.values()), airports,
-                movement_feed.tail_index(tar1090_index.aircraft), batch[0], retention_days), timeout=20)
+                movement_feed.tail_index(tar1090_index.aircraft), batch[0], retention_days,
+                feeds=batch[2]), timeout=20)
         except Exception as exc:
             # A lookup or an invalid checkpoint cannot suppress airline arrivals.
             review["airframe_history"] = {

@@ -171,7 +171,8 @@ def _type_only(row, leg):
             and row.get("arr_time_actual") == leg.landed.strftime("%H:%M"))
 
 
-def gaps(directory, current, airports, events, now, retention, *, type_only=None, settling=None):
+def gaps(directory, current, airports, events, now, retention, *, type_only=None, settling=None,
+         arrivals=None):
     """Only missing west-west legs. A protected row or an in-flight update wins."""
     groups = defaultdict(list)
     queued = {(r["flight_date"], flight_identity(r["flight_no"]), r["origin"]) for r in events}
@@ -179,8 +180,10 @@ def gaps(directory, current, airports, events, now, retention, *, type_only=None
         day = str(now.date() - timedelta(days=age))
         legs = [leg for leg in western_tracks.receipts(directory, day, airports, now, include_fresh=True)
                 if leg.origin in west.WEST and leg.destination in west.WEST
-                and re.fullmatch(r"(?:CZ|TV)[1-9][0-9]{2,3}", leg.number)
-                and _key(leg) not in queued]
+                and re.fullmatch(r"(?:CZ|TV)[1-9][0-9]{2,3}", leg.number)]
+        if arrivals is not None and age <= 7:
+            arrivals.extend(legs)
+        legs = [leg for leg in legs if _key(leg) not in queued]
         if not legs:
             continue
         rows = _snapshot(directory, day, current, now)
@@ -369,7 +372,48 @@ def _sectors(legs):
     return sorted({leg.day + "/" + leg.origin + leg.destination for leg in legs})
 
 
-def choose(groups, seen, now, used, *, reviewed=None):
+def _upcoming(feeds, arrivals, now):
+    """Ordering hints only. Reuse today's carrier watch and already read receipts."""
+    today = str(now.date())
+    minute = now.hour * 60 + now.minute
+    landed = {(leg.number, leg.origin + leg.destination) for leg in arrivals if leg.day == today}
+    upcoming = set()
+    planned = set()
+    cancelled = set()
+    for source in ("airline_cz", "airline_tv"):
+        try:
+            watch = feeds.get(source, {}).get("today_watch", {})
+            if watch.get("day") != today:
+                continue
+            for pair, rows in watch.get("departures", {}).items():
+                for fn, off, at in rows:
+                    departed = datetime.fromisoformat(off)
+                    if (fn.startswith(source[-2:].upper()) and (fn, pair) not in landed
+                            and departed.date() == now.date()
+                            and now - timedelta(hours=6) < departed <= datetime.fromisoformat(at) <= now):
+                        upcoming.add(fn)
+            for pair, rows in watch.get("cancellations", {}).items():
+                cancelled.update((fn, pair) for fn, _, _ in rows)
+            for key in ("pending", "earlier"):
+                planned.update((source, pair) for at, pair in watch.get(key, ())
+                               if minute - 30 <= at <= minute + 360)
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            # A malformed optional watch must not suppress the regular queue.
+            return set()
+    recurring = defaultdict(set)
+    for leg in arrivals:
+        pair = leg.origin + leg.destination
+        key = leg.number, pair
+        if key in landed or key in cancelled or (leg.source, pair) not in planned:
+            continue
+        age = (now.date() - leg.scheduled.date()).days
+        offset = leg.landed + timedelta(days=age) - now
+        if 1 <= age <= 7 and -60 * MINUTE <= offset <= 300 * MINUTE:
+            recurring[key].add(leg.day)
+    return upcoming | {fn for (fn, _), days in recurring.items() if len(days) >= 2}
+
+
+def choose(groups, seen, now, used, *, reviewed=None, upcoming=(), retention=15):
     """Prefer expiring gaps, leaving regular checks for newly landed legs."""
     candidates = []
     stamp = int(now.timestamp())
@@ -377,6 +421,10 @@ def choose(groups, seen, now, used, *, reviewed=None):
     # between fresh checks even if a large historical backlog remains.
     cadence = 6 if used < MAX_DAILY // 2 else 3
     recent = (used + 1) % cadence == 0
+    combine = used % cadence == 0 and now.hour < 23
+    today = str(now.date())
+    horizon = min(15, retention if retention > 0 else 15)
+    urgent = str(now.date() - timedelta(days=max(0, horizon - 1)))
     for fn, legs in groups.items():
         latest = max(int(leg.landed.timestamp()) for leg in legs)
         if fn in seen:
@@ -391,9 +439,16 @@ def choose(groups, seen, now, used, *, reviewed=None):
                          or set(_sectors(legs)).issubset(reviewed[fn]))):
                 continue
         oldest = min(leg.day for leg in legs)
-        candidates.append(((-latest if recent else oldest), -len(legs), fn))
+        # One slot per cycle can cover both today and older dates together.
+        # Give the last two service days in retention their normal priority.
+        # A likely arrival can yield to other work, never lose the only slot.
+        current = any(leg.day == today for leg in legs)
+        wait = now.hour < 23 and oldest > urgent and not current and fn in upcoming
+        combined = combine and current and oldest < today
+        ordinary = combine and oldest > urgent and not combined
+        candidates.append((wait, ordinary, -latest if recent else oldest, -len(legs), fn))
     if candidates:
-        return min(candidates)[2]
+        return min(candidates)[-1]
 
 
 def _retry(now, response, failures):
@@ -413,7 +468,7 @@ def _retry(now, response, failures):
     return resume
 
 
-async def review(now, state, directory, current, airports, tails, events, retention):
+async def review(now, state, directory, current, airports, tails, events, retention, *, feeds=None):
     """At most one short public API request. No requests without missing arrivals."""
     track = state.setdefault("airframe_history", {})
     stamp = int(now.timestamp())
@@ -430,9 +485,9 @@ async def review(now, state, directory, current, airports, tails, events, retent
     track["seen"] = seen
     paused = {fn: until for fn, until in track.get("paused", {}).items() if until > stamp}
     track["paused"] = paused
-    type_only, settling = {}, set()
+    type_only, settling, arrivals = {}, set(), []
     groups = gaps(directory, current, airports, events, now, retention,
-                  type_only=type_only, settling=settling)
+                  type_only=type_only, settling=settling, arrivals=arrivals)
     # Seed old checkpoints conservatively. A deployment must not start a
     # second sweep of every previously checked number. Expire both together.
     previous = track.get("reviewed", {})
@@ -444,8 +499,9 @@ async def review(now, state, directory, current, airports, tails, events, retent
     # Keep the last hour available for gaps that could expire at midnight.
     hold = settling.intersection(groups) if now.hour < 23 else set()
     track["waiting_for_arrival"] = len(hold)
+    upcoming = _upcoming(feeds or {}, arrivals, now)
     fn = choose({k: v for k, v in groups.items() if k not in paused and k not in hold},
-                seen, now, track["used"], reviewed=reviewed)
+                seen, now, track["used"], reviewed=reviewed, upcoming=upcoming, retention=retention)
     track["waiting"] = sum(map(len, groups.values()))
     if not fn:
         return

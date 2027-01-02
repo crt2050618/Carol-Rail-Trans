@@ -2,6 +2,13 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Check today and older western arrivals together
+
+- The 2baef502 data release passed [Actions](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53266750241). At 15:38 BJT the live Pages build (15:36:41) and PC mirror df6a04c agreed on every one of 6,450 checked records (6,446 west–west plus four adjoining legs), 683/683 original types, 558 registrations and all 1,037 controls. At 1366 px on the local server and 390 px on the live site, 688 queries each passed for dates, legs, clocks, aircraft and missing tail labels. Includes 47 next-day arrivals. Headless Chrome, no physical handset or external photo downloads.
+- The 15:34 cloud snapshot had 70 arrivals on monitored directions today. All were first written by the unattended collector, 46 had aircraft, and all 70 matched PC and mobile including pending records. Dec 31 and Jan 1 finished 101/101 directions. All 25 and 34 observed departures respectively have arrival receipts. The 118 Jan 2 directions include all 83 original ones. These are watch counts, not a scheduled flight denominator.
+- A query on older TV9956 at 10:04 locked out the 10:45 arrival, despite a real 09:18 departure reported at 09:55. Use existing departures and repeat arrivals near a pending board check as soft ordering hints only. In the first turn of each 6/3-turn cycle prefer a number with both an eligible same-day and earlier receipt. Preserve fresh turns, expiring work, last hour, 30-minute settling, 16-hour cooldown and the 72/day cap. No extra network requests or changes to aircraft acceptance.
+- Replay of the first 52 Jan 2 attempts through 15:25 reconstructed all 52 original selections. At the same timestamps eligible legs rose 119 → 130, including 10 → 18 today. TV9956 would have had five separate receipts by 11:15. This is queue simulation, not a claim of additional confirmed aircraft. 115 types had actually matched from the original 119 opportunities. 959 pytest and 62 Node checks passed.
+
 ## 2027-01-02 — Complete all 683 original western aircraft checks
 
 - Fixed Dec 20–29 operating number/date/origin/destination cohort reached 683/683 types (353 CZ, 330 TV). 558 registrations passed both local fleet snapshots with 17 documented type corrections. The remaining 125 types are 124 Trip records and one CZ record with no tail inferred. All original clocks, 47 next-day arrivals and 1,037 previously typed controls passed. The 15:25:58 cloud run ee49e24f recovered TV6042 MIG–DLU (B-329H, A19N), the thirteenth automatic match since 11:00.

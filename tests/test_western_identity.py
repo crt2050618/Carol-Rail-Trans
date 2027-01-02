@@ -649,3 +649,113 @@ def test_shrinking_gaps_never_open_a_new_turn_and_failed_attempts_do_not_consume
     assert track["error"] == "HTTP 503"
     assert track["reviewed"][b.number] == wi._sectors([b])
     assert track["used"] == 1
+
+
+def test_one_joint_turn_without_changing_fresh_urgent_or_cooldown_turns():
+    oldest = _previous_day(_previous_day(LEG))
+    joint = [_previous_day(CZ), CZ]
+    groups = {LEG.number: [oldest], CZ.number: joint}
+    for used in (0, 6, 36, 39):
+        assert wi.choose(groups, {}, NOW, used) == CZ.number
+        assert wi.choose(groups, {}, NOW, used + 1) == LEG.number
+    assert wi.choose(groups, {}, NOW, 38) == CZ.number
+    stamp = int(NOW.timestamp())
+    assert wi.choose(groups, {CZ.number: [stamp, stamp]}, NOW, 36) == LEG.number
+    assert wi.choose(groups, {}, NOW, 36, retention=3) == LEG.number
+    assert wi.choose(groups, {}, NOW.replace(hour=23), 36) == LEG.number
+    # Two completed legs on the same day are not a multi-date catch-up.
+    groups[CZ.number] = [CZ, replace(CZ, origin="URC", destination="XNN")]
+    assert wi.choose(groups, {}, NOW, 36) == LEG.number
+
+
+def test_repeated_times_need_same_direction_two_prior_days_and_a_live_board_check():
+    first = _previous_day(LEG)
+    second = _previous_day(first)
+    watch = {"day": LEG.day, "pending": [[850, "CTULXA"]]}
+    def hints(*legs):
+        return wi._upcoming({"airline_tv": {"today_watch": watch}}, legs, NOW)
+    assert hints(first, second) == {LEG.number}
+    assert not hints(first, first)
+    assert not hints(first, replace(second, destination="XNN"))
+    assert not hints(first, replace(second, landed=second.landed - 10*M))
+    assert not hints(first, replace(second, landed=second.landed + 361*M))
+    assert not hints(first, second, LEG)
+    watch["pending"] = [[1200, "CTULXA"]]
+    assert not hints(first, second)
+    watch["earlier"] = [[830, "CTULXA"]]
+    assert hints(first, second) == {LEG.number}
+    watch["cancellations"] = {"CTULXA": [[LEG.number, "", ""]]}
+    assert not hints(first, second)
+    watch.pop("cancellations")
+    watch["day"] = first.day
+    assert not hints(first, second)
+
+
+def test_live_departure_hint_expires_and_a_confirmed_leg_or_bad_watch_wins():
+    def hints(off, seen, legs=(), source=LEG.source):
+        watch = {"day": LEG.day, "departures": {"CTULXA": [[LEG.number, off, seen]]}}
+        return wi._upcoming({source: {"today_watch": watch}}, legs, NOW)
+    off, at = LEG.departed.isoformat(), NOW.isoformat()
+    assert hints(off, at) == {LEG.number}
+    assert not hints(off, at, [LEG])
+    assert not hints(off, at, source=CZ.source)
+    assert not hints((NOW - 360*M).isoformat(), at)
+    assert not hints(off, (NOW + M).isoformat())
+    assert not hints(off, "bad clock")
+    assert not hints(off, NOW.replace(tzinfo=None).isoformat())
+    assert not wi._upcoming({LEG.source: {"today_watch": None}}, [], NOW)
+
+
+def test_soft_board_priority_never_wastes_a_turn_or_postpones_expiring_gaps():
+    earlier = _previous_day(_previous_day(LEG))
+    other = _previous_day(CZ)
+    groups = {LEG.number: [earlier], CZ.number: [other]}
+    soon = {LEG.number}
+    assert wi.choose(groups, {}, NOW, 1, upcoming=soon) == CZ.number
+    assert wi.choose(groups, {}, NOW, 1, upcoming=soon, retention=3) == LEG.number
+    assert wi.choose(groups, {}, NOW.replace(hour=23), 1, upcoming=soon) == LEG.number
+    assert wi.choose({LEG.number: [earlier]}, {}, NOW, 1, upcoming=soon) == LEG.number
+    assert wi.choose(groups, {}, NOW, 1, upcoming=set(groups)) == LEG.number
+    groups[LEG.number].append(LEG)
+    assert wi.choose(groups, {}, NOW, 1, upcoming=soon) == LEG.number
+
+
+def test_waiting_for_an_airborne_number_combines_two_dated_checks_in_one_call(tmp_path, monkeypatch):
+    previous = _previous_day(_previous_day(LEG))
+    other = _previous_day(CZ)
+    folder = arrivals(tmp_path, previous, other)
+    for item in (previous, other):
+        save_rows(folder / (item.day + ".json"), [])
+    seen = NOW - 10*M
+    flight = replace(LEG, scheduled=NOW-120*M, departed=NOW-110*M, landed=NOW+30*M)
+    watch = {"day": LEG.day, "departures": {"CTULXA": [
+        [LEG.number, flight.departed.isoformat(), seen.isoformat()]]}}
+    calls, state = [], {}
+    def handler(request):
+        calls.append(request.url.params)
+        if len(calls) == 1:
+            return httpx.Response(200, json=response(other))
+        result = response(flight, flight_id=102, reg="B-1235", aircraft_type="A19N")
+        result["from"] = wi.query([previous])["from"] + "T00:00:00"
+        result["flights"].extend(response(previous)["flights"])
+        return httpx.Response(200, json=result)
+    mock(monkeypatch, handler)
+    def check(at):
+        events = []
+        asyncio.run(wi.review(at, state, folder, [], APS, TAILS, events, 30,
+                              feeds={LEG.source: {"today_watch": watch}}))
+        return events
+    first, = check(NOW)
+    assert first["flight_no"] == other.number and first["flight_date"] == other.day
+    assert set(state["airframe_history"]["seen"]) == {other.number}
+    movement_history.store(tmp_path / "movements",
+                           [(flight.source, flight.day, "CTULXA", [west.receipt(flight)])],
+                           flight.landed)
+    assert not check(NOW + 52*M)
+    assert state["airframe_history"]["waiting_for_arrival"] == 1 and len(calls) == 1
+    result = check(NOW + 60*M)
+    assert calls == [httpx.QueryParams(wi.query([other])), httpx.QueryParams(wi.query([previous, flight]))]
+    assert {(r["flight_date"], r["registration"]) for r in result} == {
+        (previous.day, "B-1234"), (flight.day, "B-1235")}
+    assert state["airframe_history"]["used"] == 2
+    assert not check(NOW + 70*M) and len(calls) == 2
