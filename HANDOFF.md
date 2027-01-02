@@ -2,6 +2,12 @@
 
 > **Living handoff doc (zero secrets).** Both Antigravity and Codex should read this at the start of a session and update it when shipping milestones or discovering new gotchas. Never paste raw API keys, JWTs, or passwords here.
 
+## 2027-01-02 — Show automatic collection progress before all history arrives
+
+- The [western scheduling release](https://github.com/crt2050618/Carol-Rail-Trans/actions/runs/53298561929) completed. At 20:36 BJT the cloud had checked 105/118 directions. TV9868 matched three actual sectors across the lookback. The 20:35 watchdog recorded a dispatch. The optional Worker buffer recorded an upstream 403 earlier and the public archive manifests still lacked Dec 31 and Jan 1. Direct collection and the separate airline checks continued.
+- On a cold Pages visit, the western status stayed blank for over 100 seconds on a slow connection. The published start index already includes the collection clock and counters. Display these in 云端概览 as soon as the index passes validation, explicitly marking incomplete local history. Only a fully verified snapshot enables charts and complete metrics. Windows and Android load the same Pages URL.
+- Withheld the daily transfers in headless Chrome at 320, 390 and 1366 px. The status and TV9955 BPX–CTU B-32AJ were available first. After releasing transfers the 941,044-record build showed the full metrics and cleared the pending notice. No horizontal overflow after switching themes. 974 pytest and 65 Node tests passed.
+
 ## 2027-01-02 — Reuse a redundant optional western board check
 
 - A delay retry and an optional early visit can coincide. On Jan 1 KHG–URC had both 14:46 and 14:40, and Jan 2 URC–AKU had 16:30 and 16:50. The normal retry wins, consuming the early hint without a second lookup. At the next 02:00 BJT plan rollover, allow at most one such hint per CZ/TV plan to move earlier to a recurring gap between two existing visits. Keep all scheduled visits, quota and retry protections. A standby is neither a request nor proof of a flight.

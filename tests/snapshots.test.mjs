@@ -195,6 +195,46 @@ test("cold history loads ahead of bulk transfers even when fetch priority is ign
   }
 });
 
+test("a cold app shows the collector status without treating the index as synced history", async () => {
+  const nodes = new Map();
+  function element(id) {
+    if (!nodes.has(id)) nodes.set(id, {addEventListener() {}, setAttribute() {}, style: {}});
+    return nodes.get(id);
+  }
+  const document = {
+    documentElement: element("root"), getElementById: element, querySelector: element,
+    querySelectorAll: () => [], addEventListener(name, fn) { this[name] = fn; }
+  };
+  let header, saves = 0;
+  const ctx = {
+    document, location: {search: ""}, URLSearchParams,
+    localStorage: {getItem: () => null, setItem() {}},
+    setInterval() {}, clearTimeout, addEventListener() {}, AeroFlightStore: class {},
+    AeroLibrary: {init() {}, latest: () => "", westernBrief: summary => summary?.day || ""},
+    AeroSnapshots: {
+      restore: async () => null,
+      latest(current, check, progress, onIndex) {
+        header = onIndex;
+        return new Promise(() => {}); // Simulate a slow day download.
+      },
+      persist() { saves++; }
+    }
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(readFileSync(new URL("../pages_src/js/pages_app.js", import.meta.url), "utf8"), ctx);
+  document.DOMContentLoaded();
+  await new Promise(resolve => setImmediate(resolve));
+  header({cloud_status: {last_run_bjt: "2027-01-01T16:05:00Z", western_today: {day: "2027-01-02"}}});
+  assert.match(element("cloudRunTime").textContent, /01-02 00:05.*尚未同步完成/);
+  assert.equal(element("westernStatus").textContent, "2027-01-02");
+  assert.equal(element("westernStatus").hidden, false);
+  header({cloud_status: {}});
+  assert.equal(element("westernStatus").hidden, true);
+  assert.match(element("cloudRunTime").textContent, /时间未知/);
+  assert.equal(element("cloudKpiGrid").innerHTML, undefined);
+  assert.equal(saves, 0);
+});
+
 test("a stalled single-number lookup cannot stop whole-day verification", async () => {
   const {respond} = startFixture();
   let lookup, release, waits = 0;

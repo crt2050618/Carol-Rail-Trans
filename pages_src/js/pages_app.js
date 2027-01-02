@@ -226,6 +226,7 @@
   function firstIndexReady(index) {
     if (state.bundle || (firstResult && !requested)) return;
     firstIndex = index;
+    renderRadarStatus();
     if (state.activeTab === "route") renderRouteCompare();
     const query = requested || initialQuery();
     if (query.fn) requestFlight(query);
@@ -1012,8 +1013,25 @@
   }
 
   // ==================== Tab 4: Cloud Overview & Optional Browser-Local AI ====================
+  // The checked index carries the collector's own status. Never promote a
+  // partial download to a completed local history or an offline snapshot.
+  function renderRadarStatus() {
+    const cs = flightMeta()?.cloud_status;
+    const bjt = new Date(Date.parse(cs?.last_run_bjt) + 8 * 3600000);
+    const time = Number.isFinite(bjt.getTime())
+      ? "最近采集 " + bjt.toISOString().slice(5, 16).replace("T", " ") + "（北京时间）"
+      : "采集时间未知";
+    document.getElementById("cloudRunTime").textContent =
+      time + (state.bundle ? "" : " · 本机明细尚未同步完成");
+    const western = document.getElementById("westernStatus");
+    western.textContent = AeroLibrary.westernBrief(cs?.western_today);
+    western.hidden = !western.textContent;
+  }
+
   function renderCloudOverview() {
     if (!state.bundle) return;
+    renderRadarStatus();
+    document.getElementById("cloudCharts").hidden = false;
     const st = state.bundle.stats;
     const cs = state.bundle.cloud_status || {};
     document.getElementById("cloudKpiGrid").innerHTML = `
@@ -1027,8 +1045,6 @@
 
     const cov = state.bundle.archive_coverage || {};
     const lines = [];
-    const western = AeroLibrary.westernBrief(cs.western_today);
-    if (western) lines.push(western);
     const verified = state.bundle.movement_coverage;
     if (verified?.arrivals) {
       lines.push(`近 14 个完整自然日 · 航司动态抽查的 ${verified.arrivals} 个实际到达航段中，${verified.identified} 个已核实机型，${verified.arrivals - verified.identified} 个待核实。仅统计抽查样本。`);
